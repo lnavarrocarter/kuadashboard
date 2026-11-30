@@ -185,7 +185,7 @@ const otlpGatewayRouter = require('./lib/apm/otlpGateway').createOtlpGatewayRout
   browserServiceName,
 });
 app.use('/api/observability/otlp', otlpGatewayRouter);
-// Remote agents may reach only the authenticated signal ingestion routes.
+// Remote agents may reach only their authenticated ingestion and heartbeat routes.
 // KUA's general API remains on its separately configured local HTTP listener.
 const otlpTlsCertFile = process.env.KUA_OTLP_TLS_CERT_FILE;
 const otlpTlsKeyFile = process.env.KUA_OTLP_TLS_KEY_FILE;
@@ -196,7 +196,7 @@ let otlpTlsServer = null;
 if (otlpTlsCertFile && otlpTlsKeyFile) {
   const otlpTlsApp = express();
   otlpTlsApp.use('/api/observability/otlp', (req, res, next) => {
-    if (req.method !== 'POST' || !['/v1/metrics', '/v1/traces'].includes(req.path)) {
+    if (!require('./lib/apm/otlpGateway').isRemoteAgentRoute(req.method, req.path)) {
       return res.status(404).json({ error: 'NOT_FOUND' });
     }
     if (req.socket.encrypted !== true) return res.status(426).json({ error: 'TLS_REQUIRED' });
@@ -3633,7 +3633,7 @@ if (otlpTlsServer) {
     throw new Error('KUA_OTLP_TLS_PORT must be an integer between 1 and 65535');
   }
   otlpTlsServer.listen(otlpTlsPort, otlpTlsHost, () => {
-    console.log(`[otlp] Remote ingestion listener → https://${otlpTlsHost}:${otlpTlsPort}/api/observability/otlp (metrics/traces only)`);
+    console.log(`[otlp] Remote ingestion listener → https://${otlpTlsHost}:${otlpTlsPort}/api/observability/otlp (agent ingestion and heartbeat only)`);
   });
 }
 

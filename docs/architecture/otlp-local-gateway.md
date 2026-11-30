@@ -76,10 +76,13 @@ Delete the one-use token file after successful enrollment. Enrollment refuses
 to replace an existing identity. The random host ID in `identity.json` survives
 restarts and upgrades; hardware serials, machine IDs and the OS hostname are not
 collected. For a remote host, enroll on the gateway host, transfer the protected
-identity/configuration securely, and change `endpoint` to the ingestion-only
+identity/configuration securely, and change `endpoint` to the agent-only
 HTTPS listener. Optional `caFile` trusts a private gateway CA; TLS verification
 cannot be disabled. Redirects and HTTP proxy environment variables are not used.
-The agent never performs remote enrollment against the ingestion-only listener.
+That listener (`KUA_OTLP_TLS_CERT_FILE`/`KEY_FILE`, `KUA_OTLP_TLS_HOST`, `KUA_OTLP_TLS_PORT`)
+accepts only `POST /v1/metrics`, `POST /v1/traces` and the agent's own
+`POST /agents/<id>/heartbeat`, all authenticated by the agent token. The agent
+never performs remote enrollment against it.
 
 The agent reports CPU time/utilization (utilization starts with the second
 sample), memory, paging, per-device disk IO (up to 32 devices), aggregate network
