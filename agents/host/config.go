@@ -20,14 +20,15 @@ import (
 const maxPayloadBytes = 128 * 1024
 
 type config struct {
-	Endpoint           string `json:"endpoint"`
-	Name               string `json:"name"`
-	CAFile             string `json:"caFile,omitempty"`
-	IntervalSeconds    int    `json:"intervalSeconds"`
-	MaxBufferedBatches int    `json:"maxBufferedBatches"`
-	MaxBufferedBytes   int    `json:"maxBufferedBytes"`
-	CollectProcesses   bool   `json:"collectProcesses"`
-	CollectServices    bool   `json:"collectServices"`
+	Endpoint           string             `json:"endpoint"`
+	Name               string             `json:"name"`
+	CAFile             string             `json:"caFile,omitempty"`
+	IntervalSeconds    int                `json:"intervalSeconds"`
+	MaxBufferedBatches int                `json:"maxBufferedBatches"`
+	MaxBufferedBytes   int                `json:"maxBufferedBytes"`
+	CollectProcesses   bool               `json:"collectProcesses"`
+	CollectServices    bool               `json:"collectServices"`
+	Integrations       integrationsConfig `json:"integrations"`
 }
 
 type identity struct {
@@ -102,6 +103,9 @@ func loadConfig(file string) (config, error) {
 		c.MaxBufferedBatches < 1 || c.MaxBufferedBatches > 120 ||
 		c.MaxBufferedBytes < maxPayloadBytes || c.MaxBufferedBytes > 8*1024*1024 {
 		return c, errors.New("invalid name, interval (10..3600s) or buffer limits (1..120 batches, 128KiB..8MiB)")
+	}
+	if err := validateIntegrations(&c.Integrations); err != nil {
+		return c, err
 	}
 	return c, nil
 }

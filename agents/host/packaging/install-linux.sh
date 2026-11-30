@@ -31,18 +31,43 @@ case "$action" in
       ! grep -q -- 'PRIVATE KEY' "$6" || fail "The CA file contains a private key; provide only the certificate."
     fi
     ;;
-  upgrade|uninstall)
+  upgrade|uninstall|grant-docker|revoke-docker)
     [ -f "$binary_dir/.managed" ] && [ "$(cat "$binary_dir/.managed")" = kua-host-v1 ] || fail "Not a managed KUA host installation."
     ;;
   *)
-    fail "Usage: install-linux.sh install|upgrade|uninstall ..."
+    fail "Usage: install-linux.sh install|upgrade|uninstall|grant-docker|revoke-docker ..."
     ;;
 esac
+
+# Docker integration (#376): reading the Docker API needs the docker group, which is
+# equivalent to root on this host. It is never granted implicitly.
+if [ "$action" = grant-docker ]; then
+  [ "$#" -eq 1 ] || fail "grant-docker accepts no extra arguments."
+  getent group docker >/dev/null || fail "There is no docker group on this host; is Docker Engine installed?"
+  printf '%s\n' 'WARNING: members of the docker group can control Docker and therefore act as root on this host.' \
+    'The agent only sends read-only GET requests, but the kua-host account will hold that access.' >&2
+  install -d -m 0755 "$dropin_dir"
+  printf '%s\n' '# Written by install-linux.sh grant-docker: read-only Docker integration (#376).' \
+    '[Service]' 'SupplementaryGroups=docker' > "$dropin_dir/docker.conf"
+  chmod 0644 "$dropin_dir/docker.conf"
+  systemctl daemon-reload
+  systemctl restart kua-host.service
+  printf '%s\n' "Docker access granted. Enable integrations.docker in $config_dir/config.json if it is not already."
+  exit 0
+fi
+if [ "$action" = revoke-docker ]; then
+  [ "$#" -eq 1 ] || fail "revoke-docker accepts no extra arguments."
+  rm -f "$dropin_dir/docker.conf"
+  systemctl daemon-reload
+  systemctl restart kua-host.service
+  printf '%s\n' "Docker access revoked; the docker integration now reports 'forbidden' if it stays enabled."
+  exit 0
+fi
 
 if [ "$action" = uninstall ]; then
   [ "$#" -eq 1 ] || fail "Uninstall accepts no extra arguments."
   systemctl disable --now kua-host.service
-  rm -f "$unit" "$dropin_dir/container.conf"
+  rm -f "$unit" "$dropin_dir/container.conf" "$dropin_dir/docker.conf"
   [ ! -d "$dropin_dir" ] || rmdir "$dropin_dir"
   systemctl daemon-reload
   rm -f "$state_dir/identity.json" "$state_dir/queue.json" "$state_dir/agent.lock" "$config_dir/config.json" "$ca_file"

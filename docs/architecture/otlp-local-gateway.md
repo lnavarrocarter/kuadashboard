@@ -115,6 +115,43 @@ with status **3**: the systemd unit does not restart on it
 recovery actions. Re-enrollment requires operator action; restarting the service
 cannot silently resume a revoked identity.
 
+### Application integrations (Docker, NGINX, IIS)
+
+Each integration is off by default and read-only. Enable it under `integrations` in
+the agent configuration:
+
+```json
+"integrations": {
+  "nginx":  { "enabled": true, "statusUrl": "http://127.0.0.1/nginx_status" },
+  "docker": { "enabled": true, "socket": "/var/run/docker.sock", "maxContainers": 50 },
+  "iis":    { "enabled": true }
+}
+```
+
+- **NGINX** reads `stub_status` from `statusUrl` (http/https without credentials or
+  fragment; redirects and proxies are not followed): `nginx.requests`,
+  `nginx.connections_accepted|handled` and `nginx.connections_current` by `state`.
+  Expose it only to the agent, for example
+  `location = /nginx_status { stub_status; allow 127.0.0.1; deny all; }`.
+- **Docker** (Linux) sends only GET requests to the Engine socket: container counts by
+  status and, for up to `maxContainers` running containers, `container.cpu.time`,
+  `container.memory.usage|limit` (page cache excluded, like `docker stats`) and
+  `container.network.io` by direction, identified by container name and 12-character ID.
+  Images, labels, environment, commands, mounts and ports are never sent. Reading the
+  socket requires the `docker` group, which is **equivalent to root**, so it is never
+  granted implicitly: run `sudo sh packaging/install-linux.sh grant-docker` (and
+  `revoke-docker` to remove it). Docker on Windows reports `unsupported`.
+- **IIS** (Windows) reads performance counters, which LocalService can read without
+  administrator rights: `iis.connections.current` and `iis.requests` per site and
+  `iis.app_pool.state` per application pool (up to 64 of each).
+
+Every enabled integration reports `kua.integration.status` with `kua.integration` and
+one `status`: `ok`, `partial` (limit reached or some items unreadable), `forbidden`
+(permission missing: docker group, counters, HTTP 401/403), `unreachable`,
+`misconfigured` (wrong URL or format), `not_installed` or `unsupported`. Each runs with
+its own 3-second deadline, so one failing integration never hides the others.
+Endpoints, socket paths and response bodies never appear in samples or logs.
+
 ### Service installation and upgrade
 
 Run installers only on the intended agent host, not a shared development machine.
