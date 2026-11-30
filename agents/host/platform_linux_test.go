@@ -48,3 +48,39 @@ func TestServiceInventoryIsBoundedAndDropsNames(t *testing.T) {
 		t.Fatal("service output buffer not bounded")
 	}
 }
+
+func TestKernelThreadParsing(t *testing.T) {
+	cases := []struct {
+		stat           string
+		kthread, valid bool
+	}{
+		{"2 (kthreadd) S 0 0 0 0 -1 2129984 0 0 0 0 0 0", true, true},
+		{"1234 (my (odd) proc) S 1 1234 1234 0 -1 4194560 120 0 0 0", false, true},
+		{"77 (bash) S 1 77 77 34816 77", false, false},
+		{"garbage", false, false},
+	}
+	for _, tc := range cases {
+		kthread, ok := kernelThread(tc.stat)
+		if kthread != tc.kthread || ok != tc.valid {
+			t.Fatalf("%q: got kthread=%v ok=%v", tc.stat, kthread, ok)
+		}
+	}
+}
+
+func TestProcessSampleSkipsKernelThreads(t *testing.T) {
+	pids, limited, err := processIDs(t.Context(), maxProcessScan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self := int32(os.Getpid())
+	foundSelf := false
+	for _, pid := range pids {
+		if pid == 2 {
+			t.Fatal("kthreadd (PID 2) is in the process sample")
+		}
+		foundSelf = foundSelf || pid == self
+	}
+	if !limited && !foundSelf {
+		t.Fatal("the test process is missing from a complete process sample")
+	}
+}

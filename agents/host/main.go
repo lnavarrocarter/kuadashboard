@@ -55,7 +55,12 @@ func execute(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := privateDir(*dir); err != nil {
+	validateDir := privateDir
+	if args[0] == "check" {
+		// A diagnostic must not leave a state directory behind.
+		validateDir = existingPrivateDir
+	}
+	if err := validateDir(*dir); err != nil {
 		return err
 	}
 	stateFilesystem = *dir
