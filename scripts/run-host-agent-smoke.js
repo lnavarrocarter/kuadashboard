@@ -76,9 +76,13 @@ async function main() {
     assert.ok(points().every(p => Date.now() - Date.parse(p.timestamp) < 20_000));
     server.closeIdleConnections();
     await new Promise(resolve => server.close(resolve));
-    await until(() => queue().batches.length > 0, 'Disconnected agent did not persist its samples');
+    // Only a batch collected after the gateway closed is certain to stay unsent:
+    // one queued just before could still leave on a connection that was open.
+    const closedAt = Date.now();
+    await until(() => queue().batches.some(batch => batch.at > closedAt), 'Disconnected agent did not persist its samples');
     await stop();
-    const retained = queue().batches[0].at;
+    const retained = queue().batches.find(batch => batch.at > closedAt)?.at;
+    assert.ok(retained, 'The disconnected batch was lost when the agent stopped');
     await new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
     start(config, state);
     await until(() => points().some(p => Date.parse(p.timestamp) === retained) && queue().batches.length === 0, 'Restarted agent did not replay the durable buffer');

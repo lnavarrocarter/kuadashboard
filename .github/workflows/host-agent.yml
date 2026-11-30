@@ -149,6 +149,9 @@ jobs:
             if (!$refused) { throw 'Installed although the configuration names caFile without -CaFile' }
             & $installer -Action Install -Binary $env:BINARY -Sha256 (Get-FileHash $env:BINARY).Hash -Config (Join-Path $fixture 'config.json') -EnrolledState $fixture -CaFile (Join-Path $fixture 'ca.crt')
             if (!(Test-Path (Join-Path $env:ProgramData 'KuaHostAgent/ca.crt'))) { throw 'Gateway CA not installed' }
+            # Per-site counters may only list a site once it has served a request.
+            try { Invoke-WebRequest -UseBasicParsing http://localhost/ | Out-Null } catch { Write-Output "IIS warm-up request failed: $($_.Exception.Message)" }
+            (Get-Counter '\Web Service(*)\Current Connections').CounterSamples | ForEach-Object { "Web Service instance: $($_.InstanceName)" }
             $queueFile = Join-Path $env:ProgramData 'KuaHostAgent/state/queue.json'
             $iisOk = $false
             for ($i = 0; $i -lt 30 -and !$iisOk; $i++) {
