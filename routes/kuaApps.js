@@ -9,6 +9,7 @@ const { ApplicationRegistryService } = require('../lib/kua/applicationRegistrySe
 const { createKuaExtensionRegistry } = require('../lib/kua/extensionRegistry');
 const { explainRelationship } = require('../lib/kua/relationshipExplainer');
 const { resourceSignalStates } = require('../lib/kua/resourceSignalState');
+const { resourceHealthStates } = require('../lib/kua/resourceHealth');
 const { signalCapabilities } = require('../lib/apm/signalCapabilities');
 const { applicationForResource } = require('../lib/kua/scopeCredentials');
 const { canonicalFromApm } = require('../lib/kua/applicationRegistryService');
@@ -135,6 +136,7 @@ function createKuaAppsRouter({ database, apmDatabase, auditLog, account = getAcc
       const resources = apmDatabase.listRegistryResources(application.id);
       const resourcesById = new Map(resources.map(resource => [resource.id, resource]));
       const signals = resourceSignalStates({ database: apmDatabase, application, resources });
+      const health = resourceHealthStates({ database: apmDatabase, application, resources, signals });
       res.json({
         resources: resources.map(({ id, provider, scopeId, location, nativeIdentifier, resourceType, displayName, sources, lineage, updatedAt }) => {
           const kubernetesOrigin = lineage.find(item => item.kubeContext || item.namespace) || {};
@@ -145,6 +147,7 @@ function createKuaAppsRouter({ database, apmDatabase, auditLog, account = getAcc
           return {
             id, provider, scopeId, location, nativeIdentifier, resourceType, displayName, sources, updatedAt,
             signals: signals.get(id),
+            health: health.get(id),
             kubeContext: kubernetesOrigin.kubeContext || (keyed ? identityParts.slice(0, -3).join('/') : ''),
             namespace: kubernetesOrigin.namespace || (keyed ? identityParts[identityParts.length - 3] : ''),
           };
@@ -405,7 +408,13 @@ function createKuaAppsRouter({ database, apmDatabase, auditLog, account = getAcc
     const project = database.getProject(req.params.projectId);
     const graph = project ? database.getGraph(project.id) : null;
     if (!graph) throw Object.assign(new Error('The view no longer exists'), { statusCode: 404, code: 'VIEW_NOT_FOUND' });
-    return { projectId: project.id, name: project.name, revision: graph.revision, updatedAt: graph.updatedAt || null, document: graph.document };
+    const registry = new Map(apmDatabase.listRegistryResources(application.id).map(resource => [resource.id, resource]));
+    const nodes = graph.document.nodes.map(node => {
+      const resource = registry.get(node.registryResourceId);
+      if (resource?.provider !== 'aws') return node;
+      return { ...node, accountId: node.accountId || resource.scopeId || '', region: node.region || node.location || resource.location || '' };
+    });
+    return { projectId: project.id, name: project.name, revision: graph.revision, updatedAt: graph.updatedAt || null, document: { ...graph.document, nodes } };
   }));
   router.delete('/applications/:applicationId/registry/resources/:resourceId', (req, res) => {
     const application = apmDatabase.getApplication(req.params.applicationId);
