@@ -1,0 +1,104 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const { spawn, execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const { setTimeout: delay } = require('node:timers/promises');
+const express = require('express');
+const { OtlpGatewayStore, createOtlpGatewayRouter } = require('../lib/apm/otlpGateway');
+const execute = promisify(execFile);
+
+async function main() {
+  const binary = process.env.KUA_HOST_AGENT_BIN;
+  assert.ok(binary && path.isAbsolute(binary), 'KUA_HOST_AGENT_BIN must identify the built agent by absolute path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kua-agent-smoke-'));
+  const store = new OtlpGatewayStore({ filePath: ':memory:' });
+  const app = express();
+  app.use('/api/observability/otlp', createOtlpGatewayRouter({ store }));
+  const server = http.createServer(app);
+  let child;
+  let done;
+  let logs = '';
+  async function stop() {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    child.kill('SIGTERM');
+    let timer;
+    try {
+      await Promise.race([done, new Promise((_, reject) => {
+        timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('Agent shutdown timed out')); }, 10_000);
+      })]);
+    } finally { clearTimeout(timer); }
+  }
+  function start(config, state) {
+    logs = '';
+    child = spawn(binary, ['run', '-config', config, '-state-dir', state], { stdio: ['ignore', 'ignore', 'pipe'] });
+    child.stderr.on('data', chunk => { logs = (logs + chunk.toString()).slice(-16_384); });
+    done = new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', code => resolve(code)); });
+  }
+  async function until(predicate, message, seconds = 40) {
+    for (let i = 0; i < seconds * 10; i += 1) {
+      if (predicate()) return;
+      if (child && child.exitCode !== null) throw new Error('Agent exited before expected condition');
+      await delay(100);
+    }
+    throw new Error(message);
+  }
+  try {
+    if (process.platform === 'win32') {
+      const owner = `${process.env.USERDOMAIN}\\${process.env.USERNAME}`;
+      await execute('icacls.exe', [dir, '/inheritance:r', '/grant:r', `${owner}:(OI)(CI)F`, '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F']);
+    }
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+    const config = path.join(dir, 'config.json');
+    const token = path.join(dir, 'enrollment-token');
+    const state = path.join(dir, 'state');
+    const issued = store.issueEnrollmentToken();
+    fs.writeFileSync(config, JSON.stringify({
+      endpoint: `http://127.0.0.1:${port}/api/observability/otlp`,
+      name: 'Isolated host agent', intervalSeconds: 10, maxBufferedBatches: 3,
+      maxBufferedBytes: 131072, collectProcesses: true, collectServices: false,
+    }), { mode: 0o600 });
+    fs.writeFileSync(token, issued.token, { mode: 0o600 });
+    await execute(binary, ['enroll', '-config', config, '-state-dir', state, '-token-file', token]);
+    fs.unlinkSync(token);
+    const id = JSON.parse(fs.readFileSync(path.join(state, 'identity.json'), 'utf8'));
+    const points = () => store.queryMetrics({ agentId: id.agentId, service: 'kua-host' });
+    const queue = () => JSON.parse(fs.readFileSync(path.join(state, 'queue.json'), 'utf8'));
+    start(config, state);
+    await until(() => points().some(p => p.metricName === 'system.memory.usage'), 'Host measurements never reached the real OTLP gateway');
+    assert.ok(points().some(p => p.metricName === 'kua.agent.memory.usage'));
+    assert.ok(points().every(p => p.attributes.resource['host.id'] === id.hostId));
+    assert.ok(points().every(p => Date.now() - Date.parse(p.timestamp) < 20_000));
+    server.closeIdleConnections();
+    await new Promise(resolve => server.close(resolve));
+    await until(() => queue().batches.length > 0, 'Disconnected agent did not persist its samples');
+    await stop();
+    const retained = queue().batches[0].at;
+    await new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
+    start(config, state);
+    await until(() => points().some(p => Date.parse(p.timestamp) === retained) && queue().batches.length === 0, 'Restarted agent did not replay the durable buffer');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(state, 'identity.json'), 'utf8')).hostId, id.hostId);
+    store.revoke(id.agentId);
+    const code = await Promise.race([done, delay(20_000).then(() => { throw new Error('Revoked agent did not stop'); })]);
+    assert.equal(code, 3, 'Revocation must exit with the operator-action status so systemd does not restart it');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(state, 'identity.json'), 'utf8')).disabled, true);
+    assert.equal(queue().batches.length, 0);
+    assert.ok(!logs.includes(id.token) && !logs.includes(issued.token), 'Agent logs exposed a credential');
+    assert.equal(points().length, 0);
+    console.log('PASS: native agent enrollment, host/self metrics, freshness, durable offline replay/restart, stable identity and revocation against the real KUA gateway.');
+  } finally {
+    try { await stop(); } finally {
+      server.closeAllConnections();
+      if (server.listening) await new Promise(resolve => server.close(resolve));
+      store.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+}
+
+main().catch(error => { console.error(error.message); process.exitCode = 1; });

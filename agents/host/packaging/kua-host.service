@@ -1,0 +1,39 @@
+[Unit]
+Description=KUA host metrics agent
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=kua-host
+Group=kua-host
+ExecStart=/opt/kua-host/kua-host run -config /etc/kua-host/config.json -state-dir /var/lib/kua-host
+Restart=on-failure
+RestartSec=10
+# Exit status 3: revoked or disabled identity; a restart cannot fix it.
+RestartPreventExitStatus=3
+TimeoutStopSec=20
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ReadWritePaths=/var/lib/kua-host
+MemoryMax=128M
+CPUQuota=10%
+TasksMax=32
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

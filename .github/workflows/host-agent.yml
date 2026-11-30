@@ -1,0 +1,134 @@
+name: Native host agent
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - agents/host/**
+      - scripts/run-host-agent-smoke.js
+      - lib/apm/otlpGateway*
+      - .github/workflows/host-agent.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: host-agent-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            exe: ''
+          - os: windows-latest
+            exe: .exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: agents/host/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Test native collectors and bounded transport
+        working-directory: agents/host
+        run: |
+          go test -race ./...
+          go vet ./...
+          go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - name: Build current and upgrade fixture
+        working-directory: agents/host
+        run: |
+          go build -trimpath -ldflags "-X main.version=0.1.0" -o "${{ runner.temp }}/kua-host${{ matrix.exe }}" .
+          go build -trimpath -ldflags "-X main.version=0.1.1" -o "${{ runner.temp }}/kua-host-upgrade${{ matrix.exe }}" .
+      - name: Collect redistribution notices
+        working-directory: agents/host
+        run: go run github.com/google/go-licenses/v2@v2.0.1 save . --save_path "${{ runner.temp }}/kua-host-licenses"
+      - run: npm ci
+      - name: Verify native agent against the real KUA gateway
+        run: node scripts/run-host-agent-smoke.js
+        env:
+          KUA_HOST_AGENT_BIN: ${{ runner.temp }}/kua-host${{ matrix.exe }}
+      - name: Verify systemd install, restart, upgrade and removal
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          BINARY: ${{ runner.temp }}/kua-host
+          UPGRADE: ${{ runner.temp }}/kua-host-upgrade
+        run: |
+          set -eu
+          fixture=$(mktemp -d)
+          cp agents/host/packaging/config.example.json "$fixture/config.json"
+          node -e 'const fs=require("fs"); const c=JSON.parse(fs.readFileSync(process.argv[1])); c.endpoint="http://127.0.0.1:1/api/observability/otlp"; fs.writeFileSync(process.argv[1],JSON.stringify(c)); fs.writeFileSync(process.argv[2],JSON.stringify({agentId:"ci-host",hostId:"ci-stable-host",token:"t".repeat(43)}),{mode:0o600})' "$fixture/config.json" "$fixture/identity.json"
+          installer=agents/host/packaging/install-linux.sh
+          trap 'if sudo test -f /opt/kua-host/.managed; then sudo sh "$installer" uninstall; fi' EXIT
+          digest=$(sha256sum "$BINARY" | cut -d' ' -f1)
+          sudo sh "$installer" install "$BINARY" "$digest" "$fixture/config.json" "$fixture"
+          test "$(systemctl show kua-host -p User --value)" = kua-host
+          for attempt in $(seq 1 20); do
+            if sudo test -s /var/lib/kua-host/queue.json; then break; fi
+            sleep 1
+          done
+          sudo test -s /var/lib/kua-host/queue.json
+          sudo cat /var/lib/kua-host/queue.json | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const q=JSON.parse(s);if(!q.batches.length||s.length>1048576)process.exit(1)})'
+          sudo systemctl restart kua-host
+          digest=$(sha256sum "$UPGRADE" | cut -d' ' -f1)
+          sudo sh "$installer" upgrade "$UPGRADE" "$digest"
+          test "$(/opt/kua-host/kua-host version)" = 0.1.1
+          sudo cat /var/lib/kua-host/identity.json | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{if(JSON.parse(s).hostId!=="ci-stable-host")process.exit(1)})'
+          sudo sh "$installer" uninstall
+          test ! -e /opt/kua-host
+          test ! -e /etc/kua-host
+          test ! -e /var/lib/kua-host
+          test ! -e /etc/systemd/system/kua-host.service
+          trap - EXIT
+      - name: Verify Windows Service install, restart, upgrade and removal
+        if: runner.os == 'Windows'
+        shell: powershell
+        env:
+          BINARY: ${{ runner.temp }}/kua-host.exe
+          UPGRADE: ${{ runner.temp }}/kua-host-upgrade.exe
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fixture = Join-Path $env:RUNNER_TEMP 'agent-service-fixture'
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          $config = Get-Content agents/host/packaging/config.example.json -Raw | ConvertFrom-Json
+          $config.endpoint = 'http://127.0.0.1:1/api/observability/otlp'
+          $config | ConvertTo-Json | Set-Content (Join-Path $fixture 'config.json') -Encoding ASCII
+          @{ agentId='ci-host'; hostId='ci-stable-host'; token=('t' * 43) } | ConvertTo-Json | Set-Content (Join-Path $fixture 'identity.json') -Encoding ASCII
+          $installer = './agents/host/packaging/install-windows.ps1'
+          try {
+            & $installer -Action Install -Binary $env:BINARY -Sha256 (Get-FileHash $env:BINARY).Hash -Config (Join-Path $fixture 'config.json') -EnrolledState $fixture
+            $service = Get-CimInstance Win32_Service -Filter "Name='KuaHostAgent'"
+            if ($service.StartName -ne 'NT AUTHORITY\LocalService' -or $service.StartMode -ne 'Auto') { throw 'Incorrect service account/startup mode' }
+            if ((& sc.exe qfailure KuaHostAgent | Out-String) -notmatch 'RESTART') { throw 'Missing service recovery actions' }
+            if ((& sc.exe qfailureflag KuaHostAgent | Out-String) -notmatch 'TRUE') { throw 'Recovery does not cover error exits' }
+            $queue = Join-Path $env:ProgramData 'KuaHostAgent/state/queue.json'
+            for ($i=0; $i -lt 20 -and !(Test-Path $queue); $i++) { Start-Sleep 1 }
+            if (!(Test-Path $queue) -or (Get-Item $queue).Length -gt 1048576) { throw 'Missing or unbounded service buffer' }
+            Restart-Service KuaHostAgent
+            & $installer -Action Upgrade -Binary $env:UPGRADE -Sha256 (Get-FileHash $env:UPGRADE).Hash
+            $installed = Join-Path $env:ProgramFiles 'KuaHostAgent/kua-host.exe'
+            if ((& $installed version) -ne '0.1.1') { throw 'Upgrade failed' }
+            $identity = Get-Content (Join-Path $env:ProgramData 'KuaHostAgent/state/identity.json') -Raw | ConvertFrom-Json
+            if ($identity.hostId -ne 'ci-stable-host') { throw 'Upgrade changed identity' }
+          } finally {
+            if (Get-Service KuaHostAgent -ErrorAction SilentlyContinue) { & $installer -Action Uninstall }
+          }
+          if ((Get-Service KuaHostAgent -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramData 'KuaHostAgent')) -or (Test-Path (Join-Path $env:ProgramFiles 'KuaHostAgent'))) { throw 'Uninstall left service or credentials' }
+      - name: Upload preview binary (not a signed release)
+        uses: actions/upload-artifact@v7
+        with:
+          name: kua-host-preview-${{ runner.os }}
+          path: |
+            ${{ runner.temp }}/kua-host${{ matrix.exe }}
+            ${{ runner.temp }}/kua-host-licenses
+            agents/host/packaging
