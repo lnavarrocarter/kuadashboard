@@ -67,12 +67,20 @@ jobs:
           set -eu
           fixture=$(mktemp -d)
           cp agents/host/packaging/config.example.json "$fixture/config.json"
-          node -e 'const fs=require("fs"); const c=JSON.parse(fs.readFileSync(process.argv[1])); c.endpoint="http://127.0.0.1:1/api/observability/otlp"; fs.writeFileSync(process.argv[1],JSON.stringify(c)); fs.writeFileSync(process.argv[2],JSON.stringify({agentId:"ci-host",hostId:"ci-stable-host",token:"t".repeat(43)}),{mode:0o600})' "$fixture/config.json" "$fixture/identity.json"
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj "/CN=KUA CI gateway CA" -keyout "$fixture/ca.key" -out "$fixture/ca.crt" 2>/dev/null
+          node -e 'const fs=require("fs"); const c=JSON.parse(fs.readFileSync(process.argv[1])); c.endpoint="http://127.0.0.1:1/api/observability/otlp"; c.caFile="/etc/kua-host/ca.crt"; fs.writeFileSync(process.argv[1],JSON.stringify(c)); fs.writeFileSync(process.argv[2],JSON.stringify({agentId:"ci-host",hostId:"ci-stable-host",token:"t".repeat(43)}),{mode:0o600})' "$fixture/config.json" "$fixture/identity.json"
           installer=agents/host/packaging/install-linux.sh
           trap 'if sudo test -f /opt/kua-host/.managed; then sudo sh "$installer" uninstall; fi' EXIT
           digest=$(sha256sum "$BINARY" | cut -d' ' -f1)
-          sudo sh "$installer" install "$BINARY" "$digest" "$fixture/config.json" "$fixture"
+          if sudo sh "$installer" install "$BINARY" "$digest" "$fixture/config.json" "$fixture" 2>/dev/null; then
+            echo "Installed although the configuration names caFile without a CA argument" >&2; exit 1
+          fi
+          sudo sh "$installer" install "$BINARY" "$digest" "$fixture/config.json" "$fixture" "$fixture/ca.crt"
           test "$(systemctl show kua-host -p User --value)" = kua-host
+          test "$(sudo stat -c '%a %U %G' /etc/kua-host/ca.crt)" = "640 root kua-host"
+          # GitHub runners are not containers: both sandbox protections must stay on.
+          test ! -e /etc/systemd/system/kua-host.service.d
+          test "$(systemctl show kua-host -p ProtectKernelTunables --value)" = yes
           for attempt in $(seq 1 20); do
             if sudo test -s /var/lib/kua-host/queue.json; then break; fi
             sleep 1
@@ -102,11 +110,19 @@ jobs:
           New-Item -ItemType Directory -Path $fixture | Out-Null
           $config = Get-Content agents/host/packaging/config.example.json -Raw | ConvertFrom-Json
           $config.endpoint = 'http://127.0.0.1:1/api/observability/otlp'
+          $config | Add-Member -NotePropertyName caFile -NotePropertyValue (Join-Path (Join-Path $env:ProgramData 'KuaHostAgent') 'ca.crt')
+          $caCert = New-SelfSignedCertificate -Subject 'CN=KUA CI gateway CA' -CertStoreLocation Cert:\CurrentUser\My -KeyUsage CertSign -NotAfter (Get-Date).AddDays(1)
+          "-----BEGIN CERTIFICATE-----`n$([Convert]::ToBase64String($caCert.RawData, 'InsertLineBreaks'))`n-----END CERTIFICATE-----" | Set-Content (Join-Path $fixture 'ca.crt') -Encoding ASCII
+          Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($caCert.Thumbprint)"
           $config | ConvertTo-Json | Set-Content (Join-Path $fixture 'config.json') -Encoding ASCII
           @{ agentId='ci-host'; hostId='ci-stable-host'; token=('t' * 43) } | ConvertTo-Json | Set-Content (Join-Path $fixture 'identity.json') -Encoding ASCII
           $installer = './agents/host/packaging/install-windows.ps1'
           try {
-            & $installer -Action Install -Binary $env:BINARY -Sha256 (Get-FileHash $env:BINARY).Hash -Config (Join-Path $fixture 'config.json') -EnrolledState $fixture
+            $refused = $false
+            try { & $installer -Action Install -Binary $env:BINARY -Sha256 (Get-FileHash $env:BINARY).Hash -Config (Join-Path $fixture 'config.json') -EnrolledState $fixture } catch { $refused = $true }
+            if (!$refused) { throw 'Installed although the configuration names caFile without -CaFile' }
+            & $installer -Action Install -Binary $env:BINARY -Sha256 (Get-FileHash $env:BINARY).Hash -Config (Join-Path $fixture 'config.json') -EnrolledState $fixture -CaFile (Join-Path $fixture 'ca.crt')
+            if (!(Test-Path (Join-Path $env:ProgramData 'KuaHostAgent/ca.crt'))) { throw 'Gateway CA not installed' }
             $service = Get-CimInstance Win32_Service -Filter "Name='KuaHostAgent'"
             if ($service.StartName -ne 'NT AUTHORITY\LocalService' -or $service.StartMode -ne 'Auto') { throw 'Incorrect service account/startup mode' }
             if ((& sc.exe qfailure KuaHostAgent | Out-String) -notmatch 'RESTART') { throw 'Missing service recovery actions' }

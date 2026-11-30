@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"strconv"
@@ -131,3 +132,28 @@ func parseServices(text string) (map[string]int, bool, error) {
 }
 
 func runPlatform(ctx context.Context, c config, dir string) error { return runAgent(ctx, c, dir) }
+
+// systemUptime reads /proc/uptime, which lxcfs virtualizes inside containers.
+// sysinfo(2), used by gopsutil, reports the node's uptime instead.
+func systemUptime(ctx context.Context) (float64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	data, err := os.ReadFile("/proc/uptime")
+	if err != nil {
+		return 0, errors.New("uptime unavailable")
+	}
+	return parseUptime(string(data))
+}
+
+func parseUptime(text string) (float64, error) {
+	fields := strings.Fields(text)
+	if len(fields) == 0 {
+		return 0, errors.New("unrecognized uptime")
+	}
+	seconds, err := strconv.ParseFloat(fields[0], 64)
+	if err != nil || seconds < 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+		return 0, errors.New("unrecognized uptime")
+	}
+	return seconds, nil
+}

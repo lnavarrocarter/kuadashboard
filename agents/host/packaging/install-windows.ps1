@@ -8,6 +8,7 @@ param(
   [string]$Sha256,
   [string]$Config,
   [string]$EnrolledState,
+  [string]$CaFile,
   [switch]$RequireSignature
 )
 $ErrorActionPreference = 'Stop'
@@ -17,6 +18,7 @@ $dataDir = Join-Path $env:ProgramData 'KuaHostAgent'
 $stateDir = Join-Path $dataDir 'state'
 $exe = Join-Path $binDir 'kua-host.exe'
 $marker = Join-Path $binDir '.managed'
+$installedCa = Join-Path $dataDir 'ca.crt'
 $eventSource = "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\$name"
 
 function Assert-NoLink([string]$Path) {
@@ -58,6 +60,18 @@ if ($Action -eq 'Install') {
   }
   Assert-NoLink $Config
   Assert-NoLink (Join-Path $EnrolledState 'identity.json')
+  # A private gateway CA is installed next to the configuration, the only caFile it may name.
+  $configuredCa = (Get-Content -LiteralPath $Config -Raw | ConvertFrom-Json).caFile
+  if ($configuredCa -and [IO.Path]::GetFullPath($configuredCa) -ne [IO.Path]::GetFullPath($installedCa)) { throw "caFile must be $installedCa; pass the CA certificate with -CaFile." }
+  if ($configuredCa -and !$CaFile) { throw 'The configuration names caFile; pass the gateway CA certificate with -CaFile.' }
+  if ($CaFile) {
+    if (!$configuredCa) { throw "A CA certificate was given but the configuration has no caFile; set it to $installedCa." }
+    Assert-NoLink $CaFile
+    $caText = if (Test-Path -LiteralPath $CaFile -PathType Leaf) { Get-Content -LiteralPath $CaFile -Raw } else { '' }
+    if ($caText -notmatch '-----BEGIN CERTIFICATE-----' -or $caText -match 'PRIVATE KEY') {
+      throw 'Provide the gateway CA as a PEM certificate file without a private key.'
+    }
+  }
 } elseif (!(Test-Path -LiteralPath $marker) -or (Get-Content -LiteralPath $marker -Raw).Trim() -ne 'kua-host-v1' -or !$existing) {
   throw 'Not a managed KUA host installation.'
 }
@@ -67,7 +81,7 @@ if ($Action -eq 'Uninstall') {
   & sc.exe delete $name | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'Cannot delete the agent service.' }
   Remove-Item -LiteralPath $eventSource
-  foreach ($file in @($exe, "$exe.previous", "$exe.next", $marker, (Join-Path $dataDir 'config.json'),
+  foreach ($file in @($exe, "$exe.previous", "$exe.next", $marker, (Join-Path $dataDir 'config.json'), $installedCa,
     (Join-Path $stateDir 'identity.json'), (Join-Path $stateDir 'queue.json'), (Join-Path $stateDir 'agent.lock'))) {
     if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
   }
@@ -110,6 +124,7 @@ if ($Action -eq 'Upgrade') {
   Set-PrivateDirectory $stateDir 'Modify'
   Copy-Item -LiteralPath $Binary -Destination $exe
   Copy-Item -LiteralPath $Config -Destination (Join-Path $dataDir 'config.json')
+  if ($CaFile) { Copy-Item -LiteralPath $CaFile -Destination $installedCa }
   Copy-Item -LiteralPath (Join-Path $EnrolledState 'identity.json') -Destination (Join-Path $stateDir 'identity.json')
   Set-Content -LiteralPath $marker -Value 'kua-host-v1' -Encoding ASCII
   New-Item -Path $eventSource -Force | Out-Null

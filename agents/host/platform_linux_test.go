@@ -84,3 +84,17 @@ func TestProcessSampleSkipsKernelThreads(t *testing.T) {
 		t.Fatal("the test process is missing from a complete process sample")
 	}
 }
+
+func TestUptimeComesFromProcUptime(t *testing.T) {
+	if got, err := parseUptime("144.21 287.03\n"); err != nil || got != 144.21 {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	for _, bad := range []string{"", "abc 1", "-5 1", "NaN 1"} {
+		if _, err := parseUptime(bad); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+	if _, err := systemUptime(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}

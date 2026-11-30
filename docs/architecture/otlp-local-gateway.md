@@ -127,7 +127,7 @@ On Arch/Omarchy or Debian/Ubuntu with systemd:
 
 ```sh
 sudo sh packaging/install-linux.sh install /absolute/kua-host <sha256> \
-  /absolute/config.json /absolute/enrolled-state
+  /absolute/config.json /absolute/enrolled-state [/absolute/gateway-ca.crt]
 sudo sh packaging/install-linux.sh upgrade /absolute/new-kua-host <sha256>
 sudo sh packaging/install-linux.sh uninstall
 ```
@@ -135,7 +135,16 @@ sudo sh packaging/install-linux.sh uninstall
 This installs a dedicated `kua-host` account without a login shell and a hardened
 unit under `/etc/systemd/system`. Only `/var/lib/kua-host` is writable by the
 service; CPU is capped at 10%, memory at 128 MiB, and core dumps are disabled.
-Inspect `journalctl -u kua-host` for errors. Upgrades require a newer binary,
+A private gateway CA is passed as the optional last argument and installed as
+`/etc/kua-host/ca.crt` (root:kua-host, 0640); the configuration must then set
+`"caFile": "/etc/kua-host/ca.crt"`, and the installer refuses a mismatch either way.
+Inside a container (`systemd-detect-virt --container`: LXC, systemd-nspawn…) the
+installer adds `kua-host.service.d/container.conf`, which turns off
+`ProtectKernelTunables` and `ProtectControlGroups`: they remount `/proc` and `/sys`
+in the sandbox, hiding the container's lxcfs views, so the agent reported the
+node's memory instead of the container's. The service still runs as an
+unprivileged user without capabilities. Uptime is read from `/proc/uptime`, which
+lxcfs virtualizes, instead of `sysinfo(2)`. Inspect `journalctl -u kua-host` for errors. Upgrades require a newer binary,
 preserve identity/buffer/configuration and restore the old binary on startup
 failure. Removal stops/disables the unit and deletes the installed credentials
 and configuration; unknown extra files are retained rather than recursively
@@ -144,7 +153,9 @@ you retained outside the installation.
 
 On Windows, run `packaging/install-windows.ps1` in an elevated Windows PowerShell
 session with `-Action Install -Binary <exe> -Sha256 <digest> -Config <json>
--EnrolledState <directory>`. It installs an automatic Windows Service under
+-EnrolledState <directory> [-CaFile <gateway-ca.crt>]`. With `-CaFile`, the CA is
+installed as `%ProgramData%\KuaHostAgent\ca.crt`, which the configuration's `caFile`
+must name. It installs an automatic Windows Service under
 **LocalService**, protected ACLs and an Application Event Log source. The service
 runs in a Job Object with the Linux unit's budget (128 MiB per process, CPU hard
 cap of 10%) and restarts after failures (10 s, 30 s, then 60 s; reset after a
