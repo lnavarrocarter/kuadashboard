@@ -11,6 +11,35 @@ import (
 	"time"
 )
 
+// Upper bound on /proc entries inspected per collection, kernel threads included.
+const maxProcessScan = 4096
+
+// pfKthread is PF_KTHREAD from include/linux/sched.h.
+const pfKthread = 0x00200000
+
+// kernelThread reports whether a /proc/<pid>/stat line belongs to a kernel
+// thread. The command name can contain spaces and parentheses, so fields are
+// read after the last ')'. ok is false for a line that cannot be parsed.
+func kernelThread(stat string) (kthread bool, ok bool) {
+	end := strings.LastIndexByte(stat, ')')
+	if end < 0 {
+		return false, false
+	}
+	fields := strings.Fields(stat[end+1:])
+	// state ppid pgrp session tty_nr tpgid flags ...
+	if len(fields) < 7 {
+		return false, false
+	}
+	flags, err := strconv.ParseUint(fields[6], 10, 64)
+	if err != nil {
+		return false, false
+	}
+	return flags&pfKthread != 0, true
+}
+
+// processIDs samples user-space processes. Kernel threads have no resident
+// memory of their own and used to fill most of the sample, and processes that
+// exit while scanning are skipped.
 func processIDs(ctx context.Context, limit int) ([]int32, bool, error) {
 	f, err := os.Open("/proc")
 	if err != nil {
@@ -18,15 +47,26 @@ func processIDs(ctx context.Context, limit int) ([]int32, bool, error) {
 	}
 	defer f.Close()
 	pids := []int32{}
+	scanned := 0
 	for ctx.Err() == nil {
 		names, err := f.Readdirnames(64)
 		for _, name := range names {
-			if pid, err := strconv.ParseInt(name, 10, 32); err == nil && pid > 0 {
-				if len(pids) == limit {
-					return pids, true, nil
-				}
-				pids = append(pids, int32(pid))
+			pid, err := strconv.ParseInt(name, 10, 32)
+			if err != nil || pid <= 0 {
+				continue
 			}
+			if len(pids) == limit || scanned == maxProcessScan {
+				return pids, true, nil
+			}
+			scanned++
+			stat, err := os.ReadFile("/proc/" + name + "/stat")
+			if err != nil {
+				continue
+			}
+			if kthread, ok := kernelThread(string(stat)); !ok || kthread {
+				continue
+			}
+			pids = append(pids, int32(pid))
 		}
 		if err == io.EOF {
 			return pids, false, nil

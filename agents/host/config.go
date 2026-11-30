@@ -106,6 +106,18 @@ func loadConfig(file string) (config, error) {
 	return c, nil
 }
 
+// existingPrivateDir validates a state directory without creating it, for
+// commands that must not change the host (check).
+func existingPrivateDir(dir string) error {
+	if !filepath.IsAbs(dir) {
+		return errors.New("state directory must be absolute")
+	}
+	if _, err := os.Lstat(dir); err != nil {
+		return errors.New("state directory does not exist; check does not create it")
+	}
+	return privateDir(dir)
+}
+
 func privateDir(dir string) error {
 	if !filepath.IsAbs(dir) {
 		return errors.New("state directory must be absolute")

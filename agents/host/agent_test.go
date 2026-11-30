@@ -411,3 +411,18 @@ func TestOperatorStopsAreDistinguishedFromRetryableFailures(t *testing.T) {
 		t.Fatal("authorization or contract failures must not be treated as one bad batch")
 	}
 }
+
+func TestCheckDoesNotCreateTheStateDirectory(t *testing.T) {
+	dir := testDir(t)
+	configFile := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(configFile, []byte(`{"endpoint":"http://127.0.0.1:7190/api/observability/otlp","name":"check host"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "never-created")
+	if err := execute(t.Context(), []string{"check", "-config", configFile, "-state-dir", missing}); err == nil {
+		t.Fatal("check accepted a state directory that does not exist")
+	}
+	if _, err := os.Lstat(missing); !os.IsNotExist(err) {
+		t.Fatal("check created the state directory")
+	}
+}
