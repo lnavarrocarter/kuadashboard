@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/shirou/gopsutil/v4/host"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/eventlog"
@@ -204,4 +205,9 @@ func runPlatform(ctx context.Context, c config, dir string) error {
 		log.Warning(1, "resource limits not applied: "+err.Error())
 	}
 	return svc.Run(serviceName, &serviceHandler{cfg: c, dir: dir, log: log})
+}
+
+func systemUptime(ctx context.Context) (float64, error) {
+	seconds, err := host.UptimeWithContext(ctx)
+	return float64(seconds), err
 }

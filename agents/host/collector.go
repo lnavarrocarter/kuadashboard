@@ -14,7 +14,6 @@ import (
 
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/disk"
-	"github.com/shirou/gopsutil/v4/host"
 	"github.com/shirou/gopsutil/v4/mem"
 	gnet "github.com/shirou/gopsutil/v4/net"
 	"github.com/shirou/gopsutil/v4/process"
@@ -69,8 +68,8 @@ func (c *collector) collect(ctx context.Context, cfg config) []sample {
 	} else {
 		failed("paging_unavailable")
 	}
-	if uptime, err := host.UptimeWithContext(ctx); err == nil {
-		add("system.uptime", "s", float64(uptime))
+	if uptime, err := systemUptime(ctx); err == nil {
+		add("system.uptime", "s", uptime)
 	} else {
 		failed("uptime_unavailable")
 	}
