@@ -42,6 +42,123 @@ All endpoints are under `/api/observability/otlp`:
 
 The enrollment token and agent token are stored only as SHA-256 digests. The gateway database is `apm-otlp.sqlite3` in KUA's data directory and uses owner-only permissions. The gateway has its own database so installing this feature does not migrate or rewrite existing APM data.
 
+## Native Linux and Windows host agent (preview)
+
+The Go module in `agents/host` builds a standalone `kua-host` binary for Linux
+and Windows. Go **1.26.11 or newer** is required for the patched standard library.
+The host needs no Node.js, Python, cloud credentials or administrative runtime.
+Build and validate from that directory:
+
+```sh
+go test -race ./...
+go vet ./...
+go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+go build -trimpath -o kua-host .
+```
+
+Copy `packaging/config.example.json` to a protected configuration file. On Linux,
+use `chmod 600` for configuration and token files and `chmod 700` for the state
+directory. Windows requires explicit ACLs restricted to the current user,
+SYSTEM, Administrators and (for the service) LocalService; inherited Users or
+Everyone access is rejected. Tokens are never accepted as command-line values.
+
+On the gateway host, issue an enrollment token through the local gateway and
+write it to an owner-only file without printing it or adding it to shell
+history. With the gateway's numeric loopback URL in the configuration, run:
+
+```sh
+./kua-host enroll -config /absolute/config.json -state-dir /absolute/state \
+  -token-file /absolute/one-use-token
+./kua-host run -config /absolute/config.json -state-dir /absolute/state
+```
+
+Delete the one-use token file after successful enrollment. Enrollment refuses
+to replace an existing identity. The random host ID in `identity.json` survives
+restarts and upgrades; hardware serials, machine IDs and the OS hostname are not
+collected. For a remote host, enroll on the gateway host, transfer the protected
+identity/configuration securely, and change `endpoint` to the ingestion-only
+HTTPS listener. Optional `caFile` trusts a private gateway CA; TLS verification
+cannot be disabled. Redirects and HTTP proxy environment variables are not used.
+The agent never performs remote enrollment against the ingestion-only listener.
+
+The agent reports CPU time/utilization (utilization starts with the second
+sample), memory, paging, per-device disk IO (up to 32 devices), aggregate network
+counters, uptime and the filesystem containing its local state. Disk devices
+are separate series: stacked devices must not be summed as physical throughput.
+Other filesystems are not enumerated, avoiding disconnected mounts and private
+mount paths. CPU/RSS and collection duration for the agent itself are measured.
+Optional `collectProcesses` samples at most 128 PIDs and exports aggregate sampled
+RSS/counts/inaccessible counts, not a complete process inventory.
+`collectServices` reports up to 512 service states through systemd or the
+read-only Windows Service Control Manager. Both options default to **false**.
+No process arguments/names, environment, SQL, file contents or mount paths are
+exported. Permission failures and unsupported collectors emit explicit
+`kua.agent.collector.errors` evidence; missing measurements are not zeroes.
+
+The interval defaults to 30 seconds (10..3600 allowed). `queue.json` persists
+at most 60 batches/1 MiB by default, configurable up to 120 batches/8 MiB.
+Individual OTLP batches are capped at 128 KiB and expire after 24 hours.
+Oldest samples are dropped on overflow, with a diagnostic and a drop counter.
+Retries use bounded exponential backoff and honor `Retry-After` up to five
+minutes; replay is at most four batches per collection cycle. File locks prevent
+two senders from sharing state. A 401/403 disables the identity durably, purges
+the buffered samples and stops the process. Re-enrollment requires operator
+action; restarting the service cannot silently resume a revoked identity.
+
+### Service installation and upgrade
+
+Run installers only on the intended agent host, not a shared development machine.
+Both require the binary's **trusted SHA-256 digest** and a pre-enrolled identity.
+They refuse unmanaged/existing installation targets. The numeric agent release
+version is independent from the Dashboard version; preview builds are not signed
+production releases.
+
+On Arch/Omarchy or Debian/Ubuntu with systemd:
+
+```sh
+sudo sh packaging/install-linux.sh install /absolute/kua-host <sha256> \
+  /absolute/config.json /absolute/enrolled-state
+sudo sh packaging/install-linux.sh upgrade /absolute/new-kua-host <sha256>
+sudo sh packaging/install-linux.sh uninstall
+```
+
+This installs a dedicated `kua-host` account without a login shell and a hardened
+unit under `/etc/systemd/system`. Only `/var/lib/kua-host` is writable by the
+service; CPU is capped at 10%, memory at 128 MiB, and core dumps are disabled.
+Inspect `journalctl -u kua-host` for errors. Upgrades require a newer binary,
+preserve identity/buffer/configuration and restore the old binary on startup
+failure. Removal stops/disables the unit and deletes the installed credentials
+and configuration; unknown extra files are retained rather than recursively
+deleted. Revoke the agent ID in KUA separately, and remove any enrollment copies
+you retained outside the installation.
+
+On Windows, run `packaging/install-windows.ps1` in an elevated Windows PowerShell
+session with `-Action Install -Binary <exe> -Sha256 <digest> -Config <json>
+-EnrolledState <directory>`. It installs an automatic Windows Service under
+**LocalService**, protected ACLs and an Application Event Log source. Use
+`-Action Upgrade -Binary <new-exe> -Sha256 <digest>` for a version-increasing
+update with rollback, and `-Action Uninstall` to remove the service, configuration,
+buffer and credentials. `-RequireSignature` additionally requires a valid
+Authenticode signature. Sign production binaries and this PowerShell installer
+with the distribution certificate; unsigned CI artifacts are preview-only.
+
+### Evidence and remaining acceptance
+
+`KUA_HOST_AGENT_BIN=/absolute/kua-host node scripts/run-host-agent-smoke.js`
+(from the repository root) runs the actual binary against the real temporary
+KUA gateway. It covers enrollment, freshness, host/self metrics, offline buffering,
+restart/replay, stable identity and revocation without cloud credentials or
+installing any local service.
+
+The native CI workflow additionally tests Linux and Windows collectors, permissions
+and buffer limits, then installs/restarts/upgrades/uninstalls services on disposable
+hosted runners. An SCM restart is not a real machine reboot. Arch/Omarchy service
+acceptance, Windows reboot/signing/distribution and sustained resource benchmarks
+still need explicit evidence. The gateway metrics are available through
+`GET /metrics?host=<agent-id>&service=kua-host`; a dedicated host inventory/dashboard
+and broader filesystem/process discovery are not implemented by this preview.
+Do not close #377/#378 or the full 2.1 milestone based only on native CI.
+
 ## Metrics and limits
 
 Resource identity uses a bounded allowlist of OpenTelemetry resource attributes, including `service.name`, `service.namespace`, `service.version`, `service.instance.id`, `host.id`, `host.name`, `deployment.environment.name`, `cloud.provider`, `cloud.region`, and Kubernetes cluster/namespace/workload names. `service.name` is required. Metric point attributes are bounded and filtered; keys that can carry credentials, user identity, request bodies, URLs or SQL are discarded. This is an allowlist policy, not a guarantee that arbitrary custom labels are safe.

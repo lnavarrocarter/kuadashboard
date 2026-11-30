@@ -1,0 +1,9 @@
+{
+  "endpoint": "http://127.0.0.1:7190/api/observability/otlp",
+  "name": "KUA host",
+  "intervalSeconds": 30,
+  "maxBufferedBatches": 60,
+  "maxBufferedBytes": 1048576,
+  "collectProcesses": false,
+  "collectServices": false
+}
