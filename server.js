@@ -3,6 +3,7 @@
 const otelRuntime = require('./lib/apm/otelBootstrap').startOtel();
 const { redactText } = require('./lib/logRedaction');
 const express    = require('express');
+const { rateLimit } = require('express-rate-limit');
 const http       = require('http');
 const https      = require('https');
 const net        = require('net');
@@ -3585,7 +3586,12 @@ wssVercelLogs.on('connection', (ws, req) => {
 
 // For any GET that doesn't match an API route or static file, serve index.html
 // so the Vue SPA can handle client-side routing.
-app.get('/{*path}', (req, res) => {
+app.get('/{*path}', rateLimit({
+  windowMs: 60 * 1000,
+  limit: 300,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+}), (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 

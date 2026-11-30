@@ -80,3 +80,31 @@ dry run confirms the remaining automatic fix would downgrade Electron Builder
 from 26.18.x to 24.13.3 across a major version, so it is not applied without
 cross-platform packaging validation. The builder finding remains tracked in
 #392 pending a compatible upstream release and the package matrix.
+
+## 2.1 integration preview follow-up
+
+The isolated branch combining #442, #415 and #389 was audited again. The OTLP
+merge introduced `@opentelemetry/instrumentation-http` 0.221.0, affected by
+[GHSA-3v2p-hm54-8qcq](https://github.com/advisories/GHSA-3v2p-hm54-8qcq).
+It is now pinned to 0.223.0, matching the existing SDK/exporter release line.
+The previously validated nodemon 3.1.11 pin is restored rather than retaining
+the merged 3.1.14/minimatch advisory. Electron Builder is not downgraded.
+
+| Area | All moderate findings | High / critical |
+| --- | ---: | --- |
+| Root | 6 | 0 / 0 |
+| Frontend | 5 | 0 / 0 |
+| VS Code | 2 | 0 / 0 |
+| Docs | 0 | 0 / 0 |
+
+These are separate `npm audit --json` results for the integration lockfiles.
+The root `npm audit --omit=dev --json` reports zero vulnerabilities after the
+HTTP instrumentation fix. #392 remains open for compatible tooling fixes.
+
+The integration backend passes 1,424 tests and the frontend passes 1,496.
+The production frontend build and isolated full-server tracing/revocation/
+throttling smoke pass. The smoke uses a synthetic browser-relay parent but real
+Node HTTP and SQLite instrumentation. Hosted CodeQL and cross-platform packages
+still need validation on the integration head; local fixes are not proof that
+the hosted security gate is green. Real Vercel OAuth remains blocked on a
+staging broker and securely configured credentials.

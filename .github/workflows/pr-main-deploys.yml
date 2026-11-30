@@ -42,6 +42,11 @@ jobs:
         working-directory: frontend
         run: npm test
 
+      - name: Build frontend and verify isolated local integration
+        run: |
+          npm run build:frontend
+          npm run smoke:local
+
       # VS Code extension (#302): tests and a .vsix that packages cleanly.
       - name: Install VS Code extension dependencies
         working-directory: vscode

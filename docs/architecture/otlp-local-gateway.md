@@ -2,6 +2,31 @@
 
 The versioned agent contract is **1**. It accepts OTLP/HTTP JSON metrics (`POST /api/observability/otlp/v1/metrics`) and traces (`POST /api/observability/otlp/v1/traces`) and implements OTLP success responses as JSON `{}`. Metrics currently accept gauge and sum points. Traces preserve parent span ids and span links. Kua's own browser, Node.js and SQLite path now supports opt-in instrumentation and W3C context propagation; other services can export directly or through an OpenTelemetry Collector.
 
+## Isolated local integration check
+
+After installing the root and frontend dependencies, run:
+
+```sh
+npm run build:frontend
+npm run smoke:local
+```
+
+The check starts and stops its own loopback server using temporary data, an empty
+home directory and an allowlisted child environment. It does not import existing
+profiles or connect to the real control plane. Read-only mode is forced. Temporary
+data and enrollment credentials are removed when the check finishes.
+Run it from a clean worktree: assignments in `.env` or `config/runtime.env` are
+rejected so application startup cannot load real credentials from those files.
+
+It verifies UI/API readiness, W3C parent propagation from a synthetic browser-relay
+span through a real HTTP request and instrumented SQLite calls, agent revocation
+and SPA fallback throttling. The browser span is a fixture, not browser automation;
+SQLite client calls do not imply database-server instrumentation. It does not
+validate cloud workloads, native Linux/Windows agents, Docker/NGINX/IIS/database
+collectors, Java/Python setup or real Vercel OAuth. These remain separate release
+acceptance requirements. This integration check is not a declaration that 2.1 is
+ready for release.
+
 ## Agent lifecycle
 
 All endpoints are under `/api/observability/otlp`:
