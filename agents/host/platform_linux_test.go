@@ -29,7 +29,7 @@ func TestPrivateFilesRejectWorldReadableAndSymlinks(t *testing.T) {
 		t.Fatal("symlink credential accepted")
 	}
 	os.WriteFile(filepath.Join(dir, "queue.json"), []byte("{"), 0600)
-	if _, err := loadQueue(dir, testConfig(), time.Now()); err == nil {
+	if _, _, err := loadQueue(dir, testConfig(), time.Now()); err == nil {
 		t.Fatal("corrupt queue silently discarded")
 	}
 }

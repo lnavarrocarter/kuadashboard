@@ -101,9 +101,16 @@ Individual OTLP batches are capped at 128 KiB and expire after 24 hours.
 Oldest samples are dropped on overflow, with a diagnostic and a drop counter.
 Retries use bounded exponential backoff and honor `Retry-After` up to five
 minutes; replay is at most four batches per collection cycle. File locks prevent
-two senders from sharing state. A 401/403 disables the identity durably, purges
-the buffered samples and stops the process. Re-enrollment requires operator
-action; restarting the service cannot silently resume a revoked identity.
+two senders from sharing state. A batch the gateway rejects itself (400, 413 or
+422) is dropped and counted, so one bad batch never blocks later samples. When the
+clock moves back, buffered batches dated in the future are dropped and counted at
+start instead of blocking it; an unreadable `queue.json` still stops the agent.
+A 401/403 disables the identity durably, purges the buffered samples and stops
+the process. Revocation, a missing agent (404) and a contract mismatch (409) exit
+with status **3**: the systemd unit does not restart on it
+(`RestartPreventExitStatus=3`) and the Windows Service stops cleanly without its
+recovery actions. Re-enrollment requires operator action; restarting the service
+cannot silently resume a revoked identity.
 
 ### Service installation and upgrade
 
@@ -135,7 +142,10 @@ you retained outside the installation.
 On Windows, run `packaging/install-windows.ps1` in an elevated Windows PowerShell
 session with `-Action Install -Binary <exe> -Sha256 <digest> -Config <json>
 -EnrolledState <directory>`. It installs an automatic Windows Service under
-**LocalService**, protected ACLs and an Application Event Log source. Use
+**LocalService**, protected ACLs and an Application Event Log source. The service
+runs in a Job Object with the Linux unit's budget (128 MiB per process, CPU hard
+cap of 10%) and restarts after failures (10 s, 30 s, then 60 s; reset after a
+day). Use
 `-Action Upgrade -Binary <new-exe> -Sha256 <digest>` for a version-increasing
 update with rollback, and `-Action Uninstall` to remove the service, configuration,
 buffer and credentials. `-RequireSignature` additionally requires a valid

@@ -109,6 +109,8 @@ jobs:
             & $installer -Action Install -Binary $env:BINARY -Sha256 (Get-FileHash $env:BINARY).Hash -Config (Join-Path $fixture 'config.json') -EnrolledState $fixture
             $service = Get-CimInstance Win32_Service -Filter "Name='KuaHostAgent'"
             if ($service.StartName -ne 'NT AUTHORITY\LocalService' -or $service.StartMode -ne 'Auto') { throw 'Incorrect service account/startup mode' }
+            if ((& sc.exe qfailure KuaHostAgent | Out-String) -notmatch 'RESTART') { throw 'Missing service recovery actions' }
+            if ((& sc.exe qfailureflag KuaHostAgent | Out-String) -notmatch 'TRUE') { throw 'Recovery does not cover error exits' }
             $queue = Join-Path $env:ProgramData 'KuaHostAgent/state/queue.json'
             for ($i=0; $i -lt 20 -and !(Test-Path $queue); $i++) { Start-Sleep 1 }
             if (!(Test-Path $queue) -or (Get-Item $queue).Length -gt 1048576) { throw 'Missing or unbounded service buffer' }

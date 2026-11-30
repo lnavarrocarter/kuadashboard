@@ -46,29 +46,38 @@ func (q *queue) push(c config, at time.Time, payload []byte) error {
 	return nil
 }
 
-func loadQueue(dir string, c config, now time.Time) (queue, error) {
+// loadQueue refuses an unreadable or structurally corrupt buffer, so damage is
+// never silently hidden. Individual batches that cannot be replayed (dated in
+// the future after the clock moved back, or oversized) are dropped, counted in
+// Dropped and reported by the returned count instead of blocking every start.
+func loadQueue(dir string, c config, now time.Time) (queue, int, error) {
 	var q queue
 	file := filepath.Join(dir, "queue.json")
 	if _, err := os.Lstat(file); os.IsNotExist(err) {
-		return q, nil
+		return q, 0, nil
 	}
 	b, err := readPrivate(file, 9*1024*1024)
 	if err != nil {
-		return q, err
+		return q, 0, err
 	}
 	if err = decode(b, &q); err != nil {
-		return q, err
+		return q, 0, err
 	}
 	if q.Batches == nil || len(q.Batches) > 120 {
-		return q, errors.New("buffer is missing batches or exceeds its count limit")
+		return q, 0, errors.New("buffer is missing batches or exceeds its count limit")
 	}
-	var last int64
+	kept := q.Batches[:0]
+	latest := now.Add(time.Minute).UnixMilli()
 	for _, b := range q.Batches {
-		if len(b.Payload) > maxPayloadBytes || b.At < last || b.At > now.Add(time.Minute).UnixMilli() {
-			return q, errors.New("invalid persisted batch")
+		if len(b.Payload) > maxPayloadBytes || b.At <= 0 || b.At > latest || !json.Valid(b.Payload) {
+			continue
 		}
-		last = b.At
+		kept = append(kept, b)
 	}
+	discarded := len(q.Batches) - len(kept)
+	q.Batches = kept
+	q.Dropped += uint64(discarded)
+	sort.SliceStable(q.Batches, func(i, j int) bool { return q.Batches[i].At < q.Batches[j].At })
 	q.trim(c, now)
-	return q, nil
+	return q, discarded, nil
 }

@@ -85,7 +85,7 @@ async function main() {
     assert.equal(JSON.parse(fs.readFileSync(path.join(state, 'identity.json'), 'utf8')).hostId, id.hostId);
     store.revoke(id.agentId);
     const code = await Promise.race([done, delay(20_000).then(() => { throw new Error('Revoked agent did not stop'); })]);
-    assert.equal(code, 1);
+    assert.equal(code, 3, 'Revocation must exit with the operator-action status so systemd does not restart it');
     assert.equal(JSON.parse(fs.readFileSync(path.join(state, 'identity.json'), 'utf8')).disabled, true);
     assert.equal(queue().batches.length, 0);
     assert.ok(!logs.includes(id.token) && !logs.includes(issued.token), 'Agent logs exposed a credential');

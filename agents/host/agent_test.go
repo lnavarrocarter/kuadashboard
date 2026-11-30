@@ -119,8 +119,8 @@ func TestQueueCapacityRetentionAndRestart(t *testing.T) {
 	if err := savePrivate(filepath.Join(dir, "queue.json"), q); err != nil {
 		t.Fatal(err)
 	}
-	reloaded, err := loadQueue(dir, cfg, now.Add(10*time.Second))
-	if err != nil || len(reloaded.Batches) != 3 || reloaded.Dropped != 7 {
+	reloaded, discarded, err := loadQueue(dir, cfg, now.Add(10*time.Second))
+	if err != nil || discarded != 0 || len(reloaded.Batches) != 3 || reloaded.Dropped != 7 {
 		t.Fatal("restart lost buffered samples")
 	}
 	reloaded.trim(cfg, now.Add(25*time.Hour))
@@ -201,8 +201,8 @@ func TestOfflineReplayBackpressureAndRevocation(t *testing.T) {
 	if strings.Contains(log.String(), "secret-that") || strings.Contains(log.String(), r.id.Token) {
 		t.Fatal("logs contain response bodies or credentials")
 	}
-	if err := runAgent(t.Context(), cfg, dir); err == nil {
-		t.Fatal("disabled identity restarted")
+	if err := runAgent(t.Context(), cfg, dir); !errors.Is(err, errOperatorAction) {
+		t.Fatal("disabled identity restarted or was not marked for the operator")
 	}
 }
 
@@ -313,5 +313,101 @@ func TestPartialMetricsAcknowledgmentDoesNotDiscardSamples(t *testing.T) {
 	err = r.cycle(t.Context(), time.Now())
 	if err == nil || len(r.queue.Batches) != 1 || strings.Contains(err.Error()+log.String(), "private response") {
 		t.Fatal("rejected metrics were discarded or private response was exposed")
+	}
+}
+
+func TestRejectedBatchIsDroppedAndSendingContinues(t *testing.T) {
+	dir := testDir(t)
+	cfg := testConfig()
+	var metrics, rejected atomic.Int32
+	rejected.Store(1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if !strings.HasSuffix(req.URL.Path, "/metrics") {
+			io.WriteString(w, `{"status":"active","contractVersion":1}`)
+			return
+		}
+		if rejected.Add(-1) >= 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			io.WriteString(w, `{"error":"INVALID_ATTRIBUTES"}`)
+			return
+		}
+		metrics.Add(1)
+		io.WriteString(w, "{}")
+	}))
+	defer server.Close()
+	client, err := newClient(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+	var log bytes.Buffer
+	token := strings.Repeat("t", 43)
+	r := runner{cfg: cfg, dir: dir, id: identity{AgentID: "test-agent", HostID: "host", Token: token}, log: &log,
+		collect: func(context.Context, config) []sample {
+			return []sample{{Name: "system.memory.usage", Unit: "By", Value: 1}}
+		},
+		transport: &transport{client: client, endpoint: server.URL, token: token}}
+	now := time.Now().Truncate(time.Millisecond)
+	// Two buffered batches: the gateway rejects the first, the second must still be sent.
+	if err := r.queue.push(cfg, now.Add(-time.Second), []byte(`{"resourceMetrics":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.cycle(t.Context(), now); err != nil {
+		t.Fatalf("a rejected batch stopped the agent: %v", err)
+	}
+	if len(r.queue.Batches) != 0 || r.queue.Dropped != 1 || metrics.Load() != 1 {
+		t.Fatalf("rejected batch not dropped or later batch not sent: queued=%d dropped=%d sent=%d", len(r.queue.Batches), r.queue.Dropped, metrics.Load())
+	}
+	if !strings.Contains(log.String(), "HTTP 400") || strings.Contains(log.String(), "INVALID_ATTRIBUTES") {
+		t.Fatal("rejection not logged, or gateway response body logged")
+	}
+	reloaded, _, err := loadQueue(dir, cfg, now)
+	if err != nil || len(reloaded.Batches) != 0 || reloaded.Dropped != 1 {
+		t.Fatal("dropped batch was not persisted")
+	}
+}
+
+func TestBatchesFromAFutureClockAreDroppedInsteadOfBlockingStart(t *testing.T) {
+	dir := testDir(t)
+	cfg := testConfig()
+	now := time.Now().Truncate(time.Millisecond)
+	q := queue{Batches: []batch{
+		{At: now.Add(-time.Minute).UnixMilli(), Payload: json.RawMessage(`{"resourceMetrics":[]}`)},
+		{At: now.Add(3 * time.Hour).UnixMilli(), Payload: json.RawMessage(`{"resourceMetrics":[]}`)},
+		{At: now.Add(-2 * time.Minute).UnixMilli(), Payload: json.RawMessage(`{"resourceMetrics":[]}`)},
+		{At: now.Add(-30 * time.Second).UnixMilli(), Payload: json.RawMessage(`{"resourceMetrics":[]}`)},
+	}, Dropped: 2}
+	if err := savePrivate(filepath.Join(dir, "queue.json"), q); err != nil {
+		t.Fatal(err)
+	}
+	loaded, discarded, err := loadQueue(dir, cfg, now)
+	if err != nil || discarded != 1 || loaded.Dropped != 3 || len(loaded.Batches) != 3 {
+		t.Fatalf("future batch blocked start or was not counted: err=%v discarded=%d dropped=%d kept=%d", err, discarded, loaded.Dropped, len(loaded.Batches))
+	}
+	for i := 1; i < len(loaded.Batches); i++ {
+		if loaded.Batches[i].At < loaded.Batches[i-1].At {
+			t.Fatal("kept batches are not in replay order")
+		}
+	}
+}
+
+func TestOperatorStopsAreDistinguishedFromRetryableFailures(t *testing.T) {
+	for _, tc := range []struct {
+		status   int
+		operator bool
+	}{{401, true}, {403, true}, {404, true}, {409, true}, {429, false}, {503, false}} {
+		r := runner{dir: testDir(t), log: io.Discard}
+		err := r.handleError(&gatewayError{Status: tc.status}, time.Now())
+		if got := errors.Is(err, errOperatorAction); got != tc.operator {
+			t.Fatalf("HTTP %d: operator stop = %v, want %v (err=%v)", tc.status, got, tc.operator, err)
+		}
+	}
+	for _, status := range []int{400, 413, 422} {
+		if !(&gatewayError{Status: status}).rejectsBatch() {
+			t.Fatalf("HTTP %d does not drop the rejected batch", status)
+		}
+	}
+	if (&gatewayError{Status: 401}).rejectsBatch() || (&gatewayError{Status: 409}).rejectsBatch() {
+		t.Fatal("authorization or contract failures must not be treated as one bad batch")
 	}
 }

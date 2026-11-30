@@ -118,6 +118,12 @@ if ($Action -eq 'Upgrade') {
   $command = "`"$exe`" run -config `"$(Join-Path $dataDir 'config.json')`" -state-dir `"$stateDir`""
   $credential = New-Object Management.Automation.PSCredential('NT AUTHORITY\LocalService', (New-Object Security.SecureString))
   New-Service -Name $name -BinaryPathName $command -DisplayName 'KUA Host Agent' -StartupType Automatic -Credential $credential | Out-Null
+  # Restart after a failure, like Restart=on-failure on Linux. A stop that needs the
+  # operator (revoked identity) exits cleanly and is not restarted.
+  & sc.exe failure $name reset= 86400 actions= restart/10000/restart/30000/restart/60000 | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Cannot configure service recovery.' }
+  & sc.exe failureflag $name 1 | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Cannot configure service recovery for error exits.' }
   Start-Agent
 }
 Write-Output 'Agent is active under LocalService. Verify fresh metrics and self CPU/RSS in KUA.'

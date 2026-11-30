@@ -14,6 +14,9 @@ import (
 )
 
 var version = "0.1.0"
+
+const exitOperatorAction = 3
+
 var stateFilesystem string
 
 func main() {
@@ -21,6 +24,10 @@ func main() {
 	defer stop()
 	if err := execute(ctx, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		if errors.Is(err, errOperatorAction) {
+			// The systemd unit does not restart on this status (RestartPreventExitStatus).
+			os.Exit(exitOperatorAction)
+		}
 		os.Exit(1)
 	}
 }

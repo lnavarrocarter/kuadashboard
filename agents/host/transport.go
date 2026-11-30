@@ -26,6 +26,16 @@ func (e *gatewayError) permanent() bool {
 	return e.Status >= 300 && e.Status < 500 && e.Status != 429 && e.Status != 408
 }
 
+// rejectsBatch: the gateway refused this payload itself (invalid, too large or
+// unprocessable). Retrying it can never succeed, so only that batch is dropped.
+func (e *gatewayError) rejectsBatch() bool {
+	return e.Status == 400 || e.Status == 413 || e.Status == 422
+}
+
+// errOperatorAction marks a stop that a restart cannot fix (revoked or disabled
+// identity, incompatible contract). Services must not restart in a loop on it.
+var errOperatorAction = errors.New("operator action required")
+
 type transport struct {
 	client   *http.Client
 	endpoint string

@@ -1,9 +1,12 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -50,5 +53,44 @@ func TestWindowsCredentialsRejectBroadReadACL(t *testing.T) {
 	}
 	if _, err := readPrivate(file, 100); err == nil {
 		t.Fatal("Everyone could read an accepted credential file")
+	}
+}
+
+func TestServiceLimitsMatchTheLinuxUnit(t *testing.T) {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(job)
+	if err := limitJob(job); err != nil {
+		t.Fatal(err)
+	}
+	var memory windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	if err := windows.QueryInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&memory)), uint32(unsafe.Sizeof(memory)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if memory.BasicLimitInformation.LimitFlags&windows.JOB_OBJECT_LIMIT_PROCESS_MEMORY == 0 || memory.ProcessMemoryLimit != 128*1024*1024 {
+		t.Fatal("process memory limit is not 128 MiB")
+	}
+	var cpu jobCPURateControl
+	if err := windows.QueryInformationJobObject(job, windows.JobObjectCpuRateControlInformation,
+		uintptr(unsafe.Pointer(&cpu)), uint32(unsafe.Sizeof(cpu)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if cpu.ControlFlags&(jobCPURateControlEnable|jobCPURateControlHardCap) != jobCPURateControlEnable|jobCPURateControlHardCap || cpu.CPURate != 1000 {
+		t.Fatal("CPU is not hard-capped at 10%")
+	}
+}
+
+func TestOperatorStopsEndTheServiceWithoutRecovery(t *testing.T) {
+	if failed, code := serviceExit(nil); failed || code != 0 {
+		t.Fatal("clean stop reported as failure")
+	}
+	if failed, code := serviceExit(fmt.Errorf("revoked: %w", errOperatorAction)); failed || code != 0 {
+		t.Fatal("operator stop would trigger recovery restarts")
+	}
+	if failed, code := serviceExit(errors.New("cannot persist state file")); !failed || code == 0 {
+		t.Fatal("unexpected failure would not trigger recovery")
 	}
 }

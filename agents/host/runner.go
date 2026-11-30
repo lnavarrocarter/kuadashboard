@@ -63,6 +63,18 @@ func (r *runner) cycle(ctx context.Context, now time.Time) error {
 	// A bounded replay avoids monopolizing the host or bursting past gateway limits.
 	for replayed := 0; replayed < 4 && len(r.queue.Batches) > 0; replayed++ {
 		response, err := r.transport.post(ctx, "/v1/metrics", r.queue.Batches[0].Payload, false)
+		var gateway *gatewayError
+		if errors.As(err, &gateway) && gateway.rejectsBatch() {
+			// A poison batch must not block every later sample or stop the agent.
+			r.queue.Batches[0] = batch{}
+			r.queue.Batches = r.queue.Batches[1:]
+			r.queue.Dropped++
+			fmt.Fprintf(r.log, "gateway rejected a buffered batch (HTTP %d); batch dropped\n", gateway.Status)
+			if err := r.persist(); err != nil {
+				return err
+			}
+			continue
+		}
 		if err != nil {
 			return r.handleError(err, now)
 		}
@@ -98,7 +110,7 @@ func (r *runner) handleError(err error, now time.Time) error {
 				return err
 			}
 		}
-		return fmt.Errorf("%w; sending stopped, operator action required", gateway)
+		return fmt.Errorf("%w; sending stopped: %w", gateway, errOperatorAction)
 	}
 	r.failures = min(r.failures+1, 6)
 	wait := min(time.Duration(1<<r.failures)*5*time.Second, 5*time.Minute)
@@ -125,11 +137,14 @@ func runAgentLogged(ctx context.Context, cfg config, dir string, log io.Writer) 
 		return err
 	}
 	if id.Disabled {
-		return errors.New("identity disabled after authorization failure; re-enrollment required")
+		return fmt.Errorf("identity disabled after authorization failure; re-enrollment required: %w", errOperatorAction)
 	}
-	q, err := loadQueue(dir, cfg, time.Now())
+	q, discarded, err := loadQueue(dir, cfg, time.Now())
 	if err != nil {
 		return err
+	}
+	if discarded > 0 {
+		fmt.Fprintf(log, "%d buffered batches could not be replayed (dated after the current clock or invalid); dropped\n", discarded)
 	}
 	client, err := newClient(cfg)
 	if err != nil {
