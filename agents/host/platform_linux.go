@@ -157,3 +157,10 @@ func parseUptime(text string) (float64, error) {
 	}
 	return seconds, nil
 }
+
+const dockerUnsupported = false
+
+// IIS is a Windows server.
+func collectIIS(context.Context) integrationResult {
+	return integrationResult{status: statusUnsupported}
+}

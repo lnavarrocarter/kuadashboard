@@ -149,6 +149,7 @@ func (c *collector) collect(ctx context.Context, cfg config) []sample {
 			}
 		}
 	}
+	samples = append(samples, collectIntegrations(ctx, cfg.Integrations)...)
 	if self, err := process.NewProcessWithContext(ctx, int32(os.Getpid())); err == nil {
 		if m, err := self.MemoryInfoWithContext(ctx); err == nil {
 			add("kua.agent.memory.usage", "By", float64(m.RSS))

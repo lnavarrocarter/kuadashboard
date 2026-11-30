@@ -94,3 +94,28 @@ func TestOperatorStopsEndTheServiceWithoutRecovery(t *testing.T) {
 		t.Fatal("unexpected failure would not trigger recovery")
 	}
 }
+
+func TestAppPoolStatesAndIISAvailability(t *testing.T) {
+	for value, want := range map[float64]string{3: "running", 5: "stopped", 1: "starting", 4: "stopping", 7: "deleting", 0: "other"} {
+		if got := appPoolState(value); got != want {
+			t.Fatalf("state %v: %s, want %s", value, got, want)
+		}
+	}
+	if got := iisInstances(map[string]float64{"_Total": 1, "Default Web Site": 1, "bad/name": 1}); len(got) != 1 || got[0] != "Default Web Site" {
+		t.Fatalf("instances %v", got)
+	}
+	samples := collectIntegrations(t.Context(), integrationsConfig{IIS: &iisConfig{Enabled: true}})
+	var status string
+	for _, s := range samples {
+		if s.Name == "kua.integration.status" {
+			status = s.Attributes["status"]
+		}
+	}
+	// The runner may or may not have IIS; both must be reported, never a crash or "unreachable".
+	if status != statusOK && status != statusPartial && status != statusNotInstalled {
+		t.Fatalf("IIS status %q", status)
+	}
+	if got := collectIntegrations(t.Context(), integrationsConfig{Docker: &dockerConfig{Enabled: true, Socket: `C:\docker.sock`, MaxContainers: 1}}); len(got) != 1 || got[0].Attributes["status"] != statusUnsupported {
+		t.Fatal("docker must be reported unsupported on Windows")
+	}
+}
