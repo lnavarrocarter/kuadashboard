@@ -1,0 +1,92 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+
+vi.mock('lucide', () => ({ createIcons: vi.fn(), icons: {} }))
+
+import AgentsView from '../components/AgentsView.vue'
+
+const recent = seconds => new Date(Date.now() - seconds * 1000).toISOString()
+
+function serve(agents) {
+  const calls = []
+  global.fetch = vi.fn(url => {
+    calls.push(String(url))
+    return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: () => Promise.resolve({ agents }), text: () => Promise.resolve('') })
+  })
+  return calls
+}
+
+const host = { cpuUtilization: 0.12, memoryUsage: 512 * 1024 * 1024, memoryLimit: 2 * 1024 * 1024 * 1024, uptimeSeconds: 7200, agentMemory: 12 * 1024 * 1024, bufferedBatches: 1, droppedBatches: 0, collectorErrors: [] }
+
+describe('AgentsView (#376)', () => {
+  let wrapper
+  afterEach(() => wrapper?.unmount())
+
+  it('shows each agent with freshness, host summary and the action for every integration that is not collecting', async () => {
+    const calls = serve([
+      { id: 'a1', name: 'web-01', version: '0.1.0', status: 'active', freshness: 'fresh', lastSeenAt: recent(20), hostType: 'linux', host,
+        integrations: [
+          { name: 'nginx', status: 'ok', summary: { requests: 1200, activeConnections: 3 } },
+          { name: 'docker', status: 'forbidden', summary: {} },
+        ] },
+      { id: 'w1', name: 'iis-01', version: '0.1.0', status: 'active', freshness: 'delayed', lastSeenAt: recent(400), hostType: 'windows',
+        host: { ...host, bufferedBatches: 4, collectorErrors: ['disk_unavailable'] },
+        integrations: [{ name: 'iis', status: 'partial', summary: { sites: 0, appPools: { running: 2 } } }] },
+    ])
+    wrapper = mount(AgentsView)
+    await flushPromises()
+    expect(calls).toContain('/api/observability/otlp/agents/overview')
+
+    const web = wrapper.get('[data-test="agent-a1"]')
+    expect(web.text()).toContain('web-01')
+    expect(web.text()).toContain('Linux')
+    expect(web.get('[data-test="agent-freshness"]').text()).toBe('Reporting')
+    expect(web.text()).toContain('12%')
+    expect(web.text()).toContain('512 MB / 2.0 GB')
+    expect(web.find('[data-test="agent-buffered"]').exists()).toBe(false)
+    const nginx = web.get('[data-test="integration-nginx"]')
+    expect(nginx.get('[data-test="integration-status"]').text()).toBe('Collecting')
+    expect(nginx.text()).toContain('1200 requests')
+    expect(nginx.find('[data-test="integration-action"]').exists()).toBe(false)
+    const docker = web.get('[data-test="integration-docker"]')
+    expect(docker.get('[data-test="integration-status"]').text()).toBe('Permission missing')
+    expect(docker.get('[data-test="integration-action"]').text()).toContain('grant-docker')
+    expect(docker.text()).not.toContain('containers running')
+
+    const iis = wrapper.get('[data-test="agent-w1"]')
+    expect(iis.get('[data-test="agent-freshness"]').text()).toBe('Delayed')
+    expect(iis.get('[data-test="agent-buffered"]').text()).toContain('4 batches')
+    expect(iis.get('[data-test="agent-collector-errors"]').text()).toContain('disk_unavailable')
+    expect(iis.get('[data-test="integration-iis"]').text()).toContain('2 of 2 application pools running')
+    expect(iis.get('[data-test="integration-action"]').text()).toContain('Performance Monitor Users')
+  })
+
+  it('explains how to enroll when there are no agents, and what to enable when an agent has no integrations', async () => {
+    serve([])
+    wrapper = mount(AgentsView)
+    await flushPromises()
+    expect(wrapper.get('[data-test="agents-empty"]').text()).toContain('enroll')
+    wrapper.unmount()
+
+    serve([
+      { id: 'b', name: 'bare', status: 'active', freshness: 'fresh', lastSeenAt: recent(5), hostType: 'linux', host, integrations: [] },
+      { id: 'r', name: 'retired', status: 'revoked', freshness: 'revoked', lastSeenAt: recent(9000), hostType: null, host: null, integrations: [] },
+    ])
+    wrapper = mount(AgentsView)
+    await flushPromises()
+    expect(wrapper.get('[data-test="agent-b"]').get('[data-test="agent-no-integrations"]').text()).toContain('integrations')
+    const revoked = wrapper.get('[data-test="agent-r"]')
+    expect(revoked.get('[data-test="agent-freshness"]').text()).toBe('Revoked')
+    expect(revoked.find('[data-test="agent-no-integrations"]').exists()).toBe(false)
+    expect(revoked.find('[data-test="agent-no-samples"]').exists()).toBe(false)
+  })
+
+  it('refreshes on demand', async () => {
+    const calls = serve([])
+    wrapper = mount(AgentsView)
+    await flushPromises()
+    await wrapper.get('[data-test="agents-refresh"]').trigger('click')
+    await flushPromises()
+    expect(calls.filter(url => url.endsWith('/agents/overview'))).toHaveLength(2)
+  })
+})
