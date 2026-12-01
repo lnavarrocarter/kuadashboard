@@ -140,8 +140,20 @@ func collectIIS(ctx context.Context) integrationResult {
 			samples = append(samples, sample{Name: "iis.app_pool.state", Unit: "1", Value: 1,
 				Attributes: map[string]string{"iis.app_pool": pool, "status": appPoolState(pools[pool])}})
 		}
+		status = siteCoverage(status, len(sites), len(names))
 	}
 	return integrationResult{status: status, samples: samples}
+}
+
+// siteCoverage: Windows lists per-site Web Service counters only to
+// Administrators and Performance Monitor Users, while application pool states
+// stay readable. Pools without any readable site therefore mean a missing
+// permission, not an IIS without sites, and must not be reported as ok.
+func siteCoverage(status string, sites, pools int) string {
+	if status == statusOK && pools > 0 && sites == 0 {
+		return statusPartial
+	}
+	return status
 }
 
 // iisInstances drops the _Total aggregate and names KUA would reject.

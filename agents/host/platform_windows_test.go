@@ -101,6 +101,9 @@ func TestAppPoolStatesAndIISAvailability(t *testing.T) {
 			t.Fatalf("state %v: %s, want %s", value, got, want)
 		}
 	}
+	if siteCoverage(statusOK, 0, 1) != statusPartial || siteCoverage(statusOK, 1, 1) != statusOK || siteCoverage(statusOK, 0, 0) != statusOK {
+		t.Fatal("pools without readable sites must be partial coverage")
+	}
 	if got := iisInstances(map[string]float64{"_Total": 1, "Default Web Site": 1, "bad/name": 1}); len(got) != 1 || got[0] != "Default Web Site" {
 		t.Fatalf("instances %v", got)
 	}

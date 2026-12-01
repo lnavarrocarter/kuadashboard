@@ -19,6 +19,12 @@ $stateDir = Join-Path $dataDir 'state'
 $exe = Join-Path $binDir 'kua-host.exe'
 $marker = Join-Path $binDir '.managed'
 $installedCa = Join-Path $dataDir 'ca.crt'
+# IIS per-site counters are listed only to Administrators and Performance Monitor
+# Users (S-1-5-32-558). LocalService (S-1-5-19) joins that group only when the
+# configuration enables IIS, and only a membership this installer added is removed.
+$perfmonGroup = 'S-1-5-32-558'
+$localService = 'S-1-5-19'
+$perfmonMarker = Join-Path $dataDir '.perfmon-granted'
 $eventSource = "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\$name"
 
 function Assert-NoLink([string]$Path) {
@@ -81,7 +87,10 @@ if ($Action -eq 'Uninstall') {
   & sc.exe delete $name | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'Cannot delete the agent service.' }
   Remove-Item -LiteralPath $eventSource
-  foreach ($file in @($exe, "$exe.previous", "$exe.next", $marker, (Join-Path $dataDir 'config.json'), $installedCa,
+  if (Test-Path -LiteralPath $perfmonMarker) {
+    Remove-LocalGroupMember -SID $perfmonGroup -Member $localService -ErrorAction SilentlyContinue
+  }
+  foreach ($file in @($exe, "$exe.previous", "$exe.next", $marker, (Join-Path $dataDir 'config.json'), $installedCa, $perfmonMarker,
     (Join-Path $stateDir 'identity.json'), (Join-Path $stateDir 'queue.json'), (Join-Path $stateDir 'agent.lock'))) {
     if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
   }
@@ -132,6 +141,11 @@ if ($Action -eq 'Upgrade') {
   New-ItemProperty -LiteralPath $eventSource -Name TypesSupported -Value 7 -PropertyType DWord -Force | Out-Null
   $command = "`"$exe`" run -config `"$(Join-Path $dataDir 'config.json')`" -state-dir `"$stateDir`""
   $credential = New-Object Management.Automation.PSCredential('NT AUTHORITY\LocalService', (New-Object Security.SecureString))
+  $iisEnabled = (Get-Content -LiteralPath $Config -Raw | ConvertFrom-Json).integrations.iis.enabled -eq $true
+  if ($iisEnabled -and !(Get-LocalGroupMember -SID $perfmonGroup | Where-Object { $_.SID.Value -eq $localService })) {
+    Add-LocalGroupMember -SID $perfmonGroup -Member $localService
+    Set-Content -LiteralPath $perfmonMarker -Value 'added' -Encoding ASCII
+  }
   New-Service -Name $name -BinaryPathName $command -DisplayName 'KUA Host Agent' -StartupType Automatic -Credential $credential | Out-Null
   # Restart after a failure, like Restart=on-failure on Linux. A stop that needs the
   # operator (revoked identity) exits cleanly and is not restarted.
