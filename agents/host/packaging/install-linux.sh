@@ -51,6 +51,8 @@ if [ "$action" = grant-docker ]; then
     '[Service]' 'SupplementaryGroups=docker' > "$dropin_dir/docker.conf"
   chmod 0644 "$dropin_dir/docker.conf"
   systemctl daemon-reload
+  # An explicit operator action: do not let earlier starts count against StartLimitBurst.
+  systemctl reset-failed kua-host.service 2>/dev/null || true
   systemctl restart kua-host.service
   printf '%s\n' "Docker access granted. Enable integrations.docker in $config_dir/config.json if it is not already."
   exit 0
@@ -59,6 +61,8 @@ if [ "$action" = revoke-docker ]; then
   [ "$#" -eq 1 ] || fail "revoke-docker accepts no extra arguments."
   rm -f "$dropin_dir/docker.conf"
   systemctl daemon-reload
+  # An explicit operator action: do not let earlier starts count against StartLimitBurst.
+  systemctl reset-failed kua-host.service 2>/dev/null || true
   systemctl restart kua-host.service
   printf '%s\n' "Docker access revoked; the docker integration now reports 'forbidden' if it stays enabled."
   exit 0
@@ -130,6 +134,7 @@ else
 fi
 
 started=1
+systemctl reset-failed kua-host.service 2>/dev/null || true
 systemctl start kua-host.service || started=0
 sleep 2
 if [ "$started" -eq 0 ] || ! systemctl is-active --quiet kua-host.service; then

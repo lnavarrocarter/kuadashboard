@@ -161,7 +161,15 @@ jobs:
               }
               if (!$iisOk) { Start-Sleep 2 }
             }
-            if (!$iisOk) { Get-Content $queueFile -Raw | node scripts/agent-queue-status.js --print; throw 'IIS integration did not report ok as LocalService' }
+            if (!$iisOk) {
+              Get-Content $queueFile -Raw | node scripts/agent-queue-status.js --print
+              # Same agent and configuration as Administrator, to tell a LocalService permission gap from a collector bug.
+              $installedExe = Join-Path $env:ProgramFiles 'KuaHostAgent/kua-host.exe'
+              $adminCheck = & $installedExe check -config (Join-Path $env:ProgramData 'KuaHostAgent/config.json') -state-dir (Join-Path $env:ProgramData 'KuaHostAgent/state') | ConvertFrom-Json
+              $adminMetrics = $adminCheck.resourceMetrics[0].scopeMetrics[0].metrics | Where-Object { $_.name -like 'iis.*' }
+              $adminMetrics | ForEach-Object { "As Administrator: $($_.name) -> $(($_.gauge.dataPoints | ForEach-Object { ($_.attributes | ForEach-Object { $_.value.stringValue }) -join '/' }) -join ', ')" }
+              throw 'IIS integration did not report ok as LocalService'
+            }
             $service = Get-CimInstance Win32_Service -Filter "Name='KuaHostAgent'"
             if ($service.StartName -ne 'NT AUTHORITY\LocalService' -or $service.StartMode -ne 'Auto') { throw 'Incorrect service account/startup mode' }
             if ((& sc.exe qfailure KuaHostAgent | Out-String) -notmatch 'RESTART') { throw 'Missing service recovery actions' }
