@@ -149,6 +149,7 @@ jobs:
             if (!$refused) { throw 'Installed although the configuration names caFile without -CaFile' }
             & $installer -Action Install -Binary $env:BINARY -Sha256 (Get-FileHash $env:BINARY).Hash -Config (Join-Path $fixture 'config.json') -EnrolledState $fixture -CaFile (Join-Path $fixture 'ca.crt')
             if (!(Test-Path (Join-Path $env:ProgramData 'KuaHostAgent/ca.crt'))) { throw 'Gateway CA not installed' }
+            if (!(Get-LocalGroupMember -SID 'S-1-5-32-558' | Where-Object { $_.SID.Value -eq 'S-1-5-19' })) { throw 'LocalService was not added to Performance Monitor Users for IIS' }
             # Per-site counters may only list a site once it has served a request.
             try { Invoke-WebRequest -UseBasicParsing http://localhost/ | Out-Null } catch { Write-Output "IIS warm-up request failed: $($_.Exception.Message)" }
             (Get-Counter '\Web Service(*)\Current Connections').CounterSamples | ForEach-Object { "Web Service instance: $($_.InstanceName)" }
@@ -186,6 +187,7 @@ jobs:
           } finally {
             if (Get-Service KuaHostAgent -ErrorAction SilentlyContinue) { & $installer -Action Uninstall }
           }
+          if (Get-LocalGroupMember -SID 'S-1-5-32-558' | Where-Object { $_.SID.Value -eq 'S-1-5-19' }) { throw 'Uninstall left LocalService in Performance Monitor Users' }
           if ((Get-Service KuaHostAgent -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramData 'KuaHostAgent')) -or (Test-Path (Join-Path $env:ProgramFiles 'KuaHostAgent'))) { throw 'Uninstall left service or credentials' }
       - name: Upload preview binary (not a signed release)
         uses: actions/upload-artifact@v7

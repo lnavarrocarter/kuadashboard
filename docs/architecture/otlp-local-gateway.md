@@ -141,9 +141,13 @@ the agent configuration:
   socket requires the `docker` group, which is **equivalent to root**, so it is never
   granted implicitly: run `sudo sh packaging/install-linux.sh grant-docker` (and
   `revoke-docker` to remove it). Docker on Windows reports `unsupported`.
-- **IIS** (Windows) reads performance counters, which LocalService can read without
-  administrator rights: `iis.connections.current` and `iis.requests` per site and
-  `iis.app_pool.state` per application pool (up to 64 of each).
+- **IIS** (Windows) reads performance counters, without administrator rights:
+  `iis.connections.current` and `iis.requests` per site and `iis.app_pool.state` per
+  application pool (up to 64 of each). Windows lists the per-site counters only to
+  Administrators and **Performance Monitor Users**, so when the configuration enables IIS,
+  `install-windows.ps1` adds LocalService to that group (read access to performance
+  counters only) and removes it on uninstall if it added it. With application pools but
+  no readable site the integration reports `partial`.
 
 Every enabled integration reports `kua.integration.status` with `kua.integration` and
 one `status`: `ok`, `partial` (limit reached or some items unreadable), `forbidden`
