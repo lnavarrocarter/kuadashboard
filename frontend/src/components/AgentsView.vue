@@ -54,13 +54,14 @@
         <h4>{{ t('agents.integrations') }}</h4>
         <p v-if="!agent.integrations.length" class="text-dim" data-test="agent-no-integrations">{{ t('agents.noIntegrations') }}</p>
         <ul v-else>
-          <li v-for="integration in agent.integrations" :key="integration.name" :data-test="`integration-${integration.name}`">
+          <li v-for="integration in agent.integrations" :key="integrationKey(integration)" :data-test="`integration-${integrationKey(integration)}`">
             <div class="integration-row">
-              <strong>{{ t(`agents.integration.${integration.name}`) }}</strong>
+              <strong>{{ t(`agents.integration.${integration.name}`) }}<template v-if="integration.instance"> · {{ integration.instance }}</template></strong>
               <span class="integration-status" :class="integration.status" data-test="integration-status">{{ t(`agents.status.${integration.status}`) }}</span>
               <span class="text-dim">{{ summary(integration) }}</span>
             </div>
-            <p v-if="action(integration)" class="integration-action" data-test="integration-action">{{ action(integration) }}</p>
+            <p v-for="requirement in integration.requirements || []" :key="requirement" class="integration-action" data-test="integration-requirement">{{ requirementText(integration, requirement) }}</p>
+            <p v-if="!(integration.requirements || []).length && action(integration)" class="integration-action" data-test="integration-action">{{ action(integration) }}</p>
           </li>
         </ul>
       </div>
@@ -119,6 +120,17 @@ function age(iso) {
   return t('agents.age.days', { n: Math.floor(seconds / 86400) })
 }
 
+const integrationKey = i => (i.instance ? `${i.name}-${i.instance}` : i.name)
+
+// A database requirement names exactly what to grant or fix (#380).
+function requirementText({ name }, requirement) {
+  for (const key of [`agents.requirement.${name}.${requirement}`, `agents.requirement.${requirement}`]) {
+    const text = t(key)
+    if (text !== key) return text
+  }
+  return requirement
+}
+
 // Only what was actually read: a failing integration has no counts to show.
 function summary({ name, status, summary: s = {} }) {
   if (status !== 'ok' && status !== 'partial') return ''
@@ -126,6 +138,8 @@ function summary({ name, status, summary: s = {} }) {
   if (name === 'docker' && s.containers) {
     return t('agents.summary.docker', { running: s.containers.running || 0, total: Object.values(s.containers).reduce((a, b) => a + b, 0), monitored: s.monitored || 0 })
   }
+  if (name === 'postgresql') return t('agents.summary.postgresql', { connections: s.connections ?? '—', max: s.maxConnections ?? '—', databases: s.databases ?? 0 })
+  if (name === 'mysql') return t('agents.summary.mysql', { connections: s.connections ?? '—', max: s.maxConnections ?? '—', running: s.running ?? '—' })
   if (name === 'iis' && (s.sites || s.appPools)) {
     return t('agents.summary.iis', { sites: s.sites || 0, pools: Object.values(s.appPools || {}).reduce((a, b) => a + b, 0), running: s.appPools?.running || 0 })
   }

@@ -149,6 +149,33 @@ the agent configuration:
   counters only) and removes it on uninstall if it added it. With application pools but
   no readable site the integration reports `partial`.
 
+- **Databases** (PostgreSQL and MariaDB/MySQL, #380) read only server settings and
+  statistics views with a fixed set of statements (`pg_stat_activity` counted by state,
+  `pg_stat_database`, `SHOW GLOBAL STATUS`, `SHOW REPLICA STATUS`), never tables,
+  schemas or query text, over one short read-only connection per collection with a
+  3-second connect and 2-second statement deadline, every `everySeconds` (30..3600,
+  default 60). Up to 8 instances:
+
+  ```json
+  "databases": [
+    { "name": "main-pg", "engine": "postgresql", "socket": "/var/run/postgresql", "user": "kua-host" },
+    { "name": "shop", "engine": "mariadb", "host": "db.internal", "port": 3306, "user": "kua_monitor",
+      "passwordFile": "/etc/kua-host/shop.secret", "tls": "verify", "caFile": "/etc/kua-host/db-ca.crt" }
+  ]
+  ```
+
+  Prefer the local socket without a password: PostgreSQL peer authentication
+  (`CREATE ROLE "kua-host" LOGIN; GRANT pg_monitor TO "kua-host";`) or MariaDB
+  `unix_socket` / MySQL `auth_socket`. A database on another host needs `tls: verify`
+  and a `passwordFile` holding only the password, 0600 and owned by the agent account;
+  name it `/etc/kua-host/<name>.secret` so uninstall removes it. PG* environment
+  variables, `.pgpass` and service files are ignored. `kua-host check-db -config
+  <file>` tests every instance once and prints its status and the exact statements to
+  grant (`pg_monitor`, `SLAVE MONITOR`/`REPLICATION CLIENT`, login, database access);
+  the Agents panel shows the same per instance. Requirements are reported as
+  `kua.integration.requirement` samples, never as free text, and passwords, addresses
+  and driver errors never reach samples or logs.
+
 Every enabled integration reports `kua.integration.status` with `kua.integration` and
 one `status`: `ok`, `partial` (limit reached or some items unreadable), `forbidden`
 (permission missing: docker group, counters, HTTP 401/403), `unreachable`,
