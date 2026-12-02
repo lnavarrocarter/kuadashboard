@@ -34,6 +34,8 @@ const (
 	defaultJavaAgent = "/opt/opentelemetry/opentelemetry-javaagent.jar"
 	pythonDistro     = "opentelemetry-distro==0.66b2"
 	pythonExporter   = "opentelemetry-exporter-otlp-proto-http==1.45.2"
+	nodeAutoInstr    = "@opentelemetry/auto-instrumentations-node@0.83.1"
+	nodeAPI          = "@opentelemetry/api@1.10.0"
 	dropInName       = "kua-otel.conf"
 	dropInMarker     = "# Written by kua-host instrument (#381)."
 )
@@ -60,6 +62,7 @@ var (
 
 type instrumentOptions struct {
 	runtime   string
+	sample    float64
 	service   string
 	port      int
 	metrics   bool
@@ -75,14 +78,15 @@ func instrument(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) > 0 && args[0] == "remove" {
 		return instrumentRemove(ctx, args[1:], out)
 	}
-	if len(args) == 0 || (args[0] != "java" && args[0] != "python") {
-		return errors.New("usage: kua-host instrument java|python -service <name> [-port 4318] [-metrics] [-javaagent <jar>] [-python <interpreter>] [-env] [-unit <name>.service -apply [-yes]] | instrument remove -unit <name>.service [-yes]")
+	if len(args) == 0 || (args[0] != "java" && args[0] != "python" && args[0] != "node") {
+		return errors.New("usage: kua-host instrument java|python|node -service <name> [-port 4318] [-sample 1] [-metrics] [-javaagent <jar>] [-python <interpreter>] [-env] [-unit <name>.service -apply [-yes]] | instrument remove -unit <name>.service [-yes]")
 	}
 	o := instrumentOptions{runtime: args[0]}
 	flags := flag.NewFlagSet("instrument", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&o.service, "service", "", "service.name shown in KUA")
 	flags.IntVar(&o.port, "port", defaultRelayPort, "agent relay port on 127.0.0.1")
+	flags.Float64Var(&o.sample, "sample", 1, "fraction of new traces to record (0..1); child spans follow their parent")
 	flags.BoolVar(&o.metrics, "metrics", false, "also export application metrics (requires otlpRelay.metrics)")
 	flags.StringVar(&o.javaAgent, "javaagent", defaultJavaAgent, "path of the verified OpenTelemetry Java agent")
 	flags.StringVar(&o.python, "python", "", "the application's Python interpreter (virtualenv)")
@@ -93,8 +97,8 @@ func instrument(ctx context.Context, args []string, out io.Writer) error {
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return errors.New("invalid instrument flags")
 	}
-	if !serviceNamePattern.MatchString(o.service) || o.port < 1024 || o.port > 65535 {
-		return errors.New("-service must be a plain name and -port 1024..65535")
+	if !serviceNamePattern.MatchString(o.service) || o.port < 1024 || o.port > 65535 || o.sample < 0 || o.sample > 1 {
+		return errors.New("-service must be a plain name, -port 1024..65535 and -sample 0..1")
 	}
 	if o.runtime == "java" && !filepath.IsAbs(o.javaAgent) {
 		return errors.New("-javaagent must be an absolute path")
@@ -137,8 +141,19 @@ func instrumentEnv(ctx context.Context, o instrumentOptions) ([]string, error) {
 		"OTEL_TRACES_EXPORTER=otlp",
 		"OTEL_METRICS_EXPORTER=" + metrics,
 		"OTEL_LOGS_EXPORTER=none",
+		// Stable conventions: db.system.name and server.address let KUA link a
+		// database call to its Architecture resource; no query text is kept.
+		"OTEL_SEMCONV_STABILITY_OPT_IN=http,database",
+	}
+	if o.sample < 1 {
+		// Parent-based: a sampled-out caller keeps the whole trace out.
+		env = append(env, "OTEL_TRACES_SAMPLER=parentbased_traceidratio", "OTEL_TRACES_SAMPLER_ARG="+strconv.FormatFloat(o.sample, 'f', -1, 64))
 	}
 	switch o.runtime {
+	case "node":
+		env = append([]string{"NODE_OPTIONS=--require @opentelemetry/auto-instrumentations-node/register",
+			// No host detector: it would send the machine ID, which KUA never collects.
+			"OTEL_NODE_RESOURCE_DETECTORS=env,process"}, env...)
 	case "java":
 		env = append([]string{"JAVA_TOOL_OPTIONS=-javaagent:" + o.javaAgent}, env...)
 	case "python":
@@ -186,6 +201,9 @@ func printInstructions(o instrumentOptions, env []string, out io.Writer) {
 		fmt.Fprintf(out, "   sudo curl -fsSLo %s %s\n", o.javaAgent, javaAgentURL)
 		fmt.Fprintf(out, "   echo '%s  %s' | sha256sum -c -\n", javaAgentSHA256, o.javaAgent)
 		fmt.Fprintf(out, "   sudo chmod 0644 %s\n", o.javaAgent)
+	case "node":
+		fmt.Fprintf(out, "\n%d. In the application's directory (the one it runs from):\n", step)
+		fmt.Fprintf(out, "   npm install %s %s\n", nodeAutoInstr, nodeAPI)
 	case "python":
 		python, bootstrap := o.python, "opentelemetry-bootstrap"
 		if python == "" {

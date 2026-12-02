@@ -176,6 +176,7 @@ func runAgentLogged(ctx context.Context, cfg config, dir string, log io.Writer) 
 			_, err := relayTransport.post(ctx, route, payload, false)
 			return err
 		}, id.HostID, relayCfg.Metrics)
+		r.relay.browser = relayCfg.Browser
 		if err := r.relay.listen(ctx, relayCfg.Port); err != nil {
 			fmt.Fprintln(log, "OTLP relay could not listen on its loopback port; it reports misconfigured")
 		}

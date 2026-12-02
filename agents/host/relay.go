@@ -48,8 +48,30 @@ type otlpRelayConfig struct {
 	Enabled bool `json:"enabled"`
 	Port    int  `json:"port,omitempty"`
 	// Application metrics can add thousands of series; off unless asked for.
-	Metrics bool `json:"metrics,omitempty"`
+	Metrics bool                `json:"metrics,omitempty"`
+	Browser *browserRelayConfig `json:"browser,omitempty"`
 }
+
+// Browser spans (#414) come from visitors' browsers through the application's
+// own frontend, which proxies them to /browser/v1/traces on this relay. Any
+// visitor controls that data, so only the listed services are accepted, only
+// client-side span kinds, at a bounded rate, and their resource cannot claim
+// an infrastructure identity.
+type browserRelayConfig struct {
+	Enabled        bool     `json:"enabled"`
+	Services       []string `json:"services"`
+	SpansPerMinute int      `json:"spansPerMinute,omitempty"`
+}
+
+const (
+	browserBodyLimit          = 256 * 1024
+	browserMaxSpansPerRequest = 200
+	defaultBrowserSpansMinute = 600
+)
+
+// The only resource attributes a browser span keeps.
+var browserResourceKeys = map[string]bool{"service.name": true, "service.version": true, "deployment.environment.name": true,
+	"telemetry.sdk.name": true, "telemetry.sdk.language": true, "telemetry.sdk.version": true}
 
 func validateRelay(c *otlpRelayConfig) error {
 	if c == nil {
@@ -61,6 +83,22 @@ func validateRelay(c *otlpRelayConfig) error {
 	if c.Port < 1024 || c.Port > 65535 {
 		return errors.New("otlpRelay port must be 1024..65535")
 	}
+	if b := c.Browser; b != nil && b.Enabled {
+		if len(b.Services) == 0 || len(b.Services) > 32 {
+			return errors.New("otlpRelay.browser needs 1..32 services")
+		}
+		for _, name := range b.Services {
+			if !serviceNamePattern.MatchString(name) {
+				return errors.New("otlpRelay.browser services must be plain service names")
+			}
+		}
+		if b.SpansPerMinute == 0 {
+			b.SpansPerMinute = defaultBrowserSpansMinute
+		}
+		if b.SpansPerMinute < 1 || b.SpansPerMinute > 6000 {
+			return errors.New("otlpRelay.browser spansPerMinute must be 1..6000")
+		}
+	}
 	return nil
 }
 
@@ -70,10 +108,14 @@ type relay struct {
 	metrics bool
 	sem     chan struct{}
 
-	mu        sync.Mutex
-	counts    map[string]float64 // spans by outcome
-	lastError string             // coverage of the last forward
-	listening bool
+	browser *browserRelayConfig
+
+	mu            sync.Mutex
+	browserTokens float64
+	browserRefill time.Time
+	counts        map[string]float64 // spans by outcome
+	lastError     string             // coverage of the last forward
+	listening     bool
 }
 
 func newRelay(forward func(context.Context, string, []byte) error, hostID string, metrics bool) *relay {
@@ -130,8 +172,8 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	signal := map[string]string{"/v1/traces": "traces", "/v1/metrics": "metrics"}[req.URL.Path]
-	if signal == "" || (signal == "metrics" && !r.metrics) {
+	signal := map[string]string{"/v1/traces": "traces", "/v1/metrics": "metrics", "/browser/v1/traces": "browser"}[req.URL.Path]
+	if signal == "" || (signal == "metrics" && !r.metrics) || (signal == "browser" && (r.browser == nil || !r.browser.Enabled)) {
 		http.NotFound(w, req)
 		return
 	}
@@ -140,7 +182,11 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "unsupported content type", http.StatusUnsupportedMediaType)
 		return
 	}
-	body, err := readRelayBody(req)
+	limit := int64(relayBodyLimit)
+	if signal == "browser" {
+		limit = browserBodyLimit
+	}
+	body, err := readRelayBody(req, limit)
 	if err != nil {
 		http.Error(w, "unreadable or oversized body", http.StatusRequestEntityTooLarge)
 		return
@@ -155,9 +201,20 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	var chunks [][]byte
 	var spans []int
-	if signal == "traces" {
+	switch signal {
+	case "traces":
 		chunks, spans, err = r.traceChunks(body, mediaType)
-	} else {
+	case "browser":
+		var status int
+		chunks, spans, status, err = r.browserChunks(body, mediaType)
+		if status != 0 {
+			if status == http.StatusTooManyRequests {
+				w.Header().Set("Retry-After", "60")
+			}
+			http.Error(w, http.StatusText(status), status)
+			return
+		}
+	default:
 		chunks, spans, err = r.metricChunks(body, mediaType)
 	}
 	if err != nil {
@@ -168,7 +225,11 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	ctx, cancel := context.WithTimeout(req.Context(), relayForwardDeadline)
 	defer cancel()
 	for i, chunk := range chunks {
-		if err := r.forward(ctx, "/v1/"+signal, chunk); err != nil {
+		route := "/v1/" + signal
+		if signal == "browser" {
+			route = "/v1/traces"
+		}
+		if err := r.forward(ctx, route, chunk); err != nil {
 			var gateway *gatewayError
 			if errors.As(err, &gateway) && gateway.rejectsBatch() {
 				r.count("rejected", spans[i])
@@ -213,8 +274,8 @@ func sumFrom(values []int, from int) int {
 	return total
 }
 
-func readRelayBody(req *http.Request) ([]byte, error) {
-	reader := io.Reader(http.MaxBytesReader(nil, req.Body, relayBodyLimit))
+func readRelayBody(req *http.Request, limit int64) ([]byte, error) {
+	reader := io.Reader(http.MaxBytesReader(nil, req.Body, limit))
 	if req.Header.Get("Content-Encoding") == "gzip" {
 		gz, err := gzip.NewReader(reader)
 		if err != nil {
@@ -223,8 +284,8 @@ func readRelayBody(req *http.Request) ([]byte, error) {
 		defer gz.Close()
 		reader = gz
 	}
-	body, err := io.ReadAll(io.LimitReader(reader, relayBodyLimit+1))
-	if err != nil || len(body) > relayBodyLimit {
+	body, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	if err != nil || int64(len(body)) > limit {
 		return nil, errors.New("body too large")
 	}
 	return body, nil
@@ -327,6 +388,82 @@ func (r *relay) traceChunks(body []byte, mediaType string) ([][]byte, []int, err
 	if err := decodeOTLP(body, mediaType, &request); err != nil {
 		return nil, nil, err
 	}
+	return r.chunkTraces(&request, true)
+}
+
+// browserChunks applies the browser rules; a non-zero status refuses the request.
+func (r *relay) browserChunks(body []byte, mediaType string) ([][]byte, []int, int, error) {
+	var request collectortrace.ExportTraceServiceRequest
+	if err := decodeOTLP(body, mediaType, &request); err != nil {
+		return nil, nil, 0, err
+	}
+	allowed := map[string]bool{}
+	for _, name := range r.browser.Services {
+		allowed[name] = true
+	}
+	kept := []*tracepb.ResourceSpans{}
+	total, rejected := 0, 0
+	for _, rs := range request.ResourceSpans {
+		attrs := []*commonpb.KeyValue{}
+		service := ""
+		for _, attr := range rs.GetResource().GetAttributes() {
+			if attr.Key == "service.name" {
+				service = attr.GetValue().GetStringValue()
+			}
+			if browserResourceKeys[attr.Key] {
+				attrs = append(attrs, attr)
+			}
+		}
+		for _, ss := range rs.ScopeSpans {
+			spans := []*tracepb.Span{}
+			for _, span := range ss.Spans {
+				total++
+				kind := span.GetKind()
+				if !allowed[service] || (kind != tracepb.Span_SPAN_KIND_CLIENT && kind != tracepb.Span_SPAN_KIND_INTERNAL && kind != tracepb.Span_SPAN_KIND_UNSPECIFIED) {
+					rejected++
+					continue
+				}
+				spans = append(spans, span)
+			}
+			ss.Spans = spans
+		}
+		// No host.id: a browser is not this host, and it cannot claim an identity.
+		rs.Resource = &resourcepb.Resource{Attributes: attrs}
+		kept = append(kept, rs)
+	}
+	if total > browserMaxSpansPerRequest {
+		r.count("rejected", total)
+		return nil, nil, http.StatusRequestEntityTooLarge, nil
+	}
+	r.count("rejected", rejected)
+	if !r.takeBrowserTokens(total-rejected, time.Now()) {
+		r.count("rejected", total-rejected)
+		return nil, nil, http.StatusTooManyRequests, nil
+	}
+	request.ResourceSpans = kept
+	chunks, counts, err := r.chunkTraces(&request, false)
+	return chunks, counts, 0, err
+}
+
+// takeBrowserTokens is a token bucket of spansPerMinute, refilled continuously.
+func (r *relay) takeBrowserTokens(spans int, now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	capacity := float64(r.browser.SpansPerMinute)
+	if r.browserRefill.IsZero() {
+		r.browserTokens = capacity
+	} else {
+		r.browserTokens = min(capacity, r.browserTokens+now.Sub(r.browserRefill).Minutes()*capacity)
+	}
+	r.browserRefill = now
+	if float64(spans) > r.browserTokens {
+		return false
+	}
+	r.browserTokens -= float64(spans)
+	return true
+}
+
+func (r *relay) chunkTraces(request *collectortrace.ExportTraceServiceRequest, addHost bool) ([][]byte, []int, error) {
 	var chunks [][]byte
 	var counts []int
 	var emit func(group []*tracepb.ResourceSpans, spans int) error
@@ -362,7 +499,10 @@ func (r *relay) traceChunks(body []byte, mediaType string) ([][]byte, []int, err
 		return err
 	}
 	for _, rs := range request.ResourceSpans {
-		resource := r.withHostID(rs.Resource)
+		resource := rs.Resource
+		if addHost {
+			resource = r.withHostID(rs.Resource)
+		}
 		for _, ss := range rs.ScopeSpans {
 			for start := 0; start < len(ss.Spans); {
 				room := relayChunkSpans - currentSpans
