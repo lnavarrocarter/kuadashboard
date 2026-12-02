@@ -6336,6 +6336,7 @@ export default {
   'kuapps.dependencies.filters.review': 'To review',
   'kuapps.dependencies.filters.inventory': 'Inventory and inferences',
   'kuapps.dependencies.via': 'through {nodes} (no spans)',
+  'kuapps.dependencies.hostedOn': '{engine} :{port} ({instance}) on {node}',
   'kuapps.dependencies.correctedFrom': 'observed as {type}',
   'kuapps.dependencies.relation.calls': 'calls',
   'kuapps.dependencies.relation.queries': 'queries',
