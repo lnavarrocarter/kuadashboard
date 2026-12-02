@@ -374,6 +374,37 @@ Node starts its SDK before Express and other application modules load. A curated
 
 Use `KUA_OTEL_SERVICE_NAME` and `KUA_OTEL_BROWSER_SERVICE_NAME` values that uniquely match the corresponding service nodes in the selected Architecture graph. Add the database host/IP in the Architecture resource's optional **Endpoint** field, or ensure discovery exposes a matching endpoint. For database client spans, Kua retains a validated `server.address` and optional `server.port` for matching against that inventory. The UI labels this as an observed client call; it does not claim a database-side span. Query text and parameter values are discarded. If the endpoint is missing, ambiguous or not present in the graph, the trace remains partial.
 
+## Dependency map (#379)
+
+KUApps → **Dependencies** keeps what traces proved between the Architecture nodes of an
+application's linked views. Its **trace sources** are the host agents chosen for that
+application: only their spans count, and spans of other agents in the same distributed
+trace (another team's services) are left out, not attributed. Changing the sources
+rebuilds the map from the retained spans (7 days).
+
+Each refresh reads the traces received since the previous one, projects them as described
+above and keeps, per relationship (`calls`, `queries` for database client spans,
+`sends_async` across a producer and its consumer): the first and last observation, how
+many traces showed it and how many with errors, and up to five example trace IDs. A trace
+counts once per relationship even when its spans arrive late or the refresh repeats.
+Only hops whose two ends map to exactly one node count; a hop Architecture does not
+declare is a discovery (`not_declared_in_architecture`), never a skipped node.
+
+Confidence is the sum of listed factors, shown under "Why this confidence":
+span pair 0.85, span link 0.8 or client span only 0.7; up to +0.1 for repeated
+observations; +0.05 when Architecture declares the edge; −0.05 for intermediate nodes
+without spans (a load balancer, a queue); −0.3 for conflicting evidence (an edge rejected
+in Architecture, or traces after a dismissal); halved after 7 days without traces. States:
+`observed` (≥ 0.7, no conflict), `candidate`, `stale` (7 days) and, after 30 days without
+traces, removed. Architecture edges no trace showed appear as `declared` (inventory or
+configuration) or `inferred` (suggested), never as observed.
+
+Confirming, dismissing or correcting the type of a relationship is stored apart from the
+evidence (`kua_dependency_decisions`): counts and observed types never change, the
+Architecture edge stays as discovery left it, and a dismissed relationship that traces
+show again is flagged as a conflict. No predictive model is used; the stored observations
+and decisions are the labelled data a later evaluation can measure precision on.
+
 ## Google Cloud runtimes and client libraries
 
 When `KUA_OTEL_ENABLED=1`, Kua also enables Google's opt-in Node.js client-library tracing unless `GOOGLE_SDK_NODE_ENABLE_TRACING=false` is explicitly set. The resource detector uses only explicit runtime variables: project, region, Cloud Run/Functions service and revision, and GKE cluster when `GKE_CLUSTER_NAME` is provided. Those identities can map to matching Cloud Run, Functions or GKE nodes in Architecture; the caller's identity is not mistaken for the API target. Kua does not query the GCP metadata server, so Compute Engine instance identity is not currently mapped automatically. Kua's resource allowlist drops arbitrary Google client attributes such as resource names, full URLs and error text. Google's SDK tracing is documented as disabled by default and as producing logical request and RPC-attempt spans; inspect exported data and sampling before enabling it in a workload.
