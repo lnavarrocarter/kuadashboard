@@ -137,6 +137,13 @@ async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kua-e2e-'));
   const store = new OtlpGatewayStore({ filePath: ':memory:' });
   const app = express();
+  // Every refused ingestion, to explain a missing span when a check fails.
+  const refused = [];
+  app.use((req, res, next) => {
+    const json = res.json.bind(res);
+    res.json = body => { if (res.statusCode >= 400 && refused.length < 20) refused.push([req.path, res.statusCode, body?.code || body?.error]); return json(body); };
+    next();
+  });
   app.use('/api/observability/otlp', createOtlpGatewayRouter({ store }));
   const gateway = http.createServer(app);
   await new Promise(resolve => gateway.listen(0, '127.0.0.1', resolve));
@@ -261,7 +268,7 @@ require('amqplib').connect(process.env.AMQP_URL).then(async c => {
       return all.find(s => s.service === 'shop-web' && s.kind === 3 && s.name.includes('GET') && reached.has(s.traceId));
     };
     await until(() => browserSpan(),
-      () => `The browser trace did not reach the service. Traces: ${JSON.stringify(Object.entries(spans().reduce((acc, s) => { (acc[s.traceId.slice(0, 8)] ||= []).push(`${s.service}:${s.kind}:${s.name}${s.parentSpanId ? '' : ':root'}`); return acc }, {})))}; relay: ${JSON.stringify(store.queryMetrics({ agentId: identity.agentId, service: 'kua-host' }).filter(p => p.metricName === 'kua.relay.spans' || p.metricName === 'kua.integration.status').slice(0, 6).map(p => [p.metricName, p.attributes.point, p.value]))}`);
+      () => `The browser trace did not reach the service. Traces: ${JSON.stringify(Object.entries(spans().reduce((acc, s) => { (acc[s.traceId.slice(0, 8)] ||= []).push(`${s.service}:${s.kind}:${s.name}${s.parentSpanId ? '' : ':root'}`); return acc }, {})))}; gateway refused: ${JSON.stringify(refused)}; relay: ${JSON.stringify(store.queryMetrics({ agentId: identity.agentId, service: 'kua-host' }).filter(p => p.metricName === 'kua.relay.spans' || p.metricName === 'kua.integration.status').slice(0, 6).map(p => [p.metricName, p.attributes.point, p.value]))}`);
     // Wait for the slowest exporters (database and queue spans).
     await delay(2500);
     const ok = browserSpan();
