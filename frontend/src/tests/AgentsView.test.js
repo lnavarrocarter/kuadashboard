@@ -30,7 +30,8 @@ describe('AgentsView (#376)', () => {
           { name: 'docker', status: 'forbidden', summary: {} },
         ] },
       { id: 'w1', name: 'iis-01', version: '0.1.0', status: 'active', freshness: 'delayed', lastSeenAt: recent(400), hostType: 'windows',
-        host: { ...host, bufferedBatches: 4, collectorErrors: ['disk_unavailable'] },
+        host: { ...host, bufferedBatches: 4, droppedBatches: 2, collectorErrors: ['disk_unavailable'] },
+        refusals: { codes: { STORAGE_LIMIT: 3 }, lastCode: 'STORAGE_LIMIT', lastAt: recent(30) },
         integrations: [{ name: 'iis', status: 'partial', summary: { sites: 0, appPools: { running: 2 } } }] },
     ])
     wrapper = mount(AgentsView)
@@ -57,6 +58,10 @@ describe('AgentsView (#376)', () => {
     expect(iis.get('[data-test="agent-freshness"]').text()).toBe('Delayed')
     expect(iis.get('[data-test="agent-buffered"]').text()).toContain('4 batches')
     expect(iis.get('[data-test="agent-collector-errors"]').text()).toContain('disk_unavailable')
+    expect(iis.get('[data-test="agent-dropped"]').text()).toContain('2 batches')
+    expect(iis.get('[data-test="agent-refusals"]').text()).toContain('STORAGE_LIMIT × 3')
+    expect(web.find('[data-test="agent-refusals"]').exists()).toBe(false)
+    expect(web.find('[data-test="agent-dropped"]').exists()).toBe(false)
     expect(iis.get('[data-test="integration-iis"]').text()).toContain('2 of 2 application pools running')
     expect(iis.get('[data-test="integration-action"]').text()).toContain('Performance Monitor Users')
   })
