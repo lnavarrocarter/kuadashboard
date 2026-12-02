@@ -24,7 +24,7 @@ const { getAccount } = require('../lib/account/account');
 const { createPluginRegistry } = require('../lib/plugins/pluginRegistry');
 const { githubCicdPlugin } = require('../lib/plugins/builtinPlugins');
 
-function createKuaAppsRouter({ database, apmDatabase, auditLog, account = getAccount, syncEngine = null, teamEngine = null, verifier, extensionRegistry, githubCicd, plugins, kubeLister, agentAccess = createAgentAccess({ dataDir: null }), awsCatalog = null, gcpCatalog = null, kubernetesCatalog = null, recommender = null, apmScheduler = null, logCache = () => require('../lib/awsLogCache').getLogCache() } = {}) {
+function createKuaAppsRouter({ database, apmDatabase, auditLog, account = getAccount, syncEngine = null, teamEngine = null, verifier, extensionRegistry, githubCicd, plugins, kubeLister, agentAccess = createAgentAccess({ dataDir: null }), awsCatalog = null, gcpCatalog = null, kubernetesCatalog = null, recommender = null, apmScheduler = null, otlpStore = null, logCache = () => require('../lib/awsLogCache').getLogCache() } = {}) {
   if (!database || !apmDatabase) throw new Error('database and apmDatabase are required');
   const router = express.Router();
   const io = createKuaAppIo({ database, apmDatabase });
@@ -333,6 +333,24 @@ function createKuaAppsRouter({ database, apmDatabase, auditLog, account = getAcc
   router.post('/applications/:applicationId/recommendations/dismiss', (req, res) => send(res, 200, () => {
     const result = recommenderOf().dismiss(req.params.applicationId, req.body?.identityKey);
     auditLog?.log({ category: 'kua', action: 'Recommendation dismissed', resource: req.params.applicationId, context: 'kuapps', details: { identityKey: req.body?.identityKey } });
+    return result;
+  }));
+
+  // ── Observed dependency map (#379): traces of the bound host agents, projected on the views ──
+  let dependencyMap = null;
+  const dependencyMapOf = () => dependencyMap || (dependencyMap = require('../lib/apm/dependencyMapService')
+    .createDependencyMapService({ apmDatabase, architectureDatabase: database, otlpStore }));
+  router.get('/applications/:applicationId/dependencies', (req, res) => send(res, 200, () => dependencyMapOf().view(applicationOr404(req.params.applicationId))));
+  router.put('/applications/:applicationId/dependencies/agents', (req, res) => send(res, 200, () => {
+    const application = applicationOr404(req.params.applicationId);
+    const agentIds = dependencyMapOf().bindAgents(application, req.body?.agentIds);
+    auditLog?.log({ category: 'kua', action: 'Trace agents bound', resource: application.name, context: 'kuapps', details: { applicationId: application.id, agents: agentIds.length } });
+    return { agentIds };
+  }));
+  router.post('/applications/:applicationId/dependencies/:key/decision', (req, res) => send(res, 200, () => {
+    const application = applicationOr404(req.params.applicationId);
+    const result = dependencyMapOf().decide(application, req.params.key, { decision: req.body?.decision ?? null, relationType: req.body?.relationType });
+    auditLog?.log({ category: 'kua', action: 'Dependency decision', resource: application.name, context: 'kuapps', details: { applicationId: application.id, ...result } });
     return result;
   }));
 

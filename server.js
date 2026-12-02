@@ -506,6 +506,8 @@ app.use('/api/kua-apps', createKuaAppsRouter({
   agentAccess,
   // Agents can turn collection on and run it, after a previewed cost (#285).
   apmScheduler,
+  // Observed dependency map (#379): spans of the host agents bound to each application.
+  otlpStore: otlpGatewayStore,
 }));
 // Sync passes every 2 minutes; the cloud is only asked when something changed.
 syncEngine.start({ task: applicationSyncTask });

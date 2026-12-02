@@ -52,6 +52,8 @@ Los agentes cambian una KUA Application en dos pasos: `preview_application_chang
 | `cloud-backup.create` | `POST /api/kua-apps/:applicationId/cloud-backup` | external-write | `control-plane` | — | none | — | auditada |
 | `cloud-backup.restore` | `POST /api/kua-apps/cloud-backups/:backupId/restore` | write | `apm-db`, `scopes`, `architecture-graph` | `registry` | none | — | auditada |
 | `collection.run` | `POST /api/observability/:provider/applications/:applicationId/collect-now` | cloud-read | `apm-db` | — | none | `overview`, `forecast` | auditada · costo: CloudWatch GetMetricData; CloudWatch Logs FilterLogEvents |
+| `dependency-agents.bind` | `PUT /api/kua-apps/applications/:applicationId/dependencies/agents` | write | `apm-db` | — | none | `kuapps.dependencies` | auditada |
+| `dependency.decide` | `POST /api/kua-apps/applications/:applicationId/dependencies/:key/decision` | write | `apm-db` | — | none | `kuapps.dependencies` | auditada |
 | `deployment.preview` | `POST /api/observability/:provider/deployment-resources` | cloud-read | — | — | none | — | en lote |
 | `edge.confirm` | `POST /api/observability/:provider/applications/:applicationId/edges` | write | `apm-db` | `registry`, `scopes` | none | `topology`, `registry`, `kuapps.registry` | auditada |
 | `edge.confirm-batch` | `POST /api/observability/:provider/applications/:applicationId/edges/batch` | write | `apm-db` | `registry`, `scopes` | checked | `topology`, `registry`, `kuapps.registry` | en lote · auditada |

@@ -28,6 +28,8 @@ const { setTimeout: delay } = require('node:timers/promises');
 const express = require('express');
 const { OtlpGatewayStore, createOtlpGatewayRouter } = require('../lib/apm/otlpGateway');
 const { projectTraceToArchitecture } = require('../lib/apm/traceProjection');
+const { ApmDatabase } = require('../lib/apm/database');
+const { createDependencyMapService } = require('../lib/apm/dependencyMapService');
 
 const execute = promisify(execFile);
 const children = [];
@@ -343,6 +345,39 @@ require('amqplib').connect(process.env.AMQP_URL).then(async c => {
     assert.ok(gap.gaps.some(g => g.reason === 'child_resource_unmapped' || g.reason === 'parent_resource_unmapped'));
     assert.equal(gap.coverage, 'partial');
 
+    // Dependency map (#379): the stored map of an application bound to this
+    // agent, built from the same traces, with evidence and an explained confidence.
+    const apmDatabase = new ApmDatabase({ filePath: ':memory:' });
+    try {
+      const application = apmDatabase.createApplication({ profileId: 'local', region: 'local', name: 'shop' });
+      apmDatabase.updateArchitectureProjectLink(application.id, 'p');
+      const architectureDatabase = { getProject: id => (id === 'p' ? { id, name: 'shop', profileId: 'local' } : null), getGraph: id => (id === 'p' ? graph : null) };
+      const dependencies = createDependencyMapService({ apmDatabase, architectureDatabase, otlpStore: store });
+      const agentId = store.listAgents().find(agent => agent.status === 'active').id;
+      const other = store.enroll({ contractVersion: 1, name: 'another-team', agentVersion: '0.1.0', capabilities: ['traces'] }, store.issueEnrollmentToken().token).agentId;
+      dependencies.bindAgents(apmDatabase.getApplication(application.id), [other]);
+      assert.equal(dependencies.view(apmDatabase.getApplication(application.id)).relationships.filter(r => r.observed).length, 0,
+        'Another team\'s agent must not see these traces');
+      dependencies.bindAgents(apmDatabase.getApplication(application.id), [agentId]);
+      const map = dependencies.view(apmDatabase.getApplication(application.id)).relationships;
+      const find = (s, t) => map.find(r => r.observed && r.sourceNodeId === s && r.targetNodeId === t);
+      const browserHop = find('web', 'frontend');
+      assert.ok(browserHop, 'The browser -> frontend relationship is in the map');
+      assert.deepEqual(browserHop.viaNodeIds, ['lb'], 'The load balancer stays inventory evidence on the relationship');
+      assert.ok(browserHop.factors.some(f => f.factor === 'unobserved_intermediate_hops'));
+      const apiHop = find('api', 'service');
+      assert.equal(apiHop?.state, 'observed');
+      assert.ok(apiHop.observations >= 1 && apiHop.samples.some(sample => sample.traceId === ok.traceId));
+      assert.ok(Date.parse(apiHop.firstSeen) <= Date.parse(apiHop.lastSeen));
+      if (dbSpan) assert.equal(find('service', 'db')?.evidence, 'client_span', 'The database relationship is client-side evidence only');
+      if (consumer) assert.equal(find('service', 'worker')?.relationType, 'sends_async');
+      assert.ok(map.filter(r => !r.observed).every(r => ['declared', 'inferred'].includes(r.state)), 'Inventory is never shown as observed');
+      const again = dependencies.view(apmDatabase.getApplication(application.id)).relationships.find(r => r.key === apiHop.key);
+      assert.equal(again.observations, apiHop.observations, 'Refreshing again must not count traces twice');
+    } finally {
+      apmDatabase.close();
+    }
+
     // Sampling: an API sampled at 0 keeps its whole subtree out of KUA.
     await stop(running[1]);
     const sampled = { ...(await envFor('shop-api')), ...envLines((await execute(binary, ['instrument', 'node', '-service', 'shop-api', '-port', String(relayPort), '-sample', '0', '-env'])).stdout) };
@@ -365,7 +400,7 @@ require('amqplib').connect(process.env.AMQP_URL).then(async c => {
     assert.equal(spans().length, before, 'Spans still arrive after removing the instrumentation');
     for (const child of plain) await stop(child);
 
-    console.log(`PASS: browser -> frontend -> API -> service${pgUrl ? ' -> PostgreSQL' : ''}${amqpUrl ? ' -> RabbitMQ -> worker' : ''} in one trace; load balancer${amqpUrl ? ' and queue' : ''} as inventory evidence; partial coverage for unobserved hops; errors, redaction, browser isolation, sampling and removal verified.`);
+    console.log(`PASS: browser -> frontend -> API -> service${pgUrl ? ' -> PostgreSQL' : ''}${amqpUrl ? ' -> RabbitMQ -> worker' : ''} in one trace; load balancer${amqpUrl ? ' and queue' : ''} as inventory evidence; partial coverage for unobserved hops; errors, redaction, browser isolation, stored dependency map, sampling and removal verified.`);
   } finally {
     for (const child of children.reverse()) await stop(child);
     await new Promise(resolve => gateway.close(resolve));
