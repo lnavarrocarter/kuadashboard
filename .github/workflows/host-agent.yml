@@ -73,9 +73,11 @@ jobs:
           docker run -d --name kua-ci-rabbit -p 127.0.0.1:5672:5672 -e RABBITMQ_DEFAULT_USER=kua -e RABBITMQ_DEFAULT_PASS=kua-e2e-pass rabbitmq:4.1-alpine
           trap 'docker rm -f kua-ci-rabbit >/dev/null 2>&1 || true' EXIT
           # Ready means the AMQP listener answers on the published port, not only the node.
+          # Diagnostics run as the rabbitmq user: as root they would create the Erlang
+          # cookie first and the server, unable to read it, would stop (eacces).
           ready=0
           for attempt in $(seq 1 90); do
-            if docker exec kua-ci-rabbit rabbitmq-diagnostics -q check_port_listener 5672 >/dev/null 2>&1 \
+            if docker exec -u rabbitmq kua-ci-rabbit rabbitmq-diagnostics -q check_port_listener 5672 >/dev/null 2>&1 \
               && node -e "require('net').connect(5672,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"; then
               ready=1; break
             fi
