@@ -75,6 +75,8 @@ if [ "$action" = uninstall ]; then
   [ ! -d "$dropin_dir" ] || rmdir "$dropin_dir"
   systemctl daemon-reload
   rm -f "$state_dir/identity.json" "$state_dir/queue.json" "$state_dir/agent.lock" "$config_dir/config.json" "$ca_file"
+  # Database password files (#380) live next to the configuration as <name>.secret.
+  rm -f "$config_dir"/*.secret
   rm -f "$binary_dir/kua-host" "$binary_dir/kua-host.previous" "$binary_dir/.managed"
   rmdir "$binary_dir" "$config_dir" "$state_dir"
   userdel kua-host

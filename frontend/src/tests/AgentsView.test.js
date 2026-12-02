@@ -61,6 +61,25 @@ describe('AgentsView (#376)', () => {
     expect(iis.get('[data-test="integration-action"]').text()).toContain('Performance Monitor Users')
   })
 
+  it('shows each database instance with the exact privilege it is missing', async () => {
+    serve([{ id: 'd', name: 'db-01', status: 'active', freshness: 'fresh', lastSeenAt: recent(10), hostType: 'linux', host,
+      integrations: [
+        { name: 'postgresql', instance: 'main-pg', status: 'partial', requirements: ['pg_monitor'], summary: { connections: 8, maxConnections: 100, databases: 3 } },
+        { name: 'mysql', instance: 'shop', status: 'forbidden', requirements: ['authentication'], summary: {} },
+        { name: 'mysql', instance: 'cache', status: 'unreachable', requirements: [], summary: {} },
+      ] }])
+    wrapper = mount(AgentsView)
+    await flushPromises()
+    const pg = wrapper.get('[data-test="integration-postgresql-main-pg"]')
+    expect(pg.text()).toContain('PostgreSQL · main-pg')
+    expect(pg.text()).toContain('8 of 100 connections · 3 databases')
+    expect(pg.get('[data-test="integration-requirement"]').text()).toContain('GRANT pg_monitor')
+    const shop = wrapper.get('[data-test="integration-mysql-shop"]')
+    expect(shop.get('[data-test="integration-requirement"]').text()).toContain('unix_socket')
+    expect(shop.text()).not.toContain('connections')
+    expect(wrapper.get('[data-test="integration-mysql-cache"]').get('[data-test="integration-action"]').text()).toContain('did not answer')
+  })
+
   it('explains how to enroll when there are no agents, and what to enable when an agent has no integrations', async () => {
     serve([])
     wrapper = mount(AgentsView)

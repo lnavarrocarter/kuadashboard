@@ -37,9 +37,10 @@ const (
 )
 
 type integrationsConfig struct {
-	Docker *dockerConfig `json:"docker,omitempty"`
-	Nginx  *nginxConfig  `json:"nginx,omitempty"`
-	IIS    *iisConfig    `json:"iis,omitempty"`
+	Docker    *dockerConfig    `json:"docker,omitempty"`
+	Nginx     *nginxConfig     `json:"nginx,omitempty"`
+	IIS       *iisConfig       `json:"iis,omitempty"`
+	Databases []databaseConfig `json:"databases,omitempty"`
 }
 
 type dockerConfig struct {
@@ -60,6 +61,9 @@ type iisConfig struct {
 var containerNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
 func validateIntegrations(c *integrationsConfig) error {
+	if err := validateDatabases(c.Databases); err != nil {
+		return err
+	}
 	if d := c.Docker; d != nil {
 		if d.Socket == "" {
 			d.Socket = defaultDockerSocket
@@ -120,7 +124,16 @@ func collectIntegrations(ctx context.Context, c integrationsConfig) []sample {
 		jobs = append(jobs, job{"iis", collectIIS})
 	}
 	results := make([]integrationResult, len(jobs))
+	// Databases run alongside the other integrations, each with its own deadline.
+	var databases []sample
 	var wg sync.WaitGroup
+	if len(c.Databases) > 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			databases = collectDatabases(ctx, c.Databases, time.Now())
+		}()
+	}
 	for i, j := range jobs {
 		wg.Add(1)
 		go func() {
@@ -141,7 +154,7 @@ func collectIntegrations(ctx context.Context, c integrationsConfig) []sample {
 		out = append(out, r.samples...)
 		out = append(out, integrationStatus(r.name, r.status))
 	}
-	return out
+	return append(out, databases...)
 }
 
 // IIS site and application pool names as KUA accepts them.

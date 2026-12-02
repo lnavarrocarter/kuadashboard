@@ -37,8 +37,8 @@ func execute(ctx context.Context, args []string) error {
 		fmt.Println(version)
 		return nil
 	}
-	if len(args) < 1 || (args[0] != "run" && args[0] != "enroll" && args[0] != "check") {
-		return errors.New("usage: kua-host version | run|enroll|check -config <absolute-file> -state-dir <absolute-directory> [-token-file <protected-enrollment-file>]")
+	if len(args) < 1 || (args[0] != "run" && args[0] != "enroll" && args[0] != "check" && args[0] != "check-db") {
+		return errors.New("usage: kua-host version | run|enroll|check|check-db -config <absolute-file> -state-dir <absolute-directory> [-token-file <protected-enrollment-file>]")
 	}
 	flags := flag.NewFlagSet("kua-host", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
@@ -54,6 +54,9 @@ func execute(ctx context.Context, args []string) error {
 	cfg, err := loadConfig(*configFile)
 	if err != nil {
 		return err
+	}
+	if args[0] == "check-db" {
+		return checkDatabases(ctx, cfg, os.Stdout)
 	}
 	validateDir := privateDir
 	if args[0] == "check" {
