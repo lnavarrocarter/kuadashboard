@@ -137,6 +137,13 @@ async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kua-e2e-'));
   const store = new OtlpGatewayStore({ filePath: ':memory:' });
   const app = express();
+  // Every refused ingestion, to explain a missing span when a check fails.
+  const refused = [];
+  app.use((req, res, next) => {
+    const json = res.json.bind(res);
+    res.json = body => { if (res.statusCode >= 400 && refused.length < 20) refused.push([req.path, res.statusCode, body?.code || body?.error]); return json(body); };
+    next();
+  });
   app.use('/api/observability/otlp', createOtlpGatewayRouter({ store }));
   const gateway = http.createServer(app);
   await new Promise(resolve => gateway.listen(0, '127.0.0.1', resolve));
@@ -253,9 +260,15 @@ require('amqplib').connect(process.env.AMQP_URL).then(async c => {
 
     const spans = () => store.db.prepare(`SELECT trace_id AS traceId, span_id AS spanId, parent_span_id AS parentSpanId, service_name AS service,
       span_name AS name, span_kind AS kind, status_code AS status, resource_json AS resource, attributes_json AS attributes FROM otlp_spans`).all();
-    const browserSpan = () => spans().find(s => s.service === 'shop-web' && s.kind === 3 && s.name.includes('GET'));
-    await until(() => browserSpan() && spans().some(s => s.service === 'shop-service' && s.traceId === browserSpan().traceId),
-      () => `The browser trace did not reach the service. Services: ${[...new Set(spans().map(s => s.service))]}; relay: ${JSON.stringify(store.queryMetrics({ agentId: identity.agentId, service: 'kua-host' }).filter(p => p.metricName === 'kua.relay.spans' || p.metricName === 'kua.integration.status').slice(0, 6).map(p => [p.metricName, p.attributes.point, p.value]))}`);
+    // Two browser fetches: the order one reaches the service, the failing one stops at
+    // the API. Rows come back in no particular order, so pick by what the trace holds.
+    const browserSpan = () => {
+      const all = spans();
+      const reached = new Set(all.filter(s => s.service === 'shop-service').map(s => s.traceId));
+      return all.find(s => s.service === 'shop-web' && s.kind === 3 && s.name.includes('GET') && reached.has(s.traceId));
+    };
+    await until(() => browserSpan(),
+      () => `The browser trace did not reach the service. Traces: ${JSON.stringify(Object.entries(spans().reduce((acc, s) => { (acc[s.traceId.slice(0, 8)] ||= []).push(`${s.service}:${s.kind}:${s.name}${s.parentSpanId ? '' : ':root'}`); return acc }, {})))}; gateway refused: ${JSON.stringify(refused)}; relay: ${JSON.stringify(store.queryMetrics({ agentId: identity.agentId, service: 'kua-host' }).filter(p => p.metricName === 'kua.relay.spans' || p.metricName === 'kua.integration.status').slice(0, 6).map(p => [p.metricName, p.attributes.point, p.value]))}`);
     // Wait for the slowest exporters (database and queue spans).
     await delay(2500);
     const ok = browserSpan();
@@ -293,6 +306,9 @@ require('amqplib').connect(process.env.AMQP_URL).then(async c => {
     // Projection onto Architecture: a load balancer between browser and
     // frontend, a queue between service and worker, the database by address.
     const dbHost = pgUrl ? new URL(pgUrl).hostname : 'db.local';
+    // Every service here listens on 127.0.0.1: a database on that same address would
+    // also match the browser's calls to the frontend by peer address.
+    assert.notEqual(dbHost, '127.0.0.1', 'Use a PostgreSQL host name other than 127.0.0.1 (for example localhost)');
     const nodes = [
       { id: 'web', name: 'shop-web' }, { id: 'lb', name: 'shop-alb', resourceType: 'aws-alb' }, { id: 'frontend', name: 'shop-frontend' },
       { id: 'api', name: 'shop-api' }, { id: 'service', name: 'shop-service' }, { id: 'queue', name: 'orders', resourceType: 'rabbitmq-queue' },
