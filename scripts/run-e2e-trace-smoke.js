@@ -253,9 +253,15 @@ require('amqplib').connect(process.env.AMQP_URL).then(async c => {
 
     const spans = () => store.db.prepare(`SELECT trace_id AS traceId, span_id AS spanId, parent_span_id AS parentSpanId, service_name AS service,
       span_name AS name, span_kind AS kind, status_code AS status, resource_json AS resource, attributes_json AS attributes FROM otlp_spans`).all();
-    const browserSpan = () => spans().find(s => s.service === 'shop-web' && s.kind === 3 && s.name.includes('GET'));
-    await until(() => browserSpan() && spans().some(s => s.service === 'shop-service' && s.traceId === browserSpan().traceId),
-      () => `The browser trace did not reach the service. Services: ${[...new Set(spans().map(s => s.service))]}; relay: ${JSON.stringify(store.queryMetrics({ agentId: identity.agentId, service: 'kua-host' }).filter(p => p.metricName === 'kua.relay.spans' || p.metricName === 'kua.integration.status').slice(0, 6).map(p => [p.metricName, p.attributes.point, p.value]))}`);
+    // Two browser fetches: the order one reaches the service, the failing one stops at
+    // the API. Rows come back in no particular order, so pick by what the trace holds.
+    const browserSpan = () => {
+      const all = spans();
+      const reached = new Set(all.filter(s => s.service === 'shop-service').map(s => s.traceId));
+      return all.find(s => s.service === 'shop-web' && s.kind === 3 && s.name.includes('GET') && reached.has(s.traceId));
+    };
+    await until(() => browserSpan(),
+      () => `The browser trace did not reach the service. Traces: ${JSON.stringify(Object.entries(spans().reduce((acc, s) => { (acc[s.traceId.slice(0, 8)] ||= []).push(`${s.service}:${s.kind}:${s.name}${s.parentSpanId ? '' : ':root'}`); return acc }, {})))}; relay: ${JSON.stringify(store.queryMetrics({ agentId: identity.agentId, service: 'kua-host' }).filter(p => p.metricName === 'kua.relay.spans' || p.metricName === 'kua.integration.status').slice(0, 6).map(p => [p.metricName, p.attributes.point, p.value]))}`);
     // Wait for the slowest exporters (database and queue spans).
     await delay(2500);
     const ok = browserSpan();
