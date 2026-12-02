@@ -22,6 +22,15 @@ type runner struct {
 	failures  int
 	collect   func(context.Context, config) []sample
 	relay     *relay
+	// hostAddresses is replaced in tests; nil reads this host's interfaces.
+	hostAddresses func() []string
+}
+
+func (r *runner) addresses() []string {
+	if r.hostAddresses != nil {
+		return r.hostAddresses()
+	}
+	return systemHostAddresses()
 }
 
 func (r *runner) cycle(ctx context.Context, now time.Time) error {
@@ -58,7 +67,9 @@ func (r *runner) cycle(ctx context.Context, now time.Time) error {
 	if now.Before(r.retryAt) {
 		return nil
 	}
-	heartbeat, _ := json.Marshal(map[string]any{"contractVersion": 1, "agentVersion": version, "capabilities": []string{"metrics"}})
+	heartbeat, _ := json.Marshal(map[string]any{"contractVersion": 1, "agentVersion": version, "capabilities": []string{"metrics"},
+		// Where this host answers and what databases it runs (#463); older KUA ignores both.
+		"addresses": r.addresses(), "databases": localDatabases(r.cfg.Integrations.Databases)})
 	response, err := r.transport.post(ctx, heartbeatRoute(r.id.AgentID), heartbeat, false)
 	if err != nil {
 		return r.handleError(err, now)

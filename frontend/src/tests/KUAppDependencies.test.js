@@ -11,6 +11,7 @@ const OBSERVED = {
   conflicts: [], evidence: 'client_span', viaNodeIds: [], viaNames: [], firstSeen: '2026-12-01T10:00:00.000Z', lastSeen: '2026-12-02T10:00:00.000Z',
   freshness: { stale: false }, observations: 16, errors: 2, samples: [{ traceId: '1'.repeat(32) }], decision: null,
 }
+const HOSTED = { ...OBSERVED, key: 'd'.repeat(32), targetNodeId: 'vm', targetName: 'db-vm', hostedDatabase: { engine: 'postgresql', port: 5432, instance: 'orders' } }
 const DISMISSED = { ...OBSERVED, key: 'b'.repeat(32), sourceName: 'web', targetName: 'shop-api', relationType: 'calls', observedRelationType: 'calls',
   state: 'dismissed', conflicts: ['observed_after_dismissal'], viaNames: ['shop-alb'], decision: { decision: 'dismissed' } }
 const INFERRED = { key: 'c'.repeat(32), projectId: 'p', sourceNodeId: 'api', targetNodeId: 'cache', sourceName: 'shop-api', targetName: 'cache',
@@ -27,7 +28,7 @@ describe('KUApp dependencies (#379)', () => {
   beforeEach(() => { settings.lang = 'en' })
 
   it('shows evidence, observation window, confidence factors and conflicts, and decides without touching evidence', async () => {
-    let map = { applicationId: 'app-1', agentIds: ['agent-1'], projectIds: ['p'], refreshed: { pending: false }, relationships: [OBSERVED, DISMISSED, INFERRED] }
+    let map = { applicationId: 'app-1', agentIds: ['agent-1'], projectIds: ['p'], refreshed: { pending: false }, relationships: [OBSERVED, DISMISSED, INFERRED, HOSTED] }
     respond((url, options) => {
       if (url.endsWith('/otlp/agents')) return { body: [{ id: 'agent-1', name: 'shop-host', status: 'active', capabilities: ['traces'] }, { id: 'agent-2', name: 'billing-host', status: 'active', capabilities: ['traces'] }] }
       if (url.includes('/decision')) return { body: { key: OBSERVED.key, decision: JSON.parse(options.body).decision } }
@@ -45,6 +46,7 @@ describe('KUApp dependencies (#379)', () => {
     expect(db).toContain('16 traces · 2 with errors')
     expect(db).toContain('Only the client span (the server is not instrumented)')
     expect(db).toContain('Seen in 16 traces')
+    expect(wrapper.get('[data-test="dependency-shop-api-db-vm"]').text()).toContain('shop-api → PostgreSQL :5432 (orders) on db-vm')
     const web = wrapper.get('[data-test="dependency-web-shop-api"]').text()
     expect(web).toContain('through shop-alb (no spans)')
     expect(web).toContain('Dismissed, but traces showed it again afterwards.')

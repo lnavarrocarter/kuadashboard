@@ -440,7 +440,14 @@ address or a host name. Discovery keeps those addresses on the nodes:
 - **Proxmox:** host IPs, container interfaces and VM addresses from the QEMU guest agent
   (see the Proxmox page for the optional permission).
 
-A database running inside a VM is linked to that VM. Two nodes with the same address make
+A database running inside a VM is linked to that VM. When the VM runs `kua-host` with a
+database integration, its heartbeat also reports the host's unicast addresses and the
+databases on that host (engine, port and instance name only; never users, paths or
+passwords, and never a database the agent reaches on another host). A call to one of
+those addresses with that engine, on that port when the span names one, is then shown as
+"PostgreSQL :5432 (orders) on db-vm", and two databases on one VM are two relationships in
+the dependency map. Two agents at one address, or two databases of one engine without a
+port in the span, stay "the VM". Two nodes with the same address make
 the call ambiguous, and an address no node has leaves it unlinked: neither is guessed. A
 moved endpoint or a new IP shows up as a changed resource in the next sync.
 

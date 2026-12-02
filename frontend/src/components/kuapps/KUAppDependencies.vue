@@ -32,7 +32,7 @@
     <article v-for="item in visible" :key="item.key" class="kdp-item" :data-test="`dependency-${item.sourceName}-${item.targetName}`">
       <header class="kdp-item-head">
         <span class="kdp-name">
-          <strong>{{ item.sourceName }} → {{ item.targetName }}</strong>
+          <strong>{{ item.sourceName }} → {{ targetLabel(item) }}</strong>
           <small>
             {{ relation(item.relationType) }}
             <template v-if="item.viaNames?.length"> · {{ t('kuapps.dependencies.via', { nodes: item.viaNames.join(', ') }) }}</template>
@@ -112,6 +112,11 @@ const relation = type => {
   const label = t(key)
   return label === key ? String(type || '').replace(/_/g, ' ') : label
 }
+// A database its host agent names inside a VM (#463), otherwise the node.
+const ENGINES = { postgresql: 'PostgreSQL', mysql: 'MySQL' }
+const targetLabel = item => (item.hostedDatabase
+  ? t('kuapps.dependencies.hostedOn', { engine: ENGINES[item.hostedDatabase.engine] || item.hostedDatabase.engine, port: item.hostedDatabase.port, instance: item.hostedDatabase.instance, node: item.targetName })
+  : item.targetName)
 const percent = value => `${Math.round((Number(value) || 0) * 100)}%`
 const effect = value => (typeof value === 'number' ? `${value >= 0 ? '+' : ''}${Math.round(value * 100)}` : '÷2')
 
