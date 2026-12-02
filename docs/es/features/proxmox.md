@@ -24,6 +24,8 @@ Proxmox es un plugin first-party, desactivado por defecto. Abre **Plugins/Conexi
 
 Un token de `root@pam`, o uno sin privilege separation, funciona, pero puede hacer mucho más de lo que KUA necesita.
 
+**Direcciones de los invitados (opcional).** El descubrimiento de Architecture también lee las IP de las VM y contenedores encendidos, para que una llamada de base de datos trazada a `10.0.0.50` se enlace con la VM o el contenedor que la tiene. Los contenedores solo necesitan **PVEAuditor**. Las VM responden a través del QEMU guest agent, que necesita el agente corriendo en la VM y `VM.GuestAgent.Audit` (Proxmox VE 9) o `VM.Monitor` (8) para el token. Sin eso, KUA conserva el invitado y solo omite sus direcciones.
+
 ## Agregar la conexión
 
 En la pestaña **Proxmox**, haz clic en **+** (o usa el Env Manager y elige **Proxmox VE**) y completa:

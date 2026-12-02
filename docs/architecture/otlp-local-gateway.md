@@ -393,6 +393,26 @@ For Node apps on GCP, install the matching SDK/instrumentation in the workload i
 
 The local no-credentials simulation runs with `node --test lib/apm/gcpArchitectureSimulation.test.js`. It uses the real Kua GCP resource catalog and discovery importer, Architecture database/importer, OTLP HTTP gateway, W3C propagator and trace projection; only Google REST responses are fixtures. It asserts the forwarding-rule → HTTPS proxy → URL map → backend service → serverless NEG → Cloud Run route, Pub/Sub/Scheduler inventory links, API/Cloud SQL client spans, sanitization, and fail-closed behavior for unknown or ambiguous public endpoints. This is deterministic contract coverage, not a statistical accuracy claim or a substitute for verifying Google Cloud permissions, runtime instrumentation and live network behavior.
 
+## Databases by address (#463)
+
+A database client span names its server (`server.address`), and the projection links it to
+the one Architecture node that answers at that address: an endpoint, a private or public
+address or a host name. Discovery keeps those addresses on the nodes:
+
+- **AWS:** RDS instances (endpoint and port) and RDS/Aurora clusters (writer, reader and
+  custom endpoints), and EC2 instances (private IP and DNS name, public IP and DNS name).
+  It needs `rds:DescribeDBClusters`, `rds:DescribeDBInstances` and `ec2:DescribeInstances`
+  in addition to the regional inventory permissions; without them those sources are
+  reported as failed and the rest of the inventory is kept.
+- **GCP:** Compute Engine VMs (internal and external IPs of every interface) and Cloud SQL
+  (its IP addresses).
+- **Proxmox:** host IPs, container interfaces and VM addresses from the QEMU guest agent
+  (see the Proxmox page for the optional permission).
+
+A database running inside a VM is linked to that VM. Two nodes with the same address make
+the call ambiguous, and an address no node has leaves it unlinked: neither is guessed. A
+moved endpoint or a new IP shows up as a changed resource in the next sync.
+
 ## Other services, databases and queues
 
 For services that can export OTLP/HTTP JSON directly, enroll one agent per workload boundary with only the required signal capabilities. Configure the SDK with `http/json`, the `/api/observability/otlp` base endpoint, and `Authorization: Bearer <agent-token>`. Bind agents to the W3C Trace Context propagator so inbound and outbound HTTP calls retain the same trace. Instrument database clients and message producers/consumers in their process; async producers should propagate trace context in message headers or create span links. Do not add message bodies, SQL, credentials, request URLs or user identifiers as attributes.
