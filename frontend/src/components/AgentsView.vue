@@ -47,12 +47,20 @@
           <dt>{{ t('agents.runtimes') }}</dt>
           <dd data-test="agent-runtimes">{{ runtimes(agent.host) }} <span class="text-dim">· {{ t('agents.runtimesHint') }}</span></dd>
         </template>
+        <template v-if="agent.host.droppedBatches > 0">
+          <dt>{{ t('agents.dropped') }}</dt>
+          <dd class="warn" data-test="agent-dropped">{{ t('agents.droppedValue', { count: agent.host.droppedBatches }) }}</dd>
+        </template>
         <template v-if="agent.host.collectorErrors.length">
           <dt>{{ t('agents.collectorErrors') }}</dt>
           <dd class="warn" data-test="agent-collector-errors">{{ agent.host.collectorErrors.join(', ') }}</dd>
         </template>
       </dl>
       <p v-else-if="agent.status !== 'revoked'" class="text-dim" data-test="agent-no-samples">{{ t('agents.noSamples') }}</p>
+      <!-- What KUA refused from this agent since it started (#375): limits and malformed data, by code. -->
+      <p v-if="agent.refusals" class="warn" data-test="agent-refusals">
+        {{ t('agents.refusals', { list: Object.entries(agent.refusals.codes).map(([code, count]) => `${code} × ${count}`).join(', '), when: agent.refusals.lastAt ? new Date(agent.refusals.lastAt).toLocaleString() : '' }) }}
+      </p>
 
       <div v-if="agent.status !== 'revoked'" class="agent-integrations">
         <h4>{{ t('agents.integrations') }}</h4>
