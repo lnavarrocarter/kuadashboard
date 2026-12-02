@@ -21,6 +21,7 @@ type runner struct {
 	retryAt   time.Time
 	failures  int
 	collect   func(context.Context, config) []sample
+	relay     *relay
 }
 
 func (r *runner) cycle(ctx context.Context, now time.Time) error {
@@ -28,6 +29,15 @@ func (r *runner) cycle(ctx context.Context, now time.Time) error {
 	ctxSample, cancel := context.WithTimeout(ctx, 5*time.Second)
 	samples := r.collect(ctxSample, r.cfg)
 	cancel()
+	if r.relay != nil {
+		samples = append(samples, r.relay.samples()...)
+		if candidates, err := runtimeCandidates(ctx); err == nil {
+			for runtime, count := range candidates {
+				samples = append(samples, sample{Name: "kua.runtime.processes", Unit: "{process}", Value: float64(count),
+					Attributes: map[string]string{"process.runtime.name": runtime}})
+			}
+		}
+	}
 	samples = append(samples,
 		sample{Name: "kua.agent.buffer.batches", Unit: "{batch}", Value: float64(len(r.queue.Batches))},
 		sample{Name: "kua.agent.buffer.dropped", Unit: "{batch}", Value: float64(r.queue.Dropped)})
@@ -154,6 +164,22 @@ func runAgentLogged(ctx context.Context, cfg config, dir string, log io.Writer) 
 	c := &collector{}
 	r := runner{cfg: cfg, id: id, dir: dir, queue: q, collect: c.collect, log: log,
 		transport: &transport{client: client, endpoint: cfg.Endpoint, token: id.Token}}
+	if relayCfg := cfg.Integrations.OTLPRelay; relayCfg != nil && relayCfg.Enabled {
+		// Its own client: application bursts must not delay heartbeats or host metrics.
+		relayClient, err := newClient(cfg)
+		if err != nil {
+			return err
+		}
+		defer relayClient.CloseIdleConnections()
+		relayTransport := &transport{client: relayClient, endpoint: cfg.Endpoint, token: id.Token}
+		r.relay = newRelay(func(ctx context.Context, route string, payload []byte) error {
+			_, err := relayTransport.post(ctx, route, payload, false)
+			return err
+		}, id.HostID, relayCfg.Metrics)
+		if err := r.relay.listen(ctx, relayCfg.Port); err != nil {
+			fmt.Fprintln(log, "OTLP relay could not listen on its loopback port; it reports misconfigured")
+		}
+	}
 	for ctx.Err() == nil {
 		if err := r.cycle(ctx, time.Now()); err != nil {
 			return err

@@ -107,7 +107,8 @@ func enroll(ctx context.Context, c config, dir, tokenFile string) error {
 	defer client.CloseIdleConnections()
 	t := transport{client: client, endpoint: c.Endpoint, token: token}
 	request, _ := json.Marshal(map[string]any{
-		"contractVersion": 1, "name": c.Name, "agentVersion": version, "capabilities": []string{"metrics"},
+		// traces: spans relayed from instrumented applications on this host (#381).
+		"contractVersion": 1, "name": c.Name, "agentVersion": version, "capabilities": []string{"metrics", "traces"},
 	})
 	response, err := t.post(ctx, "/enroll", request, true)
 	if err != nil {

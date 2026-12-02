@@ -80,6 +80,20 @@ describe('AgentsView (#376)', () => {
     expect(wrapper.get('[data-test="integration-mysql-cache"]').get('[data-test="integration-action"]').text()).toContain('did not answer')
   })
 
+  it('shows the OTLP relay and the Java/Python processes it can instrument', async () => {
+    serve([{ id: 'r', name: 'app-01', status: 'active', freshness: 'fresh', lastSeenAt: recent(10), hostType: 'linux',
+      host: { ...host, runtimes: { java: 2, python: 0 } },
+      integrations: [{ name: 'otlp_relay', status: 'forbidden', requirements: [], summary: { forwarded: 0, failed: 5 } }] }])
+    wrapper = mount(AgentsView)
+    await flushPromises()
+    expect(wrapper.get('[data-test="agent-runtimes"]').text()).toContain('Java: 2')
+    expect(wrapper.get('[data-test="agent-runtimes"]').text()).not.toContain('Python')
+    expect(wrapper.get('[data-test="agent-runtimes"]').text()).toContain('kua-host instrument')
+    const relay = wrapper.get('[data-test="integration-otlp_relay"]')
+    expect(relay.text()).toContain('Application traces (OTLP relay)')
+    expect(relay.get('[data-test="integration-action"]').text()).toContain('Enroll it again')
+  })
+
   it('explains how to enroll when there are no agents, and what to enable when an agent has no integrations', async () => {
     serve([])
     wrapper = mount(AgentsView)

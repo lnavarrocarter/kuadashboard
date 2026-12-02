@@ -37,8 +37,11 @@ func execute(ctx context.Context, args []string) error {
 		fmt.Println(version)
 		return nil
 	}
+	if len(args) >= 1 && args[0] == "instrument" {
+		return instrument(ctx, args[1:], os.Stdout)
+	}
 	if len(args) < 1 || (args[0] != "run" && args[0] != "enroll" && args[0] != "check" && args[0] != "check-db") {
-		return errors.New("usage: kua-host version | run|enroll|check|check-db -config <absolute-file> -state-dir <absolute-directory> [-token-file <protected-enrollment-file>]")
+		return errors.New("usage: kua-host version | instrument ... | run|enroll|check|check-db -config <absolute-file> -state-dir <absolute-directory> [-token-file <protected-enrollment-file>]")
 	}
 	flags := flag.NewFlagSet("kua-host", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)

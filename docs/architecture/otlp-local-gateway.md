@@ -183,6 +183,36 @@ one `status`: `ok`, `partial` (limit reached or some items unreadable), `forbidd
 its own 3-second deadline, so one failing integration never hides the others.
 Endpoints, socket paths and response bodies never appear in samples or logs.
 
+### Java and Python applications (local OTLP relay)
+
+With `"otlpRelay": { "enabled": true }` under `integrations`, the agent accepts OTLP/HTTP
+on **127.0.0.1:4318 only** (`port` to change it), protobuf as the official Java and
+Python agents send it or JSON, optionally gzip-compressed, up to 4 MiB per request and two requests at a time (within the unit's 128 MiB). It converts the
+spans to the gateway's OTLP/JSON, adds this host's random `host.id` when the SDK did not
+set one, splits them to the gateway's limits and forwards them with the agent's own
+token: **applications carry no credential and never learn the gateway address**. When
+KUA is unreachable the relay answers 503 with `Retry-After` and the SDK retries from its
+own bounded queue; the agent keeps no span buffer. Application metrics stay off unless
+`"metrics": true`, because runtime metrics can add thousands of series. The relay
+reports `kua.integration.status` (`otlp_relay`) and `kua.relay.spans` by outcome, and
+the agent counts Java and Python processes by command name only
+(`kua.runtime.processes`). Agents enrolled before this change lack the `traces`
+capability: the relay reports `forbidden` until they are enrolled again.
+
+`kua-host instrument java|python -service <name>` prints the steps and changes nothing:
+the official Java agent (version and SHA-256 pinned in the agent; download it to
+`/opt/opentelemetry/` and verify it) or the Python distro and exporter with
+`opentelemetry-bootstrap`, and the environment (`JAVA_TOOL_OPTIONS` or `PYTHONPATH`,
+`OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`,
+`OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`). `-env` prints only the variables. On Linux,
+`-unit <name>.service -apply` shows the systemd drop-in it would write and
+`-apply -yes` writes `<unit>.d/kua-otel.conf` and reloads systemd's configuration; it
+**never restarts the application** and prints the restart command instead. It refuses a
+unit that already sets any of those variables, a drop-in it did not write, an
+unverified Java agent, and for Python it needs `-python <the application's
+interpreter>`. `kua-host instrument remove -unit <name>.service -yes` deletes only that
+drop-in, which restores the previous configuration exactly.
+
 ### Service installation and upgrade
 
 Run installers only on the intended agent host, not a shared development machine.
