@@ -57,6 +57,12 @@ jobs:
         run: node scripts/run-host-agent-smoke.js
         env:
           KUA_HOST_AGENT_BIN: ${{ runner.temp }}/kua-host${{ matrix.exe }}
+      - name: Verify Java and Python applications through the local relay
+        if: runner.os == 'Linux'
+        run: node scripts/run-app-instrumentation-smoke.js
+        env:
+          KUA_HOST_AGENT_BIN: ${{ runner.temp }}/kua-host
+          KUA_SMOKE_JAVA: '1'
       - name: Verify systemd install, restart, upgrade and removal
         if: runner.os == 'Linux'
         shell: bash
@@ -127,6 +133,32 @@ jobs:
           sudo -u kua-host /opt/kua-host/kua-host check-db -config /etc/kua-host/config.json | tee "$fixture/check-db.txt"
           grep -q 'local-pg (postgresql): ok' "$fixture/check-db.txt"
           if grep -q 'ci-monitor-pass' "$fixture/check-db.txt"; then echo "check-db printed the password" >&2; exit 1; fi
+          # Application instrumentation (#381): a drop-in only with -yes, never a restart, removed exactly.
+          printf '[Unit]\nDescription=KUA demo app\n[Service]\nExecStart=/bin/sleep infinity\nEnvironment=PORT=8080\n' | sudo tee /etc/systemd/system/kua-demo.service >/dev/null
+          sudo systemctl daemon-reload
+          sudo systemctl start kua-demo.service
+          unit_sum=$(sha256sum /etc/systemd/system/kua-demo.service)
+          demo_pid=$(systemctl show -p MainPID --value kua-demo.service)
+          sudo install -d -m 0755 /opt/opentelemetry
+          agent_url=$(/opt/kua-host/kua-host instrument java -service demo | grep -o 'https://[^ ]*opentelemetry-javaagent.jar')
+          agent_sum=$(/opt/kua-host/kua-host instrument java -service demo | grep -o "echo '[0-9a-f]\{64\}" | cut -c7-)
+          sudo curl -fsSLo /opt/opentelemetry/opentelemetry-javaagent.jar "$agent_url"
+          echo "$agent_sum  /opt/opentelemetry/opentelemetry-javaagent.jar" | sha256sum -c -
+          sudo /opt/kua-host/kua-host instrument java -service demo -unit kua-demo.service -apply | grep -q 'Nothing was changed'
+          test ! -e /etc/systemd/system/kua-demo.service.d
+          sudo /opt/kua-host/kua-host instrument java -service demo -unit kua-demo.service -apply -yes
+          systemctl show -p Environment --value kua-demo.service | grep -q 'JAVA_TOOL_OPTIONS=-javaagent:/opt/opentelemetry/opentelemetry-javaagent.jar'
+          systemctl show -p Environment --value kua-demo.service | grep -q 'PORT=8080'
+          test "$(systemctl show -p MainPID --value kua-demo.service)" = "$demo_pid"
+          test "$(sha256sum /etc/systemd/system/kua-demo.service)" = "$unit_sum"
+          sudo /opt/kua-host/kua-host instrument remove -unit kua-demo.service -yes
+          test ! -e /etc/systemd/system/kua-demo.service.d
+          if systemctl show -p Environment --value kua-demo.service | grep -q OTEL_; then echo "instrumentation left behind" >&2; exit 1; fi
+          test "$(systemctl show -p MainPID --value kua-demo.service)" = "$demo_pid"
+          sudo systemctl stop kua-demo.service
+          sudo rm -f /etc/systemd/system/kua-demo.service /opt/opentelemetry/opentelemetry-javaagent.jar
+          sudo rmdir /opt/opentelemetry
+          sudo systemctl daemon-reload
           sudo systemctl restart kua-host
           digest=$(sha256sum "$UPGRADE" | cut -d' ' -f1)
           sudo sh "$installer" upgrade "$UPGRADE" "$digest"

@@ -41,6 +41,7 @@ type integrationsConfig struct {
 	Nginx     *nginxConfig     `json:"nginx,omitempty"`
 	IIS       *iisConfig       `json:"iis,omitempty"`
 	Databases []databaseConfig `json:"databases,omitempty"`
+	OTLPRelay *otlpRelayConfig `json:"otlpRelay,omitempty"`
 }
 
 type dockerConfig struct {
@@ -62,6 +63,9 @@ var containerNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}
 
 func validateIntegrations(c *integrationsConfig) error {
 	if err := validateDatabases(c.Databases); err != nil {
+		return err
+	}
+	if err := validateRelay(c.OTLPRelay); err != nil {
 		return err
 	}
 	if d := c.Docker; d != nil {

@@ -184,3 +184,8 @@ func appPoolState(value float64) string {
 	}
 	return "other"
 }
+
+// Runtime detection reads Linux /proc; Windows reports none.
+func runtimeCandidates(context.Context) (map[string]int, error) {
+	return nil, errors.New("runtime detection is not available on Windows")
+}

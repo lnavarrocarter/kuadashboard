@@ -164,3 +164,40 @@ const dockerUnsupported = false
 func collectIIS(context.Context) integrationResult {
 	return integrationResult{status: statusUnsupported}
 }
+
+// runtimeCandidates counts processes that look like Java or Python applications
+// (#381), by command name only: no arguments, paths or environment are read.
+func runtimeCandidates(ctx context.Context) (map[string]int, error) {
+	f, err := os.Open("/proc")
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	counts := map[string]int{"java": 0, "python": 0}
+	scanned := 0
+	for ctx.Err() == nil {
+		names, err := f.Readdirnames(64)
+		for _, name := range names {
+			if _, err := strconv.ParseInt(name, 10, 32); err != nil {
+				continue
+			}
+			if scanned++; scanned > maxProcessScan {
+				return counts, nil
+			}
+			comm, err := os.ReadFile("/proc/" + name + "/comm")
+			if err != nil {
+				continue
+			}
+			if runtime := runtimeOf(strings.TrimSpace(string(comm))); runtime != "" {
+				counts[runtime]++
+			}
+		}
+		if err == io.EOF {
+			return counts, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return nil, ctx.Err()
+}

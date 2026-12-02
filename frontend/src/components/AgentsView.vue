@@ -43,6 +43,10 @@
           <dt>{{ t('agents.buffered') }}</dt>
           <dd class="warn" data-test="agent-buffered">{{ t('agents.bufferedValue', { count: agent.host.bufferedBatches }) }}</dd>
         </template>
+        <template v-if="runtimes(agent.host)">
+          <dt>{{ t('agents.runtimes') }}</dt>
+          <dd data-test="agent-runtimes">{{ runtimes(agent.host) }} <span class="text-dim">· {{ t('agents.runtimesHint') }}</span></dd>
+        </template>
         <template v-if="agent.host.collectorErrors.length">
           <dt>{{ t('agents.collectorErrors') }}</dt>
           <dd class="warn" data-test="agent-collector-errors">{{ agent.host.collectorErrors.join(', ') }}</dd>
@@ -120,6 +124,12 @@ function age(iso) {
   return t('agents.age.days', { n: Math.floor(seconds / 86400) })
 }
 
+// Java/Python processes the agent found (#381), by runtime.
+function runtimes(host) {
+  const found = Object.entries(host?.runtimes || {}).filter(([, count]) => count > 0)
+  return found.map(([runtime, count]) => t('agents.runtime', { runtime: t(`agents.runtimeName.${runtime}`), count })).join(' · ')
+}
+
 const integrationKey = i => (i.instance ? `${i.name}-${i.instance}` : i.name)
 
 // A database requirement names exactly what to grant or fix (#380).
@@ -138,6 +148,7 @@ function summary({ name, status, summary: s = {} }) {
   if (name === 'docker' && s.containers) {
     return t('agents.summary.docker', { running: s.containers.running || 0, total: Object.values(s.containers).reduce((a, b) => a + b, 0), monitored: s.monitored || 0 })
   }
+  if (name === 'otlp_relay') return t('agents.summary.otlp_relay', { forwarded: s.forwarded ?? 0, failed: s.failed ?? 0 })
   if (name === 'postgresql') return t('agents.summary.postgresql', { connections: s.connections ?? '—', max: s.maxConnections ?? '—', databases: s.databases ?? 0 })
   if (name === 'mysql') return t('agents.summary.mysql', { connections: s.connections ?? '—', max: s.maxConnections ?? '—', running: s.running ?? '—' })
   if (name === 'iis' && (s.sites || s.appPools)) {
