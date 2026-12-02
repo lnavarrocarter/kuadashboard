@@ -63,7 +63,7 @@ jobs:
         env:
           KUA_HOST_AGENT_BIN: ${{ runner.temp }}/kua-host
           CHROME_BIN: /usr/bin/google-chrome
-          KUA_SMOKE_PG_URL: postgres://kua_e2e:kua-e2e-pass@127.0.0.1:5432/kua_e2e
+          KUA_SMOKE_PG_URL: postgres://kua_e2e:kua-e2e-pass@localhost:5432/kua_e2e
           KUA_SMOKE_AMQP_URL: amqp://kua:kua-e2e-pass@127.0.0.1:5672
         run: |
           set -eu

@@ -293,6 +293,9 @@ require('amqplib').connect(process.env.AMQP_URL).then(async c => {
     // Projection onto Architecture: a load balancer between browser and
     // frontend, a queue between service and worker, the database by address.
     const dbHost = pgUrl ? new URL(pgUrl).hostname : 'db.local';
+    // Every service here listens on 127.0.0.1: a database on that same address would
+    // also match the browser's calls to the frontend by peer address.
+    assert.notEqual(dbHost, '127.0.0.1', 'Use a PostgreSQL host name other than 127.0.0.1 (for example localhost)');
     const nodes = [
       { id: 'web', name: 'shop-web' }, { id: 'lb', name: 'shop-alb', resourceType: 'aws-alb' }, { id: 'frontend', name: 'shop-frontend' },
       { id: 'api', name: 'shop-api' }, { id: 'service', name: 'shop-service' }, { id: 'queue', name: 'orders', resourceType: 'rabbitmq-queue' },
