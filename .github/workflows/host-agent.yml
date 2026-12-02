@@ -71,8 +71,22 @@ jobs:
           for attempt in $(seq 1 30); do sudo -u postgres psql -Atc 'select 1' >/dev/null 2>&1 && break; sleep 1; done
           sudo -u postgres psql -c "CREATE ROLE kua_e2e LOGIN PASSWORD 'kua-e2e-pass'" -c "CREATE DATABASE kua_e2e OWNER kua_e2e"
           docker run -d --name kua-ci-rabbit -p 127.0.0.1:5672:5672 -e RABBITMQ_DEFAULT_USER=kua -e RABBITMQ_DEFAULT_PASS=kua-e2e-pass rabbitmq:4.1-alpine
-          for attempt in $(seq 1 60); do docker exec kua-ci-rabbit rabbitmq-diagnostics -q ping >/dev/null 2>&1 && break; sleep 2; done
           trap 'docker rm -f kua-ci-rabbit >/dev/null 2>&1 || true' EXIT
+          # Ready means the AMQP listener answers on the published port, not only the node.
+          ready=0
+          for attempt in $(seq 1 90); do
+            if docker exec kua-ci-rabbit rabbitmq-diagnostics -q check_port_listener 5672 >/dev/null 2>&1 \
+              && node -e "require('net').connect(5672,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"; then
+              ready=1; break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != 1 ]; then
+            docker ps -a --filter name=kua-ci-rabbit
+            docker logs --tail 80 kua-ci-rabbit
+            echo "RabbitMQ did not accept AMQP connections on 127.0.0.1:5672" >&2
+            exit 1
+          fi
           node scripts/run-e2e-trace-smoke.js
       - name: Verify Java and Python applications through the local relay
         if: runner.os == 'Linux'
