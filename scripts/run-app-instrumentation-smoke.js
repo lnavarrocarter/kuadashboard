@@ -171,7 +171,10 @@ public class App {
   }
 }
 `);
-      const java = start('java', [javaFile, `http://127.0.0.1:${pythonPort}`], { ...javaEnv, OTEL_BSP_SCHEDULE_DELAY: '500' }, 'java');
+      // Compile first: the Java agent does not start inside JDK tools, and the
+      // single-file source launcher counts as one (javac runs in that JVM).
+      await execute('javac', ['-d', dir, javaFile]);
+      const java = start('java', ['-cp', dir, 'App', `http://127.0.0.1:${pythonPort}`], { ...javaEnv, OTEL_BSP_SCHEDULE_DELAY: '500' }, 'java');
       await new Promise(resolve => java.once('exit', resolve));
       assert.equal(java.exitCode, 0, `Java app failed: ${java.logs()}`);
       await until(() => spans('orders-java').filter(s => s.kind === 3).length >= 2, `No Java client spans. Java: ${java.logs()}`);
