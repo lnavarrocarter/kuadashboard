@@ -169,8 +169,8 @@ the agent configuration:
   `unix_socket` / MySQL `auth_socket`. A database on another host needs `tls: verify`
   and a `passwordFile` holding only the password, 0600 and owned by the agent account;
   name it `/etc/kua-host/<name>.secret` so uninstall removes it. PG* environment
-  variables, `.pgpass` and service files are ignored. `kua-host check-db -config
-  <file>` tests every instance once and prints its status and the exact statements to
+  variables, `.pgpass` and service files are ignored.
+  `kua-host check-db -config <file>` tests every instance once and prints its status and the exact statements to
   grant (`pg_monitor`, `SLAVE MONITOR`/`REPLICATION CLIENT`, login, database access);
   the Agents panel shows the same per instance. Requirements are reported as
   `kua.integration.requirement` samples, never as free text, and passwords, addresses
