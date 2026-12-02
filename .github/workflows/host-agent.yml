@@ -57,6 +57,23 @@ jobs:
         run: node scripts/run-host-agent-smoke.js
         env:
           KUA_HOST_AGENT_BIN: ${{ runner.temp }}/kua-host${{ matrix.exe }}
+      - name: Verify a browser to database trace with Node.js services and a queue
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          KUA_HOST_AGENT_BIN: ${{ runner.temp }}/kua-host
+          CHROME_BIN: /usr/bin/google-chrome
+          KUA_SMOKE_PG_URL: postgres://kua_e2e:kua-e2e-pass@127.0.0.1:5432/kua_e2e
+          KUA_SMOKE_AMQP_URL: amqp://kua:kua-e2e-pass@127.0.0.1:5672
+        run: |
+          set -eu
+          sudo systemctl start postgresql
+          for attempt in $(seq 1 30); do sudo -u postgres psql -Atc 'select 1' >/dev/null 2>&1 && break; sleep 1; done
+          sudo -u postgres psql -c "CREATE ROLE kua_e2e LOGIN PASSWORD 'kua-e2e-pass'" -c "CREATE DATABASE kua_e2e OWNER kua_e2e"
+          docker run -d --name kua-ci-rabbit -p 127.0.0.1:5672:5672 -e RABBITMQ_DEFAULT_USER=kua -e RABBITMQ_DEFAULT_PASS=kua-e2e-pass rabbitmq:4.1-alpine
+          for attempt in $(seq 1 60); do docker exec kua-ci-rabbit rabbitmq-diagnostics -q ping >/dev/null 2>&1 && break; sleep 2; done
+          trap 'docker rm -f kua-ci-rabbit >/dev/null 2>&1 || true' EXIT
+          node scripts/run-e2e-trace-smoke.js
       - name: Verify Java and Python applications through the local relay
         if: runner.os == 'Linux'
         run: node scripts/run-app-instrumentation-smoke.js

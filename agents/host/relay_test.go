@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	collectortrace "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
@@ -274,5 +275,97 @@ func TestRuntimeNames(t *testing.T) {
 		if got := runtimeOf(comm); got != want {
 			t.Fatalf("%s: %q want %q", comm, got, want)
 		}
+	}
+}
+
+func browserRequest(service string, kinds ...tracepb.Span_SpanKind) []byte {
+	spans := make([]*tracepb.Span, len(kinds))
+	for i, kind := range kinds {
+		spans[i] = &tracepb.Span{TraceId: bytes.Repeat([]byte{0x11}, 16), SpanId: []byte{0, 0, 0, 0, 0, 0, 0, byte(i + 1)}, Name: "GET /api/order",
+			Kind: kind, StartTimeUnixNano: 1, EndTimeUnixNano: 2}
+	}
+	str := func(k, v string) *commonpb.KeyValue {
+		return &commonpb.KeyValue{Key: k, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: v}}}
+	}
+	body, _ := proto.Marshal(&collectortrace.ExportTraceServiceRequest{ResourceSpans: []*tracepb.ResourceSpans{{
+		Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{str("service.name", service), str("telemetry.sdk.language", "webjs"),
+			str("cloud.resource_id", "arn:aws:lambda:us-east-1:1:function:payments"), str("host.id", "spoofed"), str("k8s.pod.uid", "x")}},
+		ScopeSpans: []*tracepb.ScopeSpans{{Spans: spans}},
+	}}})
+	return body
+}
+
+func TestBrowserRouteAcceptsOnlyListedServicesAndClientSpans(t *testing.T) {
+	f := &forwarded{}
+	r := newRelay(f.forward, "agent-host", false)
+	if w := postRelay(t, r, "/browser/v1/traces", "application/x-protobuf", browserRequest("shop-web", tracepb.Span_SPAN_KIND_CLIENT), nil); w.Code != http.StatusNotFound {
+		t.Fatalf("browser route must be off unless configured: %d", w.Code)
+	}
+	r.browser = &browserRelayConfig{Enabled: true, Services: []string{"shop-web"}, SpansPerMinute: 600}
+	w := postRelay(t, r, "/browser/v1/traces", "application/x-protobuf",
+		browserRequest("shop-web", tracepb.Span_SPAN_KIND_CLIENT, tracepb.Span_SPAN_KIND_INTERNAL, tracepb.Span_SPAN_KIND_SERVER, tracepb.Span_SPAN_KIND_CONSUMER), nil)
+	if w.Code != http.StatusOK || len(f.bodies) != 1 || f.routes[0] != "/v1/traces" {
+		t.Fatalf("status %d, forwarded %d", w.Code, len(f.bodies))
+	}
+	sent := string(f.bodies[0])
+	if strings.Count(sent, `"spanId"`) != 2 || strings.Contains(sent, "SPAN_KIND_SERVER") || strings.Contains(sent, "SPAN_KIND_CONSUMER") {
+		t.Fatalf("server/consumer spans from a browser were forwarded: %s", sent)
+	}
+	for _, claim := range []string{"cloud.resource_id", "k8s.pod.uid", "spoofed", "agent-host"} {
+		if strings.Contains(sent, claim) {
+			t.Fatalf("browser resource kept %q", claim)
+		}
+	}
+	if !strings.Contains(sent, "shop-web") || r.counts["rejected"] != 2 {
+		t.Fatalf("service missing or rejections not counted: %v", r.counts)
+	}
+	f.bodies = nil
+	if w := postRelay(t, r, "/browser/v1/traces", "application/x-protobuf", browserRequest("admin-api", tracepb.Span_SPAN_KIND_CLIENT), nil); w.Code != http.StatusOK || len(f.bodies) != 0 {
+		t.Fatal("a service outside the allowlist was forwarded")
+	}
+}
+
+func TestBrowserRouteIsRateAndSizeLimited(t *testing.T) {
+	f := &forwarded{}
+	r := newRelay(f.forward, "h", false)
+	r.browser = &browserRelayConfig{Enabled: true, Services: []string{"shop-web"}, SpansPerMinute: 3}
+	two := browserRequest("shop-web", tracepb.Span_SPAN_KIND_CLIENT, tracepb.Span_SPAN_KIND_CLIENT)
+	if w := postRelay(t, r, "/browser/v1/traces", "application/x-protobuf", two, nil); w.Code != http.StatusOK {
+		t.Fatalf("first batch %d", w.Code)
+	}
+	w := postRelay(t, r, "/browser/v1/traces", "application/x-protobuf", two, nil)
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" || len(f.bodies) != 1 {
+		t.Fatalf("rate limit not applied: %d", w.Code)
+	}
+	r.browserRefill = r.browserRefill.Add(-time.Minute)
+	if w := postRelay(t, r, "/browser/v1/traces", "application/x-protobuf", two, nil); w.Code != http.StatusOK {
+		t.Fatalf("bucket did not refill: %d", w.Code)
+	}
+	many := make([]tracepb.Span_SpanKind, browserMaxSpansPerRequest+1)
+	for i := range many {
+		many[i] = tracepb.Span_SPAN_KIND_CLIENT
+	}
+	r.browser.SpansPerMinute = 6000
+	if w := postRelay(t, r, "/browser/v1/traces", "application/x-protobuf", browserRequest("shop-web", many...), nil); w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized browser batch %d", w.Code)
+	}
+	if w := postRelay(t, r, "/browser/v1/traces", "application/json", bytes.Repeat([]byte(" "), browserBodyLimit+1), nil); w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("browser body limit %d", w.Code)
+	}
+}
+
+func TestBrowserRelayConfigurationIsValidated(t *testing.T) {
+	for _, bad := range []*otlpRelayConfig{
+		{Enabled: true, Browser: &browserRelayConfig{Enabled: true}},
+		{Enabled: true, Browser: &browserRelayConfig{Enabled: true, Services: []string{"bad name"}}},
+		{Enabled: true, Browser: &browserRelayConfig{Enabled: true, Services: []string{"web"}, SpansPerMinute: 10000}},
+	} {
+		if validateRelay(bad) == nil {
+			t.Fatalf("accepted %+v", bad.Browser)
+		}
+	}
+	good := &otlpRelayConfig{Enabled: true, Browser: &browserRelayConfig{Enabled: true, Services: []string{"shop-web"}}}
+	if err := validateRelay(good); err != nil || good.Browser.SpansPerMinute != defaultBrowserSpansMinute {
+		t.Fatalf("default rate not applied: %v", err)
 	}
 }

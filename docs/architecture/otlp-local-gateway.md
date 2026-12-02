@@ -213,6 +213,54 @@ unverified Java agent, and for Python it needs `-python <the application's
 interpreter>`. `kua-host instrument remove -unit <name>.service -yes` deletes only that
 drop-in, which restores the previous configuration exactly.
 
+### Node.js services and browsers (end-to-end traces)
+
+`kua-host instrument node -service <name>` prints `npm install
+@opentelemetry/auto-instrumentations-node@0.83.1 @opentelemetry/api@1.10.0` for the
+application's directory and the environment: `NODE_OPTIONS=--require
+@opentelemetry/auto-instrumentations-node/register`, the same OTLP settings as Java and
+Python, and `OTEL_NODE_RESOURCE_DETECTORS=env,process` (the host detector would send
+the machine ID, which KUA never collects). All runtimes get
+`OTEL_SEMCONV_STABILITY_OPT_IN=http,database`, so a database call carries
+`db.system.name` and `server.address`, which link it to its Architecture resource; the
+gateway never stores query text or parameter values. `-sample <0..1>` adds a
+parent-based ratio sampler: a sampled-out caller keeps its whole subtree out of KUA.
+`-unit`/`-apply`/`-yes` and `remove` work as for Java and Python.
+
+Browsers cannot reach the agent's loopback relay, and every visitor controls what its
+browser sends. With `"browser": { "enabled": true, "services": ["shop-web"],
+"spansPerMinute": 600 }` under `otlpRelay`, the relay accepts
+`POST /browser/v1/traces` from the application's own frontend on the same host. It keeps
+only the listed `service.name`s and client-side span kinds (`CLIENT`, `INTERNAL`), at
+most 200 spans and 256 KiB per request and `spansPerMinute` overall (429 with
+`Retry-After` beyond it), and it replaces the resource with `service.*`,
+`telemetry.sdk.*` and `deployment.environment.name` only: a browser cannot claim a host
+or an infrastructure identity. The web SDK exports to a path of the application, for
+example `new OTLPTraceExporter({ url: '/otel/v1/traces' })`, and the frontend forwards
+it:
+
+```nginx
+location = /otel/v1/traces {
+  proxy_pass http://127.0.0.1:4318/browser/v1/traces;
+  client_max_body_size 256k;
+}
+```
+
+```js
+// Node.js frontend without a proxy module
+if (req.method === 'POST' && req.url === '/otel/v1/traces') {
+  req.pipe(http.request({ host: '127.0.0.1', port: 4318, method: 'POST', path: '/browser/v1/traces',
+    headers: { 'content-type': req.headers['content-type'] } }, r => { res.writeHead(r.statusCode); r.pipe(res) }))
+}
+```
+
+The browser's `fetch`/XHR instrumentation propagates W3C `traceparent` to same-origin
+APIs, so one trace continues through the frontend, Node.js APIs and services, database
+client calls and, for amqplib/kafkajs, from producer to consumer. The Architecture
+projection then shows observed span hops, load balancers and queues as inventory
+evidence without spans, and unmapped or contradictory hops as partial coverage.
+`scripts/run-e2e-trace-smoke.js` runs that whole path with a real headless browser.
+
 ### Service installation and upgrade
 
 Run installers only on the intended agent host, not a shared development machine.
