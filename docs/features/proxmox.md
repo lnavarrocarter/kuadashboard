@@ -24,6 +24,8 @@ Proxmox is a first-party plugin, off by default. Open **Plugins/Connections** (p
 
 A token of `root@pam`, or one without privilege separation, works but can do much more than KUA needs.
 
+**Guest addresses (optional).** Architecture discovery also reads the IP addresses of running guests, so a database call traced to `10.0.0.50` links to the VM or container that has it. Containers need only **PVEAuditor**. VMs answer through the QEMU guest agent, which needs the agent running in the VM and `VM.GuestAgent.Audit` (Proxmox VE 9) or `VM.Monitor` (8) for the token. Without them KUA keeps the guest and only leaves out its addresses.
+
 ## Add the connection
 
 In the **Proxmox** tab, click **+** (or use the Env Manager and pick **Proxmox VE**) and fill in:
