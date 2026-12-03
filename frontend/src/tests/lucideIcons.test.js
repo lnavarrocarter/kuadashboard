@@ -6,6 +6,8 @@ import { icons as allIcons } from 'lucide'
 import { icons } from '../lib/lucideIcons.js'
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+// Quoted tokens that are SVG/CSS names, not icons, even when lucide has an icon of that name.
+const NOT_ICONS = new Set(['stroke-width'])
 const pascal = name => name.replace(/(^|-)(\w)/g, (_, __, c) => c.toUpperCase())
 
 function sources(dir = SRC, files = []) {
@@ -24,6 +26,7 @@ describe('lucide icon subset', () => {
     const missing = new Set()
     for (const file of sources()) {
       for (const [, , token] of fs.readFileSync(file, 'utf8').matchAll(/(['"`])([a-z0-9][a-z0-9-]*)\1/g)) {
+        if (NOT_ICONS.has(token)) continue
         const name = pascal(token)
         if (allIcons[name] && !icons[name]) missing.add(`${name} (${path.relative(SRC, file)})`)
       }
