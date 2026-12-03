@@ -19,6 +19,8 @@ description: "Qué cambió en cada versión de KUA: funcionalidades nuevas, corr
 
 ### Actualizar a 2.1
 
+- **Descargas:** cada release adjunta `kua-host` para Linux (x64, ARM64) y Windows (x64) con su instalador, y la extensión de VS Code (`.vsix`), todo en `SHA256SUMS.txt`. **Agentes → Agregar un agente** genera el token de enrolamiento de un solo uso; la [guía del agente de host](/es/features/host-agent) cubre instalación, integraciones, trazas y dependencias.
+
 - **Vercel:** "Conectar con Vercel" ahora se completa con el intercambio alojado de KUA y los instaladores ya no contienen el secreto de la integración. Los perfiles con token y las integraciones OAuth propias siguen funcionando. Mientras el intercambio alojado no esté configurado, las nuevas conexiones con "Conectar con Vercel" responden que el servicio no está disponible; conectar con un token funciona.
 - **Agente de host:** no se instala ni se recolecta nada si no enrolas un agente. Los agentes remotos necesitan el listener TLS (`KUA_OTLP_TLS_*`); la API local sigue escuchando solo en 127.0.0.1.
 - **Dependencias de desarrollo:** Vitest 5, pinia 4 y marked 18; Electron Builder se mantiene en 26.18.1. Los avisos restantes están solo en herramientas de build (`docs/security/dependabot-review-2026-12-03.md`); la aplicación no tiene ninguno.

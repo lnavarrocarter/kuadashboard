@@ -5,6 +5,10 @@ description: "Local APM in KUA: confirmed Lambda and Kubernetes membership, 30-m
 
 # Local Application Observability
 
+::: tip Your own machines and applications
+For hosts, databases and application traces, see [Host agent, traces and dependencies](/features/host-agent).
+:::
+
 KuaDashboard includes a provider-scoped local APM view under **Observability > AWS/GCP/Vercel > Applications**. It groups explicitly confirmed cloud resources and Kubernetes workloads into applications without installing an agent or creating cloud resources.
 
 **Observability > General > Applications** does not require a cloud provider or credential profile. Use it for Kubernetes-only applications spanning any kubeconfig context. Choosing AWS, GCP, or Vercel remains optional and enables that provider's inventory during setup.

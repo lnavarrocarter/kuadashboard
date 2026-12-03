@@ -5,8 +5,8 @@ description: Inventario de solo lectura de clústeres y nodos de Proxmox VE en K
 
 # Proxmox VE
 
-::: info Próxima versión
-Proxmox VE llega con la próxima versión de KUA después de la 2.0.0. Mientras tanto, ejecuta KUA desde el repositorio (`main`) para probarlo.
+::: info Desde KUA 2.1
+Proxmox VE es parte de KUA desde la 2.1.
 :::
 
 

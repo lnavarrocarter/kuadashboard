@@ -5,8 +5,8 @@ description: La extensión de KUA para VS Code muestra el KUA local en la barra 
 
 # KUA para VS Code
 
-::: info Próxima versión
-La extensión de KUA para VS Code llega con la próxima versión de KUA después de la 2.0.0, que adjunta su `.vsix` a la release. Mientras tanto, constrúyela desde el repositorio con `npm ci && npm run package` en `vscode/`.
+::: info Desde KUA 2.1
+Cada release de KUA adjunta la extensión como `kuadashboard-<versión>.vsix`. Instálala con **Extensiones → … → Instalar desde VSIX**, o constrúyela desde el repositorio con `npm ci && npm run package` en `vscode/`.
 :::
 
 
