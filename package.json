@@ -1,6 +1,6 @@
 {
   "name": "kuadashboard",
-  "version": "2.1.0-rc.1",
+  "version": "2.1.0-rc.2",
   "description": "Simple Kubernetes Admin Dashboard - Lens-like web UI",
   "license": "MIT",
   "author": {
@@ -24,9 +24,9 @@
     "electron:dev": "concurrently -n backend,frontend,electron -c cyan,yellow,green \"cross-env PORT=7192 nodemon server.js\" \"cross-env VITE_BACKEND_PORT=7192 npm run dev --prefix frontend\" \"wait-on http://localhost:7192 && cross-env PORT=7192 electron .\"",
     "electron:pack": "npm run build:frontend && npm run build:mcpb && electron-builder --dir",
     "electron:build": "npm run build:frontend && npm run build:mcpb && electron-builder",
-    "electron:build:win": "npm run build:frontend && npm run build:mcpb && electron-builder --win",
+    "electron:build:win": "npm run build:frontend && npm run build:mcpb && electron-builder --win --publish never",
     "electron:build:mac": "node scripts/build-mac.js",
-    "electron:build:linux": "npm run build:frontend && npm run build:mcpb && electron-builder --linux",
+    "electron:build:linux": "npm run build:frontend && npm run build:mcpb && electron-builder --linux --publish never",
     "electron:build:all": "npm run build:frontend && npm run build:mcpb && electron-builder --win --mac --linux",
     "icons:generate": "node scripts/generate-icons.js",
     "aws:iam-catalog": "node scripts/generate-aws-iam-catalog.js",

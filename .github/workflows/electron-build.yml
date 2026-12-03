@@ -124,6 +124,21 @@ jobs:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
 
+      # electron-builder 26 writes only latest*.yml, even for a pre-release version. An
+      # installed rc looks for its channel's manifest (rc.yml), so a pre-release also
+      # carries copies under that name; stable installs never see a pre-release.
+      - name: Add the pre-release channel's update manifests
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          channel=$(node -p "(/^[0-9.]+-([a-z]+)/.exec(process.argv[1]) || [])[1] || ''" "$version")
+          if [[ -z "$channel" ]]; then echo "Stable version $version: no channel manifests."; exit 0; fi
+          for manifest in dist-electron/latest*.yml; do
+            [[ -e "$manifest" ]] || continue
+            target="dist-electron/${channel}${manifest#dist-electron/latest}"
+            [[ -e "$target" ]] || cp "$manifest" "$target"
+          done
+          ls dist-electron/*.yml
       - name: List build output
         run: ls dist-electron/
         shell: bash
