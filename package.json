@@ -122,7 +122,7 @@
     "concurrently": "^10.0.7",
     "cross-env": "^10.1.0",
     "electron": "^45.3.2",
-    "electron-builder": "^26.18.0",
+    "electron-builder": "^26.18.1",
     "nodemon": "3.1.11",
     "wait-on": "^9.5.1"
   },

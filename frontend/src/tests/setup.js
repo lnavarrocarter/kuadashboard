@@ -49,11 +49,12 @@ global.WebSocket = MockWebSocket
 
 // Mock localStorage
 const store = {}
-global.localStorage = {
+// jsdom's window exposes localStorage as a getter only (Vitest 5): define it instead of assigning.
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true, value: {
   getItem:    key        => store[key] ?? null,
   setItem:    (key, val) => { store[key] = String(val) },
   removeItem: key        => { delete store[key] },
   clear:      ()         => { Object.keys(store).forEach(k => delete store[k]) },
   key:        index      => Object.keys(store)[index] ?? null,
   get length() { return Object.keys(store).length },
-}
+} })
