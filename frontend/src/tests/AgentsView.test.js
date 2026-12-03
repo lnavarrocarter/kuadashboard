@@ -127,4 +127,25 @@ describe('AgentsView (#376)', () => {
     await flushPromises()
     expect(calls.filter(url => url.endsWith('/agents/overview'))).toHaveLength(2)
   })
+
+  it('generates a one-use enrollment token, shows it once with its expiry and the enroll steps', async () => {
+    const posts = []
+    global.fetch = vi.fn((url, options = {}) => {
+      const body = String(url).endsWith('/enrollment-token')
+        ? (posts.push(options.method), { token: 'tok-123', expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString() })
+        : { agents: [] }
+      return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: () => Promise.resolve(body), text: () => Promise.resolve('') })
+    })
+    wrapper = mount(AgentsView)
+    await flushPromises()
+    expect(wrapper.find('[data-test="agents-token-issued"]').exists()).toBe(false)
+    await wrapper.get('[data-test="agents-token"]').trigger('click')
+    await flushPromises()
+    expect(posts).toEqual(['POST'])
+    expect(wrapper.get('[data-test="agents-token-value"]').element.value).toBe('tok-123')
+    const issued = wrapper.get('[data-test="agents-token-issued"]').text()
+    expect(issued).toMatch(/valid [45] min/)
+    expect(issued).toContain('kua-host enroll -config config.json -state-dir state -token-file kua-enroll-token')
+    expect(wrapper.get('[data-test="agents-add"]').find('a').attributes('href')).toContain('/features/host-agent.html')
+  })
 })

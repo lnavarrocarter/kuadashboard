@@ -10,6 +10,32 @@
       </button>
     </header>
     <p v-if="error" class="agents-error" role="alert">{{ error }}</p>
+    <!-- Add an agent (rc.3): a one-use enrollment token, shown once, valid for 5 minutes. -->
+    <section class="agents-add" data-test="agents-add">
+      <div class="agents-add-head">
+        <div>
+          <h3>{{ t('agents.add.title') }}</h3>
+          <p class="text-dim">{{ t('agents.add.hint') }}</p>
+        </div>
+        <button class="btn sm" :disabled="issuing" data-test="agents-token" @click="issueToken">
+          <i data-lucide="key-round"></i> {{ t('agents.add.generate') }}
+        </button>
+      </div>
+      <p v-if="tokenError" class="agents-error" role="alert">{{ tokenError }}</p>
+      <div v-if="issued" class="agents-token" data-test="agents-token-issued">
+        <label>
+          <span>{{ t('agents.add.token', { minutes: tokenMinutes }) }}</span>
+          <input :value="issued.token" readonly data-test="agents-token-value" @focus="event => event.target.select()" />
+        </label>
+        <button class="btn sm" data-test="agents-token-copy" @click="copyToken">{{ copied ? t('agents.add.copied') : t('agents.add.copy') }}</button>
+        <ol class="text-dim">
+          <li>{{ t('agents.add.step1') }}</li>
+          <li>{{ t('agents.add.step2') }} <code>(umask 077; cat &gt; kua-enroll-token)</code></li>
+          <li>{{ t('agents.add.step3') }} <code>./kua-host enroll -config config.json -state-dir state -token-file kua-enroll-token</code></li>
+        </ol>
+      </div>
+      <a :href="GUIDE_URL" target="_blank" rel="noopener noreferrer">{{ t('agents.add.guide') }}</a>
+    </section>
     <div v-if="loaded && !agents.length" class="agents-empty" data-test="agents-empty">
       <p>{{ t('agents.empty') }}</p>
       <p class="text-dim">{{ t('agents.emptyHint') }}</p>
@@ -96,6 +122,38 @@ const loaded = ref(false)
 const loading = ref(false)
 const error = ref('')
 const REFRESH_MS = 30_000
+const GUIDE_URL = 'https://kuadashboard.navarrocarter.com/features/host-agent.html'
+const issued = ref(null)
+const issuing = ref(false)
+const tokenError = ref('')
+const copied = ref(false)
+const tokenMinutes = ref(5)
+
+// A new token replaces the previous unused one; it is kept only in this view.
+async function issueToken() {
+  issuing.value = true
+  tokenError.value = ''
+  copied.value = false
+  try {
+    issued.value = await api('POST', '/api/observability/otlp/enrollment-token')
+    tokenMinutes.value = Math.max(1, Math.round((Date.parse(issued.value.expiresAt) - Date.now()) / 60000))
+  } catch (e) {
+    issued.value = null
+    tokenError.value = e.message
+  } finally {
+    issuing.value = false
+    nextTick(() => createIcons({ icons }))
+  }
+}
+
+async function copyToken() {
+  try {
+    await navigator.clipboard.writeText(issued.value.token)
+    copied.value = true
+  } catch {
+    copied.value = false
+  }
+}
 let timer = null
 
 async function load() {
@@ -187,6 +245,16 @@ onBeforeUnmount(() => clearInterval(timer))
 .agents-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
 .agents-head h2 { margin: 0 0 4px; font-size: 18px; }
 .agents-head p, .agents-empty p { margin: 0; color: var(--text-dim); font-size: 13px; }
+.agents-add { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; display: grid; gap: 8px; }
+.agents-add-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.agents-add h3 { margin: 0 0 4px; font-size: 14px; }
+.agents-add p { margin: 0; font-size: 13px; }
+.agents-add a { font-size: 13px; color: var(--accent); }
+.agents-token { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
+.agents-token label { display: grid; gap: 4px; font-size: 12px; color: var(--text-dim); }
+.agents-token input { font-family: var(--font-mono, monospace); font-size: 12px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); }
+.agents-token ol { grid-column: 1 / -1; margin: 0; padding-left: 18px; font-size: 12px; display: grid; gap: 4px; }
+.agents-token code { overflow-wrap: anywhere; }
 .agents-empty { background: var(--bg-panel); border: 1px dashed var(--border); border-radius: 10px; padding: 16px; display: grid; gap: 6px; }
 .agents-error { color: var(--red); font-size: 13px; margin: 0; }
 .agent-card { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; display: grid; gap: 12px; }

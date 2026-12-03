@@ -168,8 +168,72 @@ jobs:
             dist-electron/rc*.yml
           if-no-files-found: error
 
+  # The host agent (kua-host) and the VS Code extension ship with each release (#377,
+  # #378, #302): a native binary per platform with its installer, example
+  # configuration, third-party notices and its own SHA-256, and the .vsix.
+  extras:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || 'refs/heads/main' }}
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: agents/host/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: vscode/package-lock.json
+      - name: Build the host agent for Linux and Windows
+        shell: bash
+        env:
+          GOTOOLCHAIN: local
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          out="$RUNNER_TEMP/extras"
+          mkdir -p "$out"
+          cd agents/host
+          go run github.com/google/go-licenses/v2@v2.0.1 save . --save_path "$RUNNER_TEMP/notices"
+          for target in linux/amd64 linux/arm64 windows/amd64; do
+            os=${target%/*}; arch=${target#*/}
+            name="kua-host-$version-$os-$arch"
+            stage="$RUNNER_TEMP/$name"
+            mkdir -p "$stage"
+            exe=kua-host; [[ "$os" == windows ]] && exe=kua-host.exe
+            GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-X main.version=$version" -o "$stage/$exe" .
+            (cd "$stage" && sha256sum "$exe" > "$exe.sha256")
+            cp packaging/config.example.json LICENSE "$stage/"
+            cp -r "$RUNNER_TEMP/notices" "$stage/third-party-notices"
+            if [[ "$os" == windows ]]; then
+              cp packaging/install-windows.ps1 "$stage/"
+              (cd "$RUNNER_TEMP" && zip -qr "$out/$name.zip" "$name")
+            else
+              cp packaging/install-linux.sh packaging/kua-host.service "$stage/"
+              tar -C "$RUNNER_TEMP" -czf "$out/$name.tar.gz" "$name"
+            fi
+          done
+          ls -la "$out"
+      - name: Package the VS Code extension
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          cd vscode
+          npm ci
+          npm run package
+          cp dist/kuadashboard.vsix "$RUNNER_TEMP/extras/kuadashboard-$version.vsix"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: KuaDashboard-extras
+          path: ${{ runner.temp }}/extras/*
+          if-no-files-found: error
+
   release:
-    needs: build
+    needs: [build, extras]
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
@@ -196,8 +260,14 @@ jobs:
           name: KuaDashboard-linux
           path: artifacts/linux
 
+      - name: Download host agent and VS Code extension
+        uses: actions/download-artifact@v8
+        with:
+          name: KuaDashboard-extras
+          path: artifacts/extras
+
       - name: List artifacts
-        run: find artifacts -type f | head -30
+        run: find artifacts -type f | head -40
 
       - name: Determine version
         id: version
@@ -211,7 +281,7 @@ jobs:
       - name: Generate SHA256 checksums
         run: |
           cd artifacts
-          find . -type f \( -name "*.exe" -o -name "*.dmg" -o -name "*.zip" -o -name "*.AppImage" -o -name "*.deb" -o -name "latest*.yml" -o -name "rc*.yml" \) -print0 \
+          find . -type f \( -name "*.exe" -o -name "*.dmg" -o -name "*.zip" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.tar.gz" -o -name "*.vsix" -o -name "latest*.yml" -o -name "rc*.yml" \) -print0 \
             | sort -z \
             | xargs -0 sha256sum > SHA256SUMS.txt
 
@@ -222,6 +292,7 @@ jobs:
             artifacts/win/*
             artifacts/mac/*
             artifacts/linux/*
+            artifacts/extras/*
             artifacts/SHA256SUMS.txt
           push-to-registry: false
 
@@ -245,6 +316,7 @@ jobs:
             artifacts/win/rc.yml
             artifacts/mac/rc-mac.yml
             artifacts/linux/rc-linux.yml
+            artifacts/extras/*
             artifacts/SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
