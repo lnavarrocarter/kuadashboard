@@ -7,6 +7,11 @@ on:
       - agents/host/**
       - scripts/run-host-agent-smoke.js
       - lib/apm/otlpGateway*
+      # Trace projection, dependency map and the smokes that exercise them (#379, #414, #463).
+      - lib/apm/traceProjection*
+      - lib/apm/dependencyMap*
+      - scripts/run-e2e-trace-smoke.js
+      - scripts/run-app-instrumentation-smoke.js
       - .github/workflows/host-agent.yml
   workflow_dispatch:
 
@@ -57,6 +62,8 @@ jobs:
         run: node scripts/run-host-agent-smoke.js
         env:
           KUA_HOST_AGENT_BIN: ${{ runner.temp }}/kua-host${{ matrix.exe }}
+          # Three minutes of sending, checked against the 128 MiB / 10% CPU service limits.
+          KUA_SMOKE_SOAK_SECONDS: '180'
       - name: Verify a browser to database trace with Node.js services and a queue
         if: runner.os == 'Linux'
         shell: bash
@@ -65,13 +72,19 @@ jobs:
           CHROME_BIN: /usr/bin/google-chrome
           KUA_SMOKE_PG_URL: postgres://kua_e2e:kua-e2e-pass@localhost:5432/kua_e2e
           KUA_SMOKE_AMQP_URL: amqp://kua:kua-e2e-pass@127.0.0.1:5672
+          KUA_SMOKE_MYSQL_URL: mysql://kua:kua-e2e-pass@mysql.kua-e2e:13307/kua_e2e
         run: |
           set -eu
           sudo systemctl start postgresql
           for attempt in $(seq 1 30); do sudo -u postgres psql -Atc 'select 1' >/dev/null 2>&1 && break; sleep 1; done
           sudo -u postgres psql -c "CREATE ROLE kua_e2e LOGIN PASSWORD 'kua-e2e-pass'" -c "CREATE DATABASE kua_e2e OWNER kua_e2e"
           docker run -d --name kua-ci-rabbit -p 127.0.0.1:5672:5672 -e RABBITMQ_DEFAULT_USER=kua -e RABBITMQ_DEFAULT_PASS=kua-e2e-pass rabbitmq:4.1-alpine
-          trap 'docker rm -f kua-ci-rabbit >/dev/null 2>&1 || true' EXIT
+          trap 'docker rm -f kua-ci-rabbit kua-ci-e2e-mysql >/dev/null 2>&1 || true' EXIT
+          # MariaDB under its own name: every service listens on 127.0.0.1 and PostgreSQL is localhost,
+          # and the projection links a database call by the address the client names.
+          echo '127.0.0.1 mysql.kua-e2e' | sudo tee -a /etc/hosts >/dev/null
+          docker run -d --name kua-ci-e2e-mysql -p 127.0.0.1:13307:3306 -e MARIADB_ROOT_PASSWORD=ci-root \
+            -e MARIADB_DATABASE=kua_e2e -e MARIADB_USER=kua -e MARIADB_PASSWORD=kua-e2e-pass mariadb:11.4
           # Ready means the AMQP listener answers on the published port, not only the node.
           # Diagnostics run as the rabbitmq user: as root they would create the Erlang
           # cookie first and the server, unable to read it, would stop (eacces).
@@ -89,6 +102,8 @@ jobs:
             echo "RabbitMQ did not accept AMQP connections on 127.0.0.1:5672" >&2
             exit 1
           fi
+          for attempt in $(seq 1 60); do docker exec kua-ci-e2e-mysql mariadb -ukua -pkua-e2e-pass kua_e2e -e 'select 1' >/dev/null 2>&1 && break; sleep 2; done
+          docker exec kua-ci-e2e-mysql mariadb -ukua -pkua-e2e-pass kua_e2e -e 'select 1' >/dev/null || { docker logs --tail 40 kua-ci-e2e-mysql; exit 1; }
           node scripts/run-e2e-trace-smoke.js
       - name: Verify Java and Python applications through the local relay
         if: runner.os == 'Linux'

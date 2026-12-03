@@ -114,7 +114,9 @@ const relation = type => {
 }
 // A database its host agent names inside a VM (#463), otherwise the node.
 const ENGINES = { postgresql: 'PostgreSQL', mysql: 'MySQL' }
-const targetLabel = item => (item.hostedDatabase
+const targetLabel = item => (item.hostedDatabase?.unidentified
+  ? t('kuapps.dependencies.onVmUnidentified', { engine: ENGINES[item.hostedDatabase.engine] || item.hostedDatabase.engine || t('kuapps.dependencies.database'), node: item.targetName })
+  : item.hostedDatabase
   ? t('kuapps.dependencies.hostedOn', { engine: ENGINES[item.hostedDatabase.engine] || item.hostedDatabase.engine, port: item.hostedDatabase.port, instance: item.hostedDatabase.instance, node: item.targetName })
   : item.targetName)
 const percent = value => `${Math.round((Number(value) || 0) * 100)}%`

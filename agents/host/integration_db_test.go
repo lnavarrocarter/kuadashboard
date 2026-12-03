@@ -313,3 +313,53 @@ func TestDatabasesRunAtTheirOwnInterval(t *testing.T) {
 		t.Fatal("interval not honored")
 	}
 }
+
+// One engine that never answers and one that does (#380): the healthy instance still
+// reports its samples, each instance gets its own status, and the hung one is bounded.
+type hangingEngine struct{}
+
+func (hangingEngine) connect(ctx context.Context, _ databaseConfig, _ string) (dbQuerier, func(), error) {
+	<-ctx.Done()
+	return nil, nil, ctx.Err()
+}
+func (hangingEngine) collect(context.Context, dbQuerier, databaseConfig) dbResult { return dbResult{} }
+func (hangingEngine) classify(error) (string, string)                             { return statusUnreachable, "" }
+
+type healthyEngine struct{}
+
+func (healthyEngine) connect(context.Context, databaseConfig, string) (dbQuerier, func(), error) {
+	return nil, func() {}, nil
+}
+func (healthyEngine) collect(context.Context, dbQuerier, databaseConfig) dbResult {
+	return dbResult{status: statusOK, samples: []sample{{Name: "db.client.connection.count", Unit: "{connection}", Value: 3}}}
+}
+func (healthyEngine) classify(error) (string, string) { return statusOK, "" }
+
+func TestOneDatabaseFailingDoesNotStopTheOthers(t *testing.T) {
+	dbEngines["hangs"] = hangingEngine{}
+	dbEngines["healthy"] = healthyEngine{}
+	defer delete(dbEngines, "hangs")
+	defer delete(dbEngines, "healthy")
+	list := []databaseConfig{
+		{Name: "isolation-stuck", Engine: "hangs", Host: "127.0.0.1", Port: 1, User: "monitor", EverySeconds: 60},
+		{Name: "isolation-ok", Engine: "healthy", Host: "127.0.0.1", Port: 2, User: "monitor", EverySeconds: 60},
+	}
+	started := time.Now()
+	samples := collectDatabases(context.Background(), list, started)
+	if elapsed := time.Since(started); elapsed > integrationTimeout+time.Second {
+		t.Fatalf("a hung database held the cycle for %s", elapsed)
+	}
+	status := map[string]string{}
+	metrics := 0
+	for _, s := range samples {
+		if s.Name == "kua.integration.status" {
+			status[s.Attributes["db.instance"]] = s.Attributes["status"]
+		}
+		if s.Name == "db.client.connection.count" && s.Attributes["db.instance"] == "isolation-ok" {
+			metrics++
+		}
+	}
+	if status["isolation-ok"] != statusOK || status["isolation-stuck"] != statusUnreachable || metrics != 1 {
+		t.Fatalf("statuses %v, healthy metrics %d", status, metrics)
+	}
+}
