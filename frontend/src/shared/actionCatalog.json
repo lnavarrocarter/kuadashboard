@@ -1193,6 +1193,44 @@
       "cost": null,
       "destructive": true,
       "audit": true
+    },
+    "dependency-agents.bind": {
+      "summary": "Choose which host agents' traces build an application's dependency map",
+      "routes": [
+        "PUT /api/kua-apps/applications/:applicationId/dependencies/agents"
+      ],
+      "kind": "write",
+      "stores": [
+        "apm-db"
+      ],
+      "derives": [],
+      "revision": "none",
+      "invalidates": [
+        "kuapps.dependencies"
+      ],
+      "batchable": false,
+      "cost": null,
+      "destructive": false,
+      "audit": true
+    },
+    "dependency.decide": {
+      "summary": "Confirm, dismiss or correct an observed dependency without changing its evidence",
+      "routes": [
+        "POST /api/kua-apps/applications/:applicationId/dependencies/:key/decision"
+      ],
+      "kind": "write",
+      "stores": [
+        "apm-db"
+      ],
+      "derives": [],
+      "revision": "none",
+      "invalidates": [
+        "kuapps.dependencies"
+      ],
+      "batchable": false,
+      "cost": null,
+      "destructive": false,
+      "audit": true
     }
   }
 }

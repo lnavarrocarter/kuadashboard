@@ -1,0 +1,299 @@
+name: Native host agent
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - agents/host/**
+      - scripts/run-host-agent-smoke.js
+      - lib/apm/otlpGateway*
+      # Trace projection, dependency map and the smokes that exercise them (#379, #414, #463).
+      - lib/apm/traceProjection*
+      - lib/apm/dependencyMap*
+      - scripts/run-e2e-trace-smoke.js
+      - scripts/run-app-instrumentation-smoke.js
+      - .github/workflows/host-agent.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: host-agent-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            exe: ''
+          - os: windows-latest
+            exe: .exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: agents/host/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Test native collectors and bounded transport
+        working-directory: agents/host
+        run: |
+          go test -race ./...
+          go vet ./...
+          go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - name: Build current and upgrade fixture
+        working-directory: agents/host
+        run: |
+          go build -trimpath -ldflags "-X main.version=0.1.0" -o "${{ runner.temp }}/kua-host${{ matrix.exe }}" .
+          go build -trimpath -ldflags "-X main.version=0.1.1" -o "${{ runner.temp }}/kua-host-upgrade${{ matrix.exe }}" .
+      - name: Collect redistribution notices
+        working-directory: agents/host
+        run: go run github.com/google/go-licenses/v2@v2.0.1 save . --save_path "${{ runner.temp }}/kua-host-licenses"
+      - run: npm ci
+      - name: Verify native agent against the real KUA gateway
+        run: node scripts/run-host-agent-smoke.js
+        env:
+          KUA_HOST_AGENT_BIN: ${{ runner.temp }}/kua-host${{ matrix.exe }}
+          # Three minutes of sending, checked against the 128 MiB / 10% CPU service limits.
+          KUA_SMOKE_SOAK_SECONDS: '180'
+      - name: Verify a browser to database trace with Node.js services and a queue
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          KUA_HOST_AGENT_BIN: ${{ runner.temp }}/kua-host
+          CHROME_BIN: /usr/bin/google-chrome
+          KUA_SMOKE_PG_URL: postgres://kua_e2e:kua-e2e-pass@localhost:5432/kua_e2e
+          KUA_SMOKE_AMQP_URL: amqp://kua:kua-e2e-pass@127.0.0.1:5672
+          KUA_SMOKE_MYSQL_URL: mysql://kua:kua-e2e-pass@mysql.kua-e2e:13307/kua_e2e
+        run: |
+          set -eu
+          sudo systemctl start postgresql
+          for attempt in $(seq 1 30); do sudo -u postgres psql -Atc 'select 1' >/dev/null 2>&1 && break; sleep 1; done
+          sudo -u postgres psql -c "CREATE ROLE kua_e2e LOGIN PASSWORD 'kua-e2e-pass'" -c "CREATE DATABASE kua_e2e OWNER kua_e2e"
+          docker run -d --name kua-ci-rabbit -p 127.0.0.1:5672:5672 -e RABBITMQ_DEFAULT_USER=kua -e RABBITMQ_DEFAULT_PASS=kua-e2e-pass rabbitmq:4.1-alpine
+          trap 'docker rm -f kua-ci-rabbit kua-ci-e2e-mysql >/dev/null 2>&1 || true' EXIT
+          # MariaDB under its own name: every service listens on 127.0.0.1 and PostgreSQL is localhost,
+          # and the projection links a database call by the address the client names.
+          echo '127.0.0.1 mysql.kua-e2e' | sudo tee -a /etc/hosts >/dev/null
+          docker run -d --name kua-ci-e2e-mysql -p 127.0.0.1:13307:3306 -e MARIADB_ROOT_PASSWORD=ci-root \
+            -e MARIADB_DATABASE=kua_e2e -e MARIADB_USER=kua -e MARIADB_PASSWORD=kua-e2e-pass mariadb:11.4
+          # Ready means the AMQP listener answers on the published port, not only the node.
+          # Diagnostics run as the rabbitmq user: as root they would create the Erlang
+          # cookie first and the server, unable to read it, would stop (eacces).
+          ready=0
+          for attempt in $(seq 1 90); do
+            if docker exec -u rabbitmq kua-ci-rabbit rabbitmq-diagnostics -q check_port_listener 5672 >/dev/null 2>&1 \
+              && node -e "require('net').connect(5672,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"; then
+              ready=1; break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != 1 ]; then
+            docker ps -a --filter name=kua-ci-rabbit
+            docker logs --tail 80 kua-ci-rabbit
+            echo "RabbitMQ did not accept AMQP connections on 127.0.0.1:5672" >&2
+            exit 1
+          fi
+          for attempt in $(seq 1 60); do docker exec kua-ci-e2e-mysql mariadb -ukua -pkua-e2e-pass kua_e2e -e 'select 1' >/dev/null 2>&1 && break; sleep 2; done
+          docker exec kua-ci-e2e-mysql mariadb -ukua -pkua-e2e-pass kua_e2e -e 'select 1' >/dev/null || { docker logs --tail 40 kua-ci-e2e-mysql; exit 1; }
+          node scripts/run-e2e-trace-smoke.js
+      - name: Verify Java and Python applications through the local relay
+        if: runner.os == 'Linux'
+        run: node scripts/run-app-instrumentation-smoke.js
+        env:
+          KUA_HOST_AGENT_BIN: ${{ runner.temp }}/kua-host
+          KUA_SMOKE_JAVA: '1'
+      - name: Verify systemd install, restart, upgrade and removal
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          BINARY: ${{ runner.temp }}/kua-host
+          UPGRADE: ${{ runner.temp }}/kua-host-upgrade
+        run: |
+          set -eu
+          fixture=$(mktemp -d)
+          cp agents/host/packaging/config.example.json "$fixture/config.json"
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj "/CN=KUA CI gateway CA" -keyout "$fixture/ca.key" -out "$fixture/ca.crt" 2>/dev/null
+          # Real NGINX with stub_status and a real Docker Engine for the integrations (#376).
+          printf 'server { listen 8080; location = /nginx_status { stub_status; } }\n' > "$fixture/nginx.conf"
+          chmod 755 "$fixture"; chmod 644 "$fixture/nginx.conf"
+          docker run -d --name kua-ci-nginx -p 127.0.0.1:18080:8080 -v "$fixture/nginx.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.27-alpine
+          for attempt in $(seq 1 30); do curl -fs http://127.0.0.1:18080/nginx_status >/dev/null && break; sleep 1; done
+          curl -fs http://127.0.0.1:18080/nginx_status
+          # Databases (#380): the runner's PostgreSQL through its local socket (peer, no
+          # password) and MariaDB over TCP with a protected password file.
+          sudo systemctl start postgresql
+          for attempt in $(seq 1 30); do sudo -u postgres psql -Atc 'select 1' >/dev/null 2>&1 && break; sleep 1; done
+          docker run -d --name kua-ci-mariadb -p 127.0.0.1:13306:3306 -e MARIADB_ROOT_PASSWORD=ci-root mariadb:11.4
+          for attempt in $(seq 1 60); do docker exec kua-ci-mariadb mariadb -uroot -pci-root -e 'select 1' >/dev/null 2>&1 && break; sleep 2; done
+          docker exec kua-ci-mariadb mariadb -uroot -pci-root -e "CREATE USER 'kua_monitor'@'%' IDENTIFIED BY 'ci-monitor-pass';"
+          printf 'ci-monitor-pass\n' > "$fixture/maria.secret"
+          node -e 'const fs=require("fs"); const c=JSON.parse(fs.readFileSync(process.argv[1])); c.endpoint="http://127.0.0.1:1/api/observability/otlp"; c.caFile="/etc/kua-host/ca.crt"; c.intervalSeconds=10; c.integrations={docker:{enabled:true},nginx:{enabled:true,statusUrl:"http://127.0.0.1:18080/nginx_status"},databases:[{name:"local-pg",engine:"postgresql",socket:"/var/run/postgresql",user:"kua-host",everySeconds:30},{name:"maria",engine:"mariadb",host:"127.0.0.1",port:13306,user:"kua_monitor",passwordFile:"/etc/kua-host/maria.secret",everySeconds:30}]}; fs.writeFileSync(process.argv[1],JSON.stringify(c)); fs.writeFileSync(process.argv[2],JSON.stringify({agentId:"ci-host",hostId:"ci-stable-host",token:"t".repeat(43)}),{mode:0o600})' "$fixture/config.json" "$fixture/identity.json"
+          installer=agents/host/packaging/install-linux.sh
+          trap 'docker rm -f kua-ci-nginx kua-ci-mariadb >/dev/null 2>&1 || true; if sudo test -f /opt/kua-host/.managed; then sudo sh "$installer" uninstall; fi' EXIT
+          wait_status() {
+            for attempt in $(seq 1 45); do
+              if sudo cat /var/lib/kua-host/queue.json 2>/dev/null | node scripts/agent-queue-status.js "$@"; then return 0; fi
+              sleep 2
+            done
+            echo "Expected $*" >&2; sudo cat /var/lib/kua-host/queue.json | node scripts/agent-queue-status.js --print; return 1
+          }
+          digest=$(sha256sum "$BINARY" | cut -d' ' -f1)
+          if sudo sh "$installer" install "$BINARY" "$digest" "$fixture/config.json" "$fixture" 2>/dev/null; then
+            echo "Installed although the configuration names caFile without a CA argument" >&2; exit 1
+          fi
+          sudo sh "$installer" install "$BINARY" "$digest" "$fixture/config.json" "$fixture" "$fixture/ca.crt"
+          test "$(systemctl show kua-host -p User --value)" = kua-host
+          test "$(sudo stat -c '%a %U %G' /etc/kua-host/ca.crt)" = "640 root kua-host"
+          # GitHub runners are not containers: both sandbox protections must stay on.
+          test ! -e /etc/systemd/system/kua-host.service.d
+          test "$(systemctl show kua-host -p ProtectKernelTunables --value)" = yes
+          for attempt in $(seq 1 20); do
+            if sudo test -s /var/lib/kua-host/queue.json; then break; fi
+            sleep 1
+          done
+          sudo test -s /var/lib/kua-host/queue.json
+          sudo cat /var/lib/kua-host/queue.json | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const q=JSON.parse(s);if(!q.batches.length||s.length>1048576)process.exit(1)})'
+          # Integrations through the installed, sandboxed service.
+          wait_status nginx ok nginx.requests nginx.connections_current
+          wait_status docker forbidden
+          sudo sh "$installer" grant-docker
+          wait_status docker ok kua.docker.containers container.cpu.time container.memory.usage
+          sudo sh "$installer" revoke-docker
+          wait_status docker forbidden
+          # Each missing piece is reported as its exact requirement, then cleared.
+          wait_status postgresql/local-pg forbidden req:authentication
+          wait_status mysql/maria misconfigured req:password_file
+          sudo install -o kua-host -g kua-host -m 0600 "$fixture/maria.secret" /etc/kua-host/maria.secret
+          sudo -u postgres psql -c 'CREATE ROLE "kua-host" LOGIN'
+          wait_status postgresql/local-pg partial req:pg_monitor postgresql.connection.count postgresql.uptime
+          wait_status mysql/maria ok mysql.threads.connected mysql.connection.max mysql.uptime
+          sudo -u postgres psql -c 'GRANT pg_monitor TO "kua-host"'
+          wait_status postgresql/local-pg ok postgresql.db_size postgresql.commits
+          sudo -u kua-host /opt/kua-host/kua-host check-db -config /etc/kua-host/config.json | tee "$fixture/check-db.txt"
+          grep -q 'local-pg (postgresql): ok' "$fixture/check-db.txt"
+          if grep -q 'ci-monitor-pass' "$fixture/check-db.txt"; then echo "check-db printed the password" >&2; exit 1; fi
+          # Application instrumentation (#381): a drop-in only with -yes, never a restart, removed exactly.
+          printf '[Unit]\nDescription=KUA demo app\n[Service]\nExecStart=/bin/sleep infinity\nEnvironment=PORT=8080\n' | sudo tee /etc/systemd/system/kua-demo.service >/dev/null
+          sudo systemctl daemon-reload
+          sudo systemctl start kua-demo.service
+          unit_sum=$(sha256sum /etc/systemd/system/kua-demo.service)
+          demo_pid=$(systemctl show -p MainPID --value kua-demo.service)
+          sudo install -d -m 0755 /opt/opentelemetry
+          agent_url=$(/opt/kua-host/kua-host instrument java -service demo | grep -o 'https://[^ ]*opentelemetry-javaagent.jar')
+          agent_sum=$(/opt/kua-host/kua-host instrument java -service demo | grep -o "echo '[0-9a-f]\{64\}" | cut -c7-)
+          sudo curl -fsSLo /opt/opentelemetry/opentelemetry-javaagent.jar "$agent_url"
+          echo "$agent_sum  /opt/opentelemetry/opentelemetry-javaagent.jar" | sha256sum -c -
+          sudo /opt/kua-host/kua-host instrument java -service demo -unit kua-demo.service -apply | grep -q 'Nothing was changed'
+          test ! -e /etc/systemd/system/kua-demo.service.d
+          sudo /opt/kua-host/kua-host instrument java -service demo -unit kua-demo.service -apply -yes
+          systemctl show -p Environment --value kua-demo.service | grep -q 'JAVA_TOOL_OPTIONS=-javaagent:/opt/opentelemetry/opentelemetry-javaagent.jar'
+          systemctl show -p Environment --value kua-demo.service | grep -q 'PORT=8080'
+          test "$(systemctl show -p MainPID --value kua-demo.service)" = "$demo_pid"
+          test "$(sha256sum /etc/systemd/system/kua-demo.service)" = "$unit_sum"
+          sudo /opt/kua-host/kua-host instrument remove -unit kua-demo.service -yes
+          test ! -e /etc/systemd/system/kua-demo.service.d
+          if systemctl show -p Environment --value kua-demo.service | grep -q OTEL_; then echo "instrumentation left behind" >&2; exit 1; fi
+          test "$(systemctl show -p MainPID --value kua-demo.service)" = "$demo_pid"
+          sudo systemctl stop kua-demo.service
+          sudo rm -f /etc/systemd/system/kua-demo.service /opt/opentelemetry/opentelemetry-javaagent.jar
+          sudo rmdir /opt/opentelemetry
+          sudo systemctl daemon-reload
+          sudo systemctl restart kua-host
+          digest=$(sha256sum "$UPGRADE" | cut -d' ' -f1)
+          sudo sh "$installer" upgrade "$UPGRADE" "$digest"
+          test "$(/opt/kua-host/kua-host version)" = 0.1.1
+          sudo cat /var/lib/kua-host/identity.json | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{if(JSON.parse(s).hostId!=="ci-stable-host")process.exit(1)})'
+          sudo sh "$installer" uninstall
+          test ! -e /opt/kua-host
+          test ! -e /etc/kua-host
+          test ! -e /var/lib/kua-host
+          test ! -e /etc/systemd/system/kua-host.service
+          test ! -e /etc/systemd/system/kua-host.service.d
+          trap - EXIT
+      - name: Verify Windows Service install, restart, upgrade and removal
+        if: runner.os == 'Windows'
+        shell: powershell
+        env:
+          BINARY: ${{ runner.temp }}/kua-host.exe
+          UPGRADE: ${{ runner.temp }}/kua-host-upgrade.exe
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fixture = Join-Path $env:RUNNER_TEMP 'agent-service-fixture'
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          $config = Get-Content agents/host/packaging/config.example.json -Raw | ConvertFrom-Json
+          $config.endpoint = 'http://127.0.0.1:1/api/observability/otlp'
+          # Real IIS for the integration (#376); the service reads its counters as LocalService.
+          Install-WindowsFeature -Name Web-Server | Out-Null
+          Start-Service W3SVC
+          $config.intervalSeconds = 10
+          $config | Add-Member -NotePropertyName integrations -NotePropertyValue @{ iis = @{ enabled = $true } }
+          $config | Add-Member -NotePropertyName caFile -NotePropertyValue (Join-Path (Join-Path $env:ProgramData 'KuaHostAgent') 'ca.crt')
+          $caCert = New-SelfSignedCertificate -Subject 'CN=KUA CI gateway CA' -CertStoreLocation Cert:\CurrentUser\My -KeyUsage CertSign -NotAfter (Get-Date).AddDays(1)
+          "-----BEGIN CERTIFICATE-----`n$([Convert]::ToBase64String($caCert.RawData, 'InsertLineBreaks'))`n-----END CERTIFICATE-----" | Set-Content (Join-Path $fixture 'ca.crt') -Encoding ASCII
+          Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($caCert.Thumbprint)"
+          $config | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $fixture 'config.json') -Encoding ASCII
+          @{ agentId='ci-host'; hostId='ci-stable-host'; token=('t' * 43) } | ConvertTo-Json | Set-Content (Join-Path $fixture 'identity.json') -Encoding ASCII
+          $installer = './agents/host/packaging/install-windows.ps1'
+          try {
+            $refused = $false
+            try { & $installer -Action Install -Binary $env:BINARY -Sha256 (Get-FileHash $env:BINARY).Hash -Config (Join-Path $fixture 'config.json') -EnrolledState $fixture } catch { $refused = $true }
+            if (!$refused) { throw 'Installed although the configuration names caFile without -CaFile' }
+            & $installer -Action Install -Binary $env:BINARY -Sha256 (Get-FileHash $env:BINARY).Hash -Config (Join-Path $fixture 'config.json') -EnrolledState $fixture -CaFile (Join-Path $fixture 'ca.crt')
+            if (!(Test-Path (Join-Path $env:ProgramData 'KuaHostAgent/ca.crt'))) { throw 'Gateway CA not installed' }
+            if (!(Get-LocalGroupMember -SID 'S-1-5-32-558' | Where-Object { $_.SID.Value -eq 'S-1-5-19' })) { throw 'LocalService was not added to Performance Monitor Users for IIS' }
+            # Per-site counters may only list a site once it has served a request.
+            try { Invoke-WebRequest -UseBasicParsing http://localhost/ | Out-Null } catch { Write-Output "IIS warm-up request failed: $($_.Exception.Message)" }
+            (Get-Counter '\Web Service(*)\Current Connections').CounterSamples | ForEach-Object { "Web Service instance: $($_.InstanceName)" }
+            $queueFile = Join-Path $env:ProgramData 'KuaHostAgent/state/queue.json'
+            $iisOk = $false
+            for ($i = 0; $i -lt 30 -and !$iisOk; $i++) {
+              if (Test-Path $queueFile) {
+                Get-Content $queueFile -Raw | node scripts/agent-queue-status.js iis ok iis.connections.current iis.requests iis.app_pool.state
+                $iisOk = $LASTEXITCODE -eq 0
+              }
+              if (!$iisOk) { Start-Sleep 2 }
+            }
+            if (!$iisOk) {
+              Get-Content $queueFile -Raw | node scripts/agent-queue-status.js --print
+              # Same agent and configuration as Administrator, to tell a LocalService permission gap from a collector bug.
+              $installedExe = Join-Path $env:ProgramFiles 'KuaHostAgent/kua-host.exe'
+              $adminCheck = & $installedExe check -config (Join-Path $env:ProgramData 'KuaHostAgent/config.json') -state-dir (Join-Path $env:ProgramData 'KuaHostAgent/state') | ConvertFrom-Json
+              $adminMetrics = $adminCheck.resourceMetrics[0].scopeMetrics[0].metrics | Where-Object { $_.name -like 'iis.*' }
+              $adminMetrics | ForEach-Object { "As Administrator: $($_.name) -> $(($_.gauge.dataPoints | ForEach-Object { ($_.attributes | ForEach-Object { $_.value.stringValue }) -join '/' }) -join ', ')" }
+              throw 'IIS integration did not report ok as LocalService'
+            }
+            $service = Get-CimInstance Win32_Service -Filter "Name='KuaHostAgent'"
+            if ($service.StartName -ne 'NT AUTHORITY\LocalService' -or $service.StartMode -ne 'Auto') { throw 'Incorrect service account/startup mode' }
+            if ((& sc.exe qfailure KuaHostAgent | Out-String) -notmatch 'RESTART') { throw 'Missing service recovery actions' }
+            if ((& sc.exe qfailureflag KuaHostAgent | Out-String) -notmatch 'TRUE') { throw 'Recovery does not cover error exits' }
+            $queue = Join-Path $env:ProgramData 'KuaHostAgent/state/queue.json'
+            for ($i=0; $i -lt 20 -and !(Test-Path $queue); $i++) { Start-Sleep 1 }
+            if (!(Test-Path $queue) -or (Get-Item $queue).Length -gt 1048576) { throw 'Missing or unbounded service buffer' }
+            Restart-Service KuaHostAgent
+            & $installer -Action Upgrade -Binary $env:UPGRADE -Sha256 (Get-FileHash $env:UPGRADE).Hash
+            $installed = Join-Path $env:ProgramFiles 'KuaHostAgent/kua-host.exe'
+            if ((& $installed version) -ne '0.1.1') { throw 'Upgrade failed' }
+            $identity = Get-Content (Join-Path $env:ProgramData 'KuaHostAgent/state/identity.json') -Raw | ConvertFrom-Json
+            if ($identity.hostId -ne 'ci-stable-host') { throw 'Upgrade changed identity' }
+          } finally {
+            if (Get-Service KuaHostAgent -ErrorAction SilentlyContinue) { & $installer -Action Uninstall }
+          }
+          if (Get-LocalGroupMember -SID 'S-1-5-32-558' | Where-Object { $_.SID.Value -eq 'S-1-5-19' }) { throw 'Uninstall left LocalService in Performance Monitor Users' }
+          if ((Get-Service KuaHostAgent -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramData 'KuaHostAgent')) -or (Test-Path (Join-Path $env:ProgramFiles 'KuaHostAgent'))) { throw 'Uninstall left service or credentials' }
+      - name: Upload preview binary (not a signed release)
+        uses: actions/upload-artifact@v7
+        with:
+          name: kua-host-preview-${{ runner.os }}
+          path: |
+            ${{ runner.temp }}/kua-host${{ matrix.exe }}
+            ${{ runner.temp }}/kua-host-licenses
+            agents/host/packaging

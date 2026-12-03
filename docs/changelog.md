@@ -7,6 +7,25 @@ description: "What changed in each KUA release: new features, fixes and upgrade 
 
 ## Unreleased
 
+### 2.1 highlights
+
+- **Local host agent and APM for your machines (#373):** `kua-host`, a native agent for Linux (systemd) and Windows (service), sends host, process and service measurements to the KUA running on your computer, or to a remote KUA over TLS. Enrollment uses a single-use token; the agent token is stored as a hash and can be rotated or revoked. The **Agents** panel shows each host with its freshness, measurements, integrations, the data it dropped and the data KUA refused, with the exact permission each integration is missing (#374, #375, #377, #378).
+- **Integrations, off until you turn them on (#376, #380):** Docker, NGINX, IIS, PostgreSQL and MySQL/MariaDB, each with a status (collecting, permission missing, not reachable, misconfigured) and the command or grant that fixes it. Database integrations use a read-only user, a protected password file or a local socket, and never read query text or values. `kua-host check-db` tests a connection and prints the exact grant.
+- **Application traces (#381, #414):** `kua-host instrument java|python|node` prints, and with `-apply -yes` writes, the OpenTelemetry settings for an application and never restarts it; `instrument remove` restores it. The agent's local relay forwards traces to KUA, and an optional browser route accepts spans from your web frontend with an allowlist and rate and size limits. One trace follows a request from the browser through Node.js, Java or Python services to PostgreSQL, MySQL and RabbitMQ.
+- **Traces on Architecture and a dependency map (#379):** a trace is drawn over Architecture nodes; load balancers and queues without spans show as inventory evidence and unobserved hops stay partial. KUApps → **Dependencies** keeps what traces proved between nodes, with first and last observation, trace and error counts, example traces and an explained confidence; you choose which agents' traces count for each application, and confirming, dismissing or correcting a relationship never changes its evidence.
+- **Database calls linked to the right resource (#463):** Architecture discovery keeps the addresses of RDS/Aurora (writer, reader and custom endpoints), EC2, Compute Engine, Cloud SQL and Proxmox VMs and containers, so a database call links to its node. When the VM runs `kua-host` with a database integration, the relationship names the database ("PostgreSQL :5432 (orders) on db-vm"); otherwise it says the VM has no database integration.
+- **Public endpoints in the Advisor (#208):** public endpoint chains for AWS, GCP, Kubernetes and Vercel, dangling DNS records to deleted load balancers, endpoints without AWS WAF and Vercel domains whose DNS does not point to Vercel, also through MCP.
+- **KUApps health and safer changes (#442):** resource health is shown apart from signal freshness and is only "healthy" with current evidence against the application's thresholds; failed attach, update, detach and view link/unlink operations roll back, and linking a view lists what it imports.
+
+### Upgrading to 2.1
+
+- **Vercel:** "Connect with Vercel" now completes through KUA's hosted exchange, and installers no longer contain the integration secret. Existing token profiles and user-owned OAuth integrations keep working. Until the hosted exchange is configured, new "Connect with Vercel" links answer that the service is unavailable; connecting with a token works meanwhile.
+- **Host agent:** nothing is installed or collected unless you enroll an agent. Remote agents need the TLS listener (`KUA_OTLP_TLS_*`); the local API still listens on 127.0.0.1 only.
+- **Development dependencies:** Vitest 5, pinia 4 and marked 18; Electron Builder stays on 26.18.1. Remaining advisories are in build tooling only (`docs/security/dependabot-review-2026-12-03.md`); the application has none.
+
+### Other changes since 2.0
+
+- Vercel connections use a hosted OAuth exchange with a desktop-held verifier; packaging rejects integration secrets. Existing tokens and user-owned OAuth clients remain supported. The replacement must be released before rotating the integration secret; after rotation older installers cannot create new connections, while existing provider-token profiles remain usable.
 - Dependency updates retain Express 5 API actions and SPA routing, resolve Lucide through its declared ESM entry, and preserve credential metadata and cache keys when the OS keychain fails. Linux credentials require persistent Secret Service storage; docs and releases consistently use Node 24.
 
 - Security: updated Electron to the supported 45 series, patched audited dependencies and rebuilt frontend assets. Added grouped Dependabot updates, CodeQL and a Windows/macOS/Linux package check for SQLite and the updater (#364).

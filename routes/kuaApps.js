@@ -9,6 +9,7 @@ const { ApplicationRegistryService } = require('../lib/kua/applicationRegistrySe
 const { createKuaExtensionRegistry } = require('../lib/kua/extensionRegistry');
 const { explainRelationship } = require('../lib/kua/relationshipExplainer');
 const { resourceSignalStates } = require('../lib/kua/resourceSignalState');
+const { resourceHealthStates } = require('../lib/kua/resourceHealth');
 const { signalCapabilities } = require('../lib/apm/signalCapabilities');
 const { applicationForResource } = require('../lib/kua/scopeCredentials');
 const { canonicalFromApm } = require('../lib/kua/applicationRegistryService');
@@ -23,7 +24,7 @@ const { getAccount } = require('../lib/account/account');
 const { createPluginRegistry } = require('../lib/plugins/pluginRegistry');
 const { githubCicdPlugin } = require('../lib/plugins/builtinPlugins');
 
-function createKuaAppsRouter({ database, apmDatabase, auditLog, account = getAccount, syncEngine = null, teamEngine = null, verifier, extensionRegistry, githubCicd, plugins, kubeLister, agentAccess = createAgentAccess({ dataDir: null }), awsCatalog = null, gcpCatalog = null, kubernetesCatalog = null, recommender = null, apmScheduler = null, logCache = () => require('../lib/awsLogCache').getLogCache() } = {}) {
+function createKuaAppsRouter({ database, apmDatabase, auditLog, account = getAccount, syncEngine = null, teamEngine = null, verifier, extensionRegistry, githubCicd, plugins, kubeLister, agentAccess = createAgentAccess({ dataDir: null }), awsCatalog = null, gcpCatalog = null, kubernetesCatalog = null, recommender = null, apmScheduler = null, otlpStore = null, logCache = () => require('../lib/awsLogCache').getLogCache() } = {}) {
   if (!database || !apmDatabase) throw new Error('database and apmDatabase are required');
   const router = express.Router();
   const io = createKuaAppIo({ database, apmDatabase });
@@ -135,6 +136,7 @@ function createKuaAppsRouter({ database, apmDatabase, auditLog, account = getAcc
       const resources = apmDatabase.listRegistryResources(application.id);
       const resourcesById = new Map(resources.map(resource => [resource.id, resource]));
       const signals = resourceSignalStates({ database: apmDatabase, application, resources });
+      const health = resourceHealthStates({ database: apmDatabase, application, resources, signals });
       res.json({
         resources: resources.map(({ id, provider, scopeId, location, nativeIdentifier, resourceType, displayName, sources, lineage, updatedAt }) => {
           const kubernetesOrigin = lineage.find(item => item.kubeContext || item.namespace) || {};
@@ -145,6 +147,7 @@ function createKuaAppsRouter({ database, apmDatabase, auditLog, account = getAcc
           return {
             id, provider, scopeId, location, nativeIdentifier, resourceType, displayName, sources, updatedAt,
             signals: signals.get(id),
+            health: health.get(id),
             kubeContext: kubernetesOrigin.kubeContext || (keyed ? identityParts.slice(0, -3).join('/') : ''),
             namespace: kubernetesOrigin.namespace || (keyed ? identityParts[identityParts.length - 3] : ''),
           };
@@ -333,6 +336,24 @@ function createKuaAppsRouter({ database, apmDatabase, auditLog, account = getAcc
     return result;
   }));
 
+  // ── Observed dependency map (#379): traces of the bound host agents, projected on the views ──
+  let dependencyMap = null;
+  const dependencyMapOf = () => dependencyMap || (dependencyMap = require('../lib/apm/dependencyMapService')
+    .createDependencyMapService({ apmDatabase, architectureDatabase: database, otlpStore }));
+  router.get('/applications/:applicationId/dependencies', (req, res) => send(res, 200, () => dependencyMapOf().view(applicationOr404(req.params.applicationId))));
+  router.put('/applications/:applicationId/dependencies/agents', (req, res) => send(res, 200, () => {
+    const application = applicationOr404(req.params.applicationId);
+    const agentIds = dependencyMapOf().bindAgents(application, req.body?.agentIds);
+    auditLog?.log({ category: 'kua', action: 'Trace agents bound', resource: application.name, context: 'kuapps', details: { applicationId: application.id, agents: agentIds.length } });
+    return { agentIds };
+  }));
+  router.post('/applications/:applicationId/dependencies/:key/decision', (req, res) => send(res, 200, () => {
+    const application = applicationOr404(req.params.applicationId);
+    const result = dependencyMapOf().decide(application, req.params.key, { decision: req.body?.decision ?? null, relationType: req.body?.relationType });
+    auditLog?.log({ category: 'kua', action: 'Dependency decision', resource: application.name, context: 'kuapps', details: { applicationId: application.id, ...result } });
+    return result;
+  }));
+
   // ── Attach several resources at once (#284): from the catalog or a recommendation, in the UI ──
   // Same identity rules as an agent's resources.attach; the scopes the resources need are added.
   router.post('/applications/:applicationId/resources/attach', (req, res) => send(res, 200, () => {
@@ -405,7 +426,13 @@ function createKuaAppsRouter({ database, apmDatabase, auditLog, account = getAcc
     const project = database.getProject(req.params.projectId);
     const graph = project ? database.getGraph(project.id) : null;
     if (!graph) throw Object.assign(new Error('The view no longer exists'), { statusCode: 404, code: 'VIEW_NOT_FOUND' });
-    return { projectId: project.id, name: project.name, revision: graph.revision, updatedAt: graph.updatedAt || null, document: graph.document };
+    const registry = new Map(apmDatabase.listRegistryResources(application.id).map(resource => [resource.id, resource]));
+    const nodes = graph.document.nodes.map(node => {
+      const resource = registry.get(node.registryResourceId);
+      if (resource?.provider !== 'aws') return node;
+      return { ...node, accountId: node.accountId || resource.scopeId || '', region: node.region || node.location || resource.location || '' };
+    });
+    return { projectId: project.id, name: project.name, revision: graph.revision, updatedAt: graph.updatedAt || null, document: { ...graph.document, nodes } };
   }));
   router.delete('/applications/:applicationId/registry/resources/:resourceId', (req, res) => {
     const application = apmDatabase.getApplication(req.params.applicationId);

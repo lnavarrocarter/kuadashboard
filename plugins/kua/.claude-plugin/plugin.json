@@ -1,6 +1,6 @@
 {
   "name": "kua",
-  "version": "2.0.0",
+  "version": "2.1.0-rc.1",
   "description": "Read your Kubernetes, AWS, GCP and Vercel resources, Advisor findings, logs and KUA Applications through the KUA running on this computer, and propose KUApps changes that you approve in KUA.",
   "author": {
     "name": "KuaDashboard"

@@ -11,9 +11,22 @@ export function localized(value, lang = 'en') {
   return value[lang] || value.en || ''
 }
 
-export const CHANGELOG_VERSION = '2.0.0'
+export const CHANGELOG_VERSION = '2.1.0'
 
 export const CHANGELOG = [
+  {
+    version: '2.1.0',
+    date: { en: 'December 2026', es: 'Diciembre 2026' },
+    items: [
+      { type: 'new', text: { en: 'Local host agent and APM — kua-host for Linux and Windows sends host, process and service measurements to your KUA, locally or over TLS; the Agents panel shows each host with its freshness, integrations and the exact permission an integration is missing', es: 'Agente local y APM — kua-host para Linux y Windows envía métricas de host, procesos y servicios a tu KUA, local o por TLS; el panel Agentes muestra cada host con su frescura, integraciones y el permiso exacto que le falta a una integración' } },
+      { type: 'new', text: { en: 'Docker, NGINX, IIS, PostgreSQL and MySQL/MariaDB integrations, off until you turn them on — read-only users or local sockets, never query text or values; kua-host check-db prints the grant a database needs', es: 'Integraciones de Docker, NGINX, IIS, PostgreSQL y MySQL/MariaDB, apagadas hasta que las actives — usuarios de solo lectura o sockets locales, nunca el texto ni los valores de las consultas; kua-host check-db indica el grant que necesita una base' } },
+      { type: 'new', text: { en: 'Application traces — kua-host instrument java|python|node sets up OpenTelemetry without restarting anything, and one trace follows a request from the browser through your services to PostgreSQL, MySQL and RabbitMQ', es: 'Trazas de aplicaciones — kua-host instrument java|python|node configura OpenTelemetry sin reiniciar nada, y una traza sigue una solicitud desde el navegador por tus servicios hasta PostgreSQL, MySQL y RabbitMQ' } },
+      { type: 'new', text: { en: 'KUApps Dependencies — what traces proved between Architecture nodes, with first and last observation, example traces and an explained confidence; confirm, dismiss or correct without changing the evidence', es: 'Dependencias en KUApps — lo que las trazas probaron entre nodos de Architecture, con primera y última observación, trazas de ejemplo y una confianza explicada; confirma, descarta o corrige sin cambiar la evidencia' } },
+      { type: 'better', text: { en: 'Database calls link to RDS/Aurora, Cloud SQL, EC2, Compute Engine and Proxmox by address, and name the database inside a VM when its agent reports it', es: 'Las llamadas a bases de datos se enlazan con RDS/Aurora, Cloud SQL, EC2, Compute Engine y Proxmox por dirección, y nombran la base dentro de una VM cuando su agente la informa' } },
+      { type: 'new', text: { en: 'Public endpoints in the Advisor — AWS, GCP, Kubernetes and Vercel endpoint chains, dangling DNS records, endpoints without AWS WAF and Vercel domains that do not point to Vercel', es: 'Endpoints públicos en el Advisor — cadenas de endpoints de AWS, GCP, Kubernetes y Vercel, registros DNS colgados, endpoints sin AWS WAF y dominios de Vercel que no apuntan a Vercel' } },
+      { type: 'better', text: { en: 'Connect with Vercel uses KUA\'s hosted exchange and installers no longer carry the integration secret; token profiles keep working while the hosted exchange is being configured', es: 'Conectar con Vercel usa el intercambio alojado de KUA y los instaladores ya no llevan el secreto de la integración; los perfiles con token siguen funcionando mientras se configura el intercambio alojado' } },
+    ],
+  },
   {
     version: '2.0.0',
     date: { en: 'October 2026', es: 'Octubre 2026' },

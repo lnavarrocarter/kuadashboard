@@ -9,12 +9,12 @@ const { ApmDatabase } = require('../lib/apm/database');
 const { ApplicationRegistryService } = require('../lib/kua/applicationRegistryService');
 const { createKuaAppsRouter } = require('./kuaApps');
 
-async function fixture({ account, verifier, logCache, githubCicd, plugins, awsCatalog, gcpCatalog, kubernetesCatalog, recommender } = {}) {
+async function fixture({ account, verifier, logCache, githubCicd, plugins, awsCatalog, gcpCatalog, kubernetesCatalog, recommender, otlpStore } = {}) {
   const database = new ArchitectureDatabase({ filePath: ':memory:' });
   const apmDatabase = new ApmDatabase({ filePath: ':memory:' });
   const app = express();
   app.use(express.json({ limit: '10mb' }));
-  app.use('/api/kua-apps', createKuaAppsRouter({ database, apmDatabase, ...(account ? { account: () => account } : {}), ...(verifier ? { verifier } : {}), ...(logCache ? { logCache: () => logCache } : {}), ...(githubCicd ? { githubCicd } : {}), ...(plugins ? { plugins } : {}), ...(awsCatalog ? { awsCatalog } : {}), ...(gcpCatalog ? { gcpCatalog } : {}), ...(kubernetesCatalog ? { kubernetesCatalog } : {}), ...(recommender ? { recommender } : {}) }));
+  app.use('/api/kua-apps', createKuaAppsRouter({ database, apmDatabase, ...(account ? { account: () => account } : {}), ...(verifier ? { verifier } : {}), ...(logCache ? { logCache: () => logCache } : {}), ...(githubCicd ? { githubCicd } : {}), ...(plugins ? { plugins } : {}), ...(awsCatalog ? { awsCatalog } : {}), ...(gcpCatalog ? { gcpCatalog } : {}), ...(kubernetesCatalog ? { kubernetesCatalog } : {}), ...(recommender ? { recommender } : {}), ...(otlpStore ? { otlpStore } : {}) }));
   const server = http.createServer(app);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const baseUrl = `http://127.0.0.1:${server.address().port}/api/kua-apps`;
@@ -592,5 +592,39 @@ test('syncing now and refreshing the team space are audited (#329)', async () =>
     assert.deepEqual(audited.map(entry => entry.action), ['KUA Applications synced now', 'Team space refreshed']);
   } finally {
     server.close();
+  }
+});
+
+test('dependency map routes bind agents, read the observed map and keep decisions apart (#379)', async () => {
+  const { OtlpGatewayStore } = require('../lib/apm/otlpGateway');
+  const otlpStore = new OtlpGatewayStore({ filePath: ':memory:' });
+  const subject = await fixture({ otlpStore });
+  try {
+    const application = subject.apmDatabase.createApplication({ profileId: 'local:test', provider: 'aws', region: 'us-east-1', name: 'Shop' });
+    const project = subject.database.createProject({ profileId: 'local:test', name: 'Shop view' });
+    subject.apmDatabase.updateArchitectureProjectLink(application.id, project.id);
+    subject.database.saveGraph(project.id, { projectId: project.id, nodes: [{ id: 'api', name: 'shop-api' }, { id: 'svc', name: 'shop-service' }], edges: [] }, { expectedRevision: 0 });
+    const { agentId } = otlpStore.enroll({ contractVersion: 1, name: 'shop-host', agentVersion: '0.1.0', capabilities: ['traces'] }, otlpStore.issueEnrollmentToken().token);
+    const ns = String(BigInt(Date.now()) * 1_000_000n);
+    const span = (service, spanId, parentSpanId, kind) => ({ resource: { attributes: [{ key: 'service.name', value: { stringValue: service } }] },
+      scopeSpans: [{ spans: [{ traceId: '7'.repeat(32), spanId, parentSpanId, name: 'op', kind, startTimeUnixNano: ns, endTimeUnixNano: ns }] }] });
+    otlpStore.ingestTraces({ id: agentId, capabilities: ['traces'] }, { resourceSpans: [span('shop-api', 'a'.repeat(16), '', 3), span('shop-service', 'b'.repeat(16), 'a'.repeat(16), 2)] });
+
+    const base = `/applications/${application.id}/dependencies`;
+    assert.equal((await subject.request(base)).body.relationships.length, 0);
+    assert.equal((await subject.request(`${base}/agents`, { method: 'PUT', body: { agentIds: ['unknown'] } })).body.code, 'AGENT_NOT_FOUND');
+    assert.deepEqual((await subject.request(`${base}/agents`, { method: 'PUT', body: { agentIds: [agentId] } })).body, { agentIds: [agentId] });
+    const view = (await subject.request(base)).body;
+    const [found] = view.relationships;
+    assert.deepEqual([found.sourceName, found.targetName, found.relationType, found.state, found.origin], ['shop-api', 'shop-service', 'calls', 'observed', 'trace']);
+    assert.ok(found.factors.some(f => f.factor === 'not_declared_in_architecture'));
+    const decided = await subject.request(`${base}/${found.key}/decision`, { method: 'POST', body: { decision: 'dismissed' } });
+    assert.equal(decided.status, 200);
+    assert.equal((await subject.request(base)).body.relationships[0].state, 'dismissed');
+    assert.equal((await subject.request(`${base}/${found.key}/decision`, { method: 'POST', body: { decision: 'maybe' } })).status, 400);
+    assert.equal((await subject.request('/applications/missing/dependencies')).status, 404);
+  } finally {
+    await subject.close();
+    otlpStore.close();
   }
 });

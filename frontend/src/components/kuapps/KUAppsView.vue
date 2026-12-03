@@ -326,6 +326,10 @@
             </details>
           </section>
 
+          <!-- Observed dependency map (#379): traces of the bound host agents on the linked views. -->
+          <section v-else-if="workspaceView === 'dependencies'" class="kuapps-dependencies-workspace">
+            <KUAppDependencies :key="`dependencies:${selectedApplicationId}`" :application-id="selectedApplicationId" />
+          </section>
           <section v-else-if="workspaceView === 'review'" class="kuapps-review-workspace">
             <header class="kuapps-section-heading">
               <div><span class="kuapps-kicker">{{ t('kuapps.workspace') }}</span><h3>{{ t('kuapps.review.title') }}</h3><small>{{ t('kuapps.review.hint') }}</small></div>
@@ -551,6 +555,7 @@ import KUAppSignals from './KUAppSignals.vue'
 import KUAppMissingResources from './KUAppMissingResources.vue'
 import { isAborted, taskCoordinatorFor } from '../../lib/taskCoordinator'
 import KUAppGithubCicd from './KUAppGithubCicd.vue'
+import KUAppDependencies from './KUAppDependencies.vue'
 import KUAppResourceInspector from './KUAppResourceInspector.vue'
 import KUAppPossibleDuplicates from './KUAppPossibleDuplicates.vue'
 import { api } from '../../composables/useApi'
@@ -619,7 +624,7 @@ const applicationLimit = computed(() => currentPlan.value?.limits?.kuaApps ?? nu
 const atApplicationLimit = computed(() => applicationLimit.value != null && applications.value.length >= applicationLimit.value)
 // Overview first: it says how the application is and what is waiting for a decision.
 // The tab also travels in the URL next to ?app= (#152), so a reload or a link opens the same tab.
-const WORKSPACE_TABS = new Set(['overview', 'resources', 'map', 'signals', 'review', 'settings'])
+const WORKSPACE_TABS = new Set(['overview', 'resources', 'map', 'signals', 'dependencies', 'review', 'settings'])
 function readUrlWorkspaceTab() {
   try { return new URLSearchParams(globalThis.location?.search || '').get('tab') || '' } catch { return '' }
 }
@@ -649,6 +654,7 @@ const workspaceViews = [
   { id: 'resources', label: 'kuapps.resources', icon: 'boxes' },
   { id: 'map', label: 'kuapps.map.title', icon: 'network' },
   { id: 'signals', label: 'kuapps.signals', icon: 'square-activity' },
+  { id: 'dependencies', label: 'kuapps.dependencies.title', icon: 'waypoints' },
   { id: 'review', label: 'kuapps.review.title', icon: 'list-checks' },
   { id: 'settings', label: 'kuapps.settings', icon: 'settings' },
 ]
@@ -1558,7 +1564,7 @@ defineExpose({ reloadActiveTab })
 .kuapps-topology-pane { flex-direction: column; }
 .kuapps-map-toggle { flex: none; display: flex; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .kuapps-map-toggle svg { width: 13px; }
-.kuapps-review-workspace { min-height: 0; flex: 1; overflow: auto; padding: 16px 18px; display: grid; align-content: start; gap: 14px; }
+.kuapps-dependencies-workspace, .kuapps-review-workspace { min-height: 0; flex: 1; overflow: auto; padding: 16px 18px; display: grid; align-content: start; gap: 14px; }
 .kuapps-review-workspace > :deep(.apm-view) { height: auto; min-height: 0; }
 .kuapps-review-workspace :deep(.apm-layout) { min-height: 0; flex: initial; display: block; }
 .kuapps-review-workspace :deep(.apm-main) { height: auto; min-height: 0; overflow: visible; padding: 0; }

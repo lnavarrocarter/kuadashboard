@@ -41,7 +41,7 @@ describe('KUApps navigation', () => {
     await flushPromises()
 
     const tabs = wrapper.findAll('.kuapps-workspace-tab')
-    expect(tabs.map(tab => tab.text().replace(/\d+$/, '').trim())).toEqual(['Overview', 'Resources', 'Map', 'Signals', 'Review', 'Settings'])
+    expect(tabs.map(tab => tab.text().replace(/\d+$/, '').trim())).toEqual(['Overview', 'Resources', 'Map', 'Signals', 'Dependencies', 'Review', 'Settings'])
     expect(wrapper.find('.kuapps-overview-content').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('AWS')
 
@@ -53,7 +53,7 @@ describe('KUApps navigation', () => {
     expect(wrapper.findComponent({ name: 'ApmObservabilityView' }).props('section')).toBe('signals')
     expect(wrapper.find('.kuapps-complementary-grid').exists()).toBe(true)
 
-    await tabs[4].trigger('click')
+    await wrapper.get('[data-tab="review"]').trigger('click')
     await flushPromises()
     expect(wrapper.findComponent({ name: 'ApmObservabilityView' }).props('section')).toBe('review')
     wrapper.unmount()
@@ -137,7 +137,7 @@ describe('KUApps navigation', () => {
 
     expect(wrapper.text()).toContain('Multi-provider')
     expect(wrapper.find('.kuapp-scopes').exists()).toBe(false)
-    await wrapper.findAll('.kuapps-workspace-tab')[5].trigger('click')
+    await wrapper.get('[data-tab="settings"]').trigger('click')
     await wrapper.findAll('.kuapps-settings-nav button')[1].trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('Connections')
@@ -373,7 +373,7 @@ describe('KUApps navigation', () => {
     await flushPromises()
     await wrapper.get('.kuapps-application-row').trigger('click')
     await flushPromises()
-    await wrapper.findAll('.kuapps-workspace-tab')[5].trigger('click')
+    await wrapper.get('[data-tab="settings"]').trigger('click')
     await wrapper.findAll('.kuapps-settings-nav button')[4].trigger('click')
 
     const remove = wrapper.get('[data-test="delete-application"]')
@@ -443,7 +443,7 @@ describe('KUApps navigation', () => {
     await wrapper.findAll('.kuapps-map-toggle button')[1].trigger('click')
     expect(map().props('workspaceSection')).toBe('routes')
 
-    await tabs()[5].trigger('click')
+    await wrapper.get('[data-tab="settings"]').trigger('click')
     const sections = () => wrapper.findAll('.kuapps-settings-nav button')
     expect(sections().map(button => button.text())).toEqual(['Application details', 'Connections', 'Sources and sync', 'Backups and collaboration', 'Delete application'])
     await sections()[1].trigger('click')
@@ -514,7 +514,7 @@ describe('KUApps navigation', () => {
       global: { stubs: { ArchitectureView: true, ApmObservabilityView: true, TeamSpaceModal: true, CloudBackupsModal: true } },
     })
     await flushPromises()
-    await wrapper.findAll('.kuapps-workspace-tab')[5].trigger('click')
+    await wrapper.get('[data-tab="settings"]').trigger('click')
     const schedule = wrapper.get('[data-test="kuapps-collection-schedule"]')
     await schedule.setValue(true)
     expect(wrapper.get('[data-test="kuapps-collection-estimate"]').text()).toContain('$0.07/month')
@@ -640,7 +640,7 @@ describe('KUApps navigation', () => {
       await flushPromises()
       expect(wrapper.get('.kuapps-workspace-tab.active').text()).toContain('Resources')
 
-      await wrapper.findAll('.kuapps-workspace-tab')[4].trigger('click')
+      await wrapper.get('[data-tab="review"]').trigger('click')
       expect(url.params().get('tab')).toBe('review')
       expect(url.params().get('app')).toBe('app-a')
       await wrapper.findAll('.kuapps-workspace-tab')[0].trigger('click')
@@ -693,7 +693,7 @@ describe('KUApps navigation', () => {
       global: { stubs: { ArchitectureView: true, ApmObservabilityView: true } },
     })
     await flushPromises()
-    await wrapper.findAll('.kuapps-workspace-tab')[5].trigger('click')
+    await wrapper.get('[data-tab="settings"]').trigger('click')
     await wrapper.findAll('.kuapps-settings-nav button')[2].trigger('click')
 
     expect(wrapper.findAll('.kuapps-sync-resource-row')).toHaveLength(1)
@@ -739,7 +739,7 @@ describe('KUApps navigation', () => {
       global: { stubs: { ArchitectureView: true, ApmObservabilityView: true } },
     })
     await flushPromises()
-    await wrapper.findAll('.kuapps-workspace-tab')[5].trigger('click')
+    await wrapper.get('[data-tab="settings"]').trigger('click')
     await wrapper.findAll('.kuapps-settings-nav button')[2].trigger('click')
 
     const namespaceGroups = wrapper.findAll('.kuapps-sync-source-group[data-source-type="kubernetes"]')
@@ -765,7 +765,7 @@ describe('KUApps navigation', () => {
     })
     await flushPromises()
 
-    expect(wrapper.findAll('.kuapps-workspace-tab')).toHaveLength(6)
+    expect(wrapper.findAll('.kuapps-workspace-tab')).toHaveLength(7)
     await wrapper.setProps({ activeView: 'architecture' })
     await wrapper.setProps({ activeView: 'observability' })
     expect(wrapper.find('.kuapps-observability-workspace').exists()).toBe(true)
@@ -789,7 +789,7 @@ describe('KUApps navigation', () => {
     })
     await flushPromises()
 
-    const review = wrapper.findAll('.kuapps-workspace-tab')[4]
+    const review = wrapper.get('[data-tab="review"]')
     expect(review.get('b').text()).toBe('2')
     await review.trigger('click')
     expect(wrapper.get('.kuapps-review-group').text()).toContain('AWS · Orders · us-east-1')
