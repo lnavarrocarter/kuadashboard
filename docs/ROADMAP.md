@@ -1,7 +1,7 @@
 # 🗺️ KuaDashboard — Roadmap del Producto
 
-> **Versión actual:** v2.0.0
-> **Última actualización:** 2026-11-06
+> **Versión actual:** v2.1.0
+> **Última actualización:** 2026-12-03
 
 ---
 
@@ -29,6 +29,10 @@ El plan técnico completo está en [KUA Unified Management Plan](./architecture/
 ### Avance v1.14.1 — compatibilidad serverless heredada
 
 - La reconciliación Architecture/APM tolera nodos AWS históricos sin `provider` y deriva cuenta/región desde ARN para mantener una identidad compartida sin duplicados.
+
+### Estado al 2026-12-03
+
+La última versión publicada es **v2.1.0**: agente de host y APM para Linux y Windows (#373–#378, #380), trazas de Java, Python, Node.js y navegador (#381, #414), mapa de dependencias (#379), llamadas a bases de datos enlazadas por dirección (#463), endpoints públicos en el Advisor (#208) y el intercambio OAuth alojado de Vercel (#389). Siguen abiertos SQL Server en el agente (#464), la rotación del secreto de Vercel (#362) y la validación manual del servicio del agente en Arch/Omarchy y Windows (#377, #378).
 
 ### Estado al 2026-11-06
 

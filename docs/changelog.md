@@ -7,6 +7,8 @@ description: "What changed in each KUA release: new features, fixes and upgrade 
 
 ## Unreleased
 
+## v2.1.0 (2026-12-03)
+
 ### 2.1 highlights
 
 - **Local host agent and APM for your machines (#373):** `kua-host`, a native agent for Linux (systemd) and Windows (service), sends host, process and service measurements to the KUA running on your computer, or to a remote KUA over TLS. Enrollment uses a single-use token; the agent token is stored as a hash and can be rotated or revoked. The **Agents** panel shows each host with its freshness, measurements, integrations, the data it dropped and the data KUA refused, with the exact permission each integration is missing (#374, #375, #377, #378).
