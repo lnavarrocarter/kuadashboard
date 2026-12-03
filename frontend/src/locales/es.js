@@ -6336,6 +6336,8 @@ export default {
   'kuapps.dependencies.filters.inventory': 'Inventario e inferencias',
   'kuapps.dependencies.via': 'a través de {nodes} (sin spans)',
   'kuapps.dependencies.hostedOn': '{engine} :{port} ({instance}) en {node}',
+  'kuapps.dependencies.onVmUnidentified': '{engine} en {node} (esta VM no tiene integración de base de datos)',
+  'kuapps.dependencies.database': 'Base de datos',
   'kuapps.dependencies.correctedFrom': 'observada como {type}',
   'kuapps.dependencies.relation.calls': 'llama a',
   'kuapps.dependencies.relation.queries': 'consulta',

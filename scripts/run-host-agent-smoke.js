@@ -74,6 +74,22 @@ async function main() {
     assert.ok(points().some(p => p.metricName === 'kua.agent.memory.usage'));
     assert.ok(points().every(p => p.attributes.resource['host.id'] === id.hostId));
     assert.ok(points().every(p => Date.now() - Date.parse(p.timestamp) < 20_000));
+    // Sustained consumption (#377/#378): with KUA_SMOKE_SOAK_SECONDS the agent keeps sending for
+    // that long, and its own measurements must stay inside the service limits (128 MiB, 10% CPU).
+    const soakSeconds = Number(process.env.KUA_SMOKE_SOAK_SECONDS || 0);
+    if (soakSeconds > 0) {
+      const own = name => store.queryMetrics({ agentId: id.agentId, service: 'kua-host', from: Date.now() - (soakSeconds + 120) * 1000, to: Date.now(), limit: 5000 })
+        .filter(p => p.metricName === name).sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+      await delay(soakSeconds * 1000);
+      const memory = own('kua.agent.memory.usage').map(p => p.value);
+      const cpu = own('kua.agent.cpu.time');
+      assert.ok(memory.length >= 3 && cpu.length >= 3, `Too few self-measurements during the soak: memory ${memory.length}, cpu ${cpu.length}`);
+      const peakMiB = Math.max(...memory) / (1024 * 1024);
+      const cpuShare = (cpu.at(-1).value - cpu[0].value) / ((Date.parse(cpu.at(-1).timestamp) - Date.parse(cpu[0].timestamp)) / 1000);
+      console.log(`SOAK: ${soakSeconds}s, ${memory.length} samples, peak memory ${peakMiB.toFixed(1)} MiB, CPU ${(cpuShare * 100).toFixed(2)}% of one core`);
+      assert.ok(peakMiB < 128, `Agent memory peaked at ${peakMiB.toFixed(1)} MiB, above the 128 MiB service limit`);
+      assert.ok(cpuShare < 0.10, `Agent used ${(cpuShare * 100).toFixed(2)}% of one core, above the 10% service limit`);
+    }
     server.closeIdleConnections();
     await new Promise(resolve => server.close(resolve));
     // Only a batch collected after the gateway closed is certain to stay unsent:

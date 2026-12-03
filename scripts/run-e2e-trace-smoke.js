@@ -14,6 +14,7 @@
 // CHROME_BIN            Chrome/Chromium (default: first found on PATH)
 // KUA_SMOKE_PG_URL      postgres://user:password@host:port/db   (optional)
 // KUA_SMOKE_AMQP_URL    amqp://user:password@host:port          (optional)
+// KUA_SMOKE_MYSQL_URL   mysql://user:password@host:port/db      (optional; a host name other than PostgreSQL's)
 // Needs network access to the npm registry.
 
 const assert = require('node:assert/strict');
@@ -37,7 +38,7 @@ const SECRET = 'card-4111-1111-secret';
 
 // Two projects, as in a real deployment: the Node.js services and the browser
 // bundle (the web SDK pins an older @opentelemetry/api peer than the Node one).
-const NODE_PACKAGES = ['@opentelemetry/auto-instrumentations-node@0.83.1', '@opentelemetry/api@1.10.0', 'pg@8.23.1', 'amqplib@2.4.0'];
+const NODE_PACKAGES = ['@opentelemetry/auto-instrumentations-node@0.83.1', '@opentelemetry/api@1.10.0', 'pg@8.23.1', 'amqplib@2.4.0', 'mysql2@3.26.1'];
 const WEB_PACKAGES = ['esbuild@0.28.2', '@opentelemetry/api@1.9.1', '@opentelemetry/sdk-trace-web@2.12.0', '@opentelemetry/exporter-trace-otlp-http@0.223.0',
   '@opentelemetry/instrumentation@0.223.0', '@opentelemetry/instrumentation-fetch@0.223.0', '@opentelemetry/resources@2.12.0', '@opentelemetry/core@2.12.0'];
 
@@ -136,6 +137,7 @@ async function main() {
   const chrome = findChrome();
   const pgUrl = process.env.KUA_SMOKE_PG_URL || '';
   const amqpUrl = process.env.KUA_SMOKE_AMQP_URL || '';
+  const mysqlUrl = process.env.KUA_SMOKE_MYSQL_URL || '';
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kua-e2e-'));
   const store = new OtlpGatewayStore({ filePath: ':memory:' });
   const app = express();
@@ -201,7 +203,7 @@ registerInstrumentations({ instrumentations: [new FetchInstrumentation({ ignoreU
     // Services, each instrumented only through `kua-host instrument node -env`.
     const ports = { frontend: await freePort(), api: await freePort(), service: await freePort() };
     const envFor = async service => ({ ...envLines((await execute(binary, ['instrument', 'node', '-service', service, '-port', String(relayPort), '-env'])).stdout),
-      OTEL_BSP_SCHEDULE_DELAY: '300', PG_URL: pgUrl, AMQP_URL: amqpUrl, PORTS: JSON.stringify(ports), RELAY_PORT: String(relayPort), APP_DIR: dir });
+      OTEL_BSP_SCHEDULE_DELAY: '300', PG_URL: pgUrl, AMQP_URL: amqpUrl, MYSQL_URL: mysqlUrl, PORTS: JSON.stringify(ports), RELAY_PORT: String(relayPort), APP_DIR: dir });
     fs.writeFileSync(path.join(dir, 'frontend.js'), `
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path')
 const ports = JSON.parse(process.env.PORTS)
@@ -232,6 +234,7 @@ http.createServer((req, res) => {
 const http = require('node:http')
 const ports = JSON.parse(process.env.PORTS)
 const pool = process.env.PG_URL ? new (require('pg').Pool)({ connectionString: process.env.PG_URL }) : null
+const mysql = process.env.MYSQL_URL ? require('mysql2/promise').createPool(process.env.MYSQL_URL) : null
 let channel = null
 if (process.env.AMQP_URL) require('amqplib').connect(process.env.AMQP_URL).then(async c => { channel = await c.createChannel(); await channel.assertQueue('orders') })
 http.createServer(async (req, res) => {
@@ -239,6 +242,7 @@ http.createServer(async (req, res) => {
     if (req.url.includes('fail=1')) throw new Error('payment declined')
     // A parameter value that must never reach KUA.
     if (pool) await pool.query('SELECT $1::text AS card', ['${SECRET}'])
+    if (mysql) await mysql.query('SELECT ? AS card', ['${SECRET}'])
     if (channel) channel.sendToQueue('orders', Buffer.from('order-1'))
     res.writeHead(200); res.end('ok')
   } catch (error) { res.writeHead(500); res.end() }
@@ -290,12 +294,17 @@ require('amqplib').connect(process.env.AMQP_URL).then(async c => {
     assert.equal(JSON.parse(frontendServer.resource)['host.id'], identity.hostId, 'Server spans are not associated with the agent host');
     const everything = JSON.stringify(spans());
     assert.ok(!everything.includes(SECRET), 'A request or query value reached KUA');
-    assert.ok(!/SELECT \$1/.test(everything), 'SQL text reached KUA');
+    assert.ok(!/SELECT \$1|SELECT \? AS card/.test(everything), 'SQL text reached KUA');
 
     let dbSpan = null;
     if (pgUrl) {
       dbSpan = serviceOf('shop-service').find(s => s.kind === 3 && JSON.parse(s.attributes)['db.system.name'] === 'postgresql');
       assert.ok(dbSpan, `No PostgreSQL client span in the trace: ${JSON.stringify(serviceOf('shop-service').map(s => [s.name, s.kind]))}`);
+    }
+    let mysqlSpan = null;
+    if (mysqlUrl) {
+      mysqlSpan = serviceOf('shop-service').find(s => s.kind === 3 && ['mysql', 'mariadb'].includes(JSON.parse(s.attributes)['db.system.name']));
+      assert.ok(mysqlSpan, `No MySQL client span in the trace: ${JSON.stringify(serviceOf('shop-service').map(s => [s.name, s.kind]))}`);
     }
     let consumer = null;
     if (amqpUrl) {
@@ -315,10 +324,11 @@ require('amqplib').connect(process.env.AMQP_URL).then(async c => {
       { id: 'web', name: 'shop-web' }, { id: 'lb', name: 'shop-alb', resourceType: 'aws-alb' }, { id: 'frontend', name: 'shop-frontend' },
       { id: 'api', name: 'shop-api' }, { id: 'service', name: 'shop-service' }, { id: 'queue', name: 'orders', resourceType: 'rabbitmq-queue' },
       { id: 'worker', name: 'shop-worker' }, { id: 'db', name: 'orders-db', resourceType: 'postgresql', address: dbHost },
+      ...(mysqlUrl ? [{ id: 'mydb', name: 'catalog-db', resourceType: 'mysql', address: new URL(mysqlUrl).hostname }] : []),
     ];
     const edge = (id, sourceNodeId, targetNodeId) => ({ id, sourceNodeId, targetNodeId, status: 'confirmed', relationType: 'routes_to' });
     const graph = { document: { nodes, edges: [edge('e1', 'web', 'lb'), edge('e2', 'lb', 'frontend'), edge('e3', 'frontend', 'api'),
-      edge('e4', 'api', 'service'), edge('e5', 'service', 'queue'), edge('e6', 'queue', 'worker'), edge('e7', 'service', 'db')] } };
+      edge('e4', 'api', 'service'), edge('e5', 'service', 'queue'), edge('e6', 'queue', 'worker'), edge('e7', 'service', 'db'), ...(mysqlUrl ? [edge('e8', 'service', 'mydb')] : [])] } };
     const projection = projectTraceToArchitecture(store.getTrace(ok.traceId), { id: 'p', name: 'shop', profileId: 'local' }, graph);
     const byId = new Map(projection.spans.map(s => [s.spanId, s]));
     const browserSegment = projection.segments.find(s => byId.get(s.fromSpanId)?.serviceName === 'shop-web' && byId.get(s.toSpanId)?.serviceName === 'shop-frontend');
@@ -333,6 +343,10 @@ require('amqplib').connect(process.env.AMQP_URL).then(async c => {
       assert.equal(target.status, 'matched');
       assert.equal(target.node.id, 'db');
       assert.ok(projection.gaps.some(g => g.reason === 'database_server_span_unobserved'), 'The database server side must stay unobserved');
+    }
+    if (mysqlSpan) {
+      const target = byId.get(mysqlSpan.spanId).databaseTarget;
+      assert.deepEqual([target.status, target.node.id], ['matched', 'mydb'], 'A MySQL client span links to its database by address');
     }
     if (consumer) {
       const queueSegment = projection.segments.find(s => s.toSpanId === consumer.spanId);
@@ -370,6 +384,7 @@ require('amqplib').connect(process.env.AMQP_URL).then(async c => {
       assert.ok(apiHop.observations >= 1 && apiHop.samples.some(sample => sample.traceId === ok.traceId));
       assert.ok(Date.parse(apiHop.firstSeen) <= Date.parse(apiHop.lastSeen));
       if (dbSpan) assert.equal(find('service', 'db')?.evidence, 'client_span', 'The database relationship is client-side evidence only');
+      if (mysqlSpan) assert.equal(find('service', 'mydb')?.relationType, 'queries');
       if (consumer) assert.equal(find('service', 'worker')?.relationType, 'sends_async');
       assert.ok(map.filter(r => !r.observed).every(r => ['declared', 'inferred'].includes(r.state)), 'Inventory is never shown as observed');
       const again = dependencies.view(apmDatabase.getApplication(application.id)).relationships.find(r => r.key === apiHop.key);
@@ -392,7 +407,7 @@ require('amqplib').connect(process.env.AMQP_URL).then(async c => {
     for (const child of running) await stop(child);
     await delay(1000);
     const before = spans().length;
-    const plainEnv = { PORTS: JSON.stringify(ports), RELAY_PORT: String(relayPort), APP_DIR: dir, PG_URL: pgUrl, AMQP_URL: amqpUrl };
+    const plainEnv = { PORTS: JSON.stringify(ports), RELAY_PORT: String(relayPort), APP_DIR: dir, PG_URL: pgUrl, AMQP_URL: amqpUrl, MYSQL_URL: mysqlUrl };
     const plain = services.map(([file, name]) => start(process.execPath, [file], plainEnv, `${name}-plain`, dir));
     for (const port of Object.values(ports)) await until(() => portOpen(port), 'A plain service did not start');
     for (let i = 0; i < 3; i += 1) await get(`http://127.0.0.1:${ports.frontend}/api/order`);
@@ -400,7 +415,7 @@ require('amqplib').connect(process.env.AMQP_URL).then(async c => {
     assert.equal(spans().length, before, 'Spans still arrive after removing the instrumentation');
     for (const child of plain) await stop(child);
 
-    console.log(`PASS: browser -> frontend -> API -> service${pgUrl ? ' -> PostgreSQL' : ''}${amqpUrl ? ' -> RabbitMQ -> worker' : ''} in one trace; load balancer${amqpUrl ? ' and queue' : ''} as inventory evidence; partial coverage for unobserved hops; errors, redaction, browser isolation, stored dependency map, sampling and removal verified.`);
+    console.log(`PASS: browser -> frontend -> API -> service${pgUrl ? ' -> PostgreSQL' : ''}${mysqlUrl ? ' + MySQL' : ''}${amqpUrl ? ' -> RabbitMQ -> worker' : ''} in one trace; load balancer${amqpUrl ? ' and queue' : ''} as inventory evidence; partial coverage for unobserved hops; errors, redaction, browser isolation, stored dependency map, sampling and removal verified.`);
   } finally {
     for (const child of children.reverse()) await stop(child);
     await new Promise(resolve => gateway.close(resolve));

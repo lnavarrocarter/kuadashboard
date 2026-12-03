@@ -322,12 +322,14 @@ installing any local service.
 
 The native CI workflow additionally tests Linux and Windows collectors, permissions
 and buffer limits, then installs/restarts/upgrades/uninstalls services on disposable
-hosted runners. An SCM restart is not a real machine reboot. Arch/Omarchy service
-acceptance, Windows reboot/signing/distribution and sustained resource benchmarks
-still need explicit evidence. The gateway metrics are available through
-`GET /metrics?host=<agent-id>&service=kua-host`; a dedicated host inventory/dashboard
-and broader filesystem/process discovery are not implemented by this preview.
-Do not close #377/#378 or the full 2.1 milestone based only on native CI.
+hosted runners. In both, the smoke keeps the agent sending for three minutes and
+fails if its own measurements pass the service limits (128 MiB of memory, 10% of
+one CPU core). An SCM restart is not a real machine reboot: Arch/Omarchy service
+acceptance and a Windows reboot are checked by hand before a release, and Windows
+binaries are unsigned previews unless the installer is run with `-RequireSignature`
+on signed artifacts. Hosts appear in the **Agents** panel with freshness, host and
+agent measurements, integrations and refused data; the raw points are available
+through `GET /metrics?host=<agent-id>&service=kua-host`.
 
 ## Metrics and limits
 

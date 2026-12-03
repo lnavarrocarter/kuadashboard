@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -9,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const stubStatusPage = "Active connections: 291 \nserver accepts handled requests\n 16630948 16630947 31070465 \nReading: 6 Writing: 179 Waiting: 106 \n"
@@ -163,6 +166,57 @@ func TestContainerSamplesExcludePageCacheAndPrivateFields(t *testing.T) {
 		{ID: strings.Repeat("a", 64), Names: []string{"/bad name"}}, {ID: strings.Repeat("a", 64)}} {
 		if _, _, ok := containerIdentity(c); ok {
 			t.Fatalf("accepted identity %+v", c)
+		}
+	}
+}
+
+// #376: a failing integration says what is missing through its status, never by
+// writing its socket path, status URL or anything it read to the agent's log.
+func TestFailingIntegrationsWriteNothingSensitiveToTheLog(t *testing.T) {
+	dir := testDir(t)
+	socket := filepath.Join(dir, "private-docker-path.sock")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if strings.HasSuffix(req.URL.Path, "/heartbeat") {
+			io.WriteString(w, `{"status":"active","contractVersion":1}`)
+			return
+		}
+		io.WriteString(w, `{}`)
+	}))
+	defer server.Close()
+	cfg := testConfig()
+	cfg.Integrations = integrationsConfig{
+		Docker: &dockerConfig{Enabled: true, Socket: socket},
+		Nginx:  &nginxConfig{Enabled: true, StatusURL: "http://127.0.0.1:1/secret-status-path"},
+	}
+	client, err := newClient(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+	var log bytes.Buffer
+	var samples []sample
+	r := runner{cfg: cfg, dir: dir, id: identity{AgentID: "host", HostID: "host", Token: strings.Repeat("t", 43)}, log: &log,
+		collect: func(ctx context.Context, c config) []sample {
+			samples = collectIntegrations(ctx, c.Integrations)
+			return samples
+		},
+		transport: &transport{client: client, endpoint: server.URL}, hostAddresses: func() []string { return nil }}
+	if err := r.cycle(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	statuses := map[string]string{}
+	for _, s := range samples {
+		if s.Name == "kua.integration.status" {
+			statuses[s.Attributes["kua.integration"]] = s.Attributes["status"]
+		}
+	}
+	if statuses["docker"] == statusOK || statuses["nginx"] == statusOK || len(statuses) != 2 {
+		t.Fatalf("failing integrations must report their status, got %v", statuses)
+	}
+	encoded, _ := json.Marshal(samples)
+	for _, private := range []string{"private-docker-path", "secret-status-path", dir} {
+		if strings.Contains(log.String(), private) || strings.Contains(string(encoded), private) {
+			t.Fatalf("%q leaked: log=%q samples=%s", private, log.String(), encoded)
 		}
 	}
 }
