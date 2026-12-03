@@ -7,6 +7,24 @@ description: "Qué cambió en cada versión de KUA: funcionalidades nuevas, corr
 
 ## Unreleased
 
+### Lo principal de 2.1
+
+- **Agente local y APM para tus máquinas (#373):** `kua-host`, un agente nativo para Linux (systemd) y Windows (servicio), envía métricas de host, procesos y servicios al KUA de tu computador o a un KUA remoto por TLS. El enrolamiento usa un token de un solo uso; el token del agente se guarda como hash y se puede rotar o revocar. El panel **Agentes** muestra cada host con su frescura, métricas, integraciones, los datos que descartó y los que KUA rechazó, con el permiso exacto que le falta a cada integración (#374, #375, #377, #378).
+- **Integraciones, apagadas hasta que las actives (#376, #380):** Docker, NGINX, IIS, PostgreSQL y MySQL/MariaDB, cada una con su estado (recolectando, falta permiso, inalcanzable, mal configurada) y el comando o el grant que lo resuelve. Las integraciones de bases de datos usan un usuario de solo lectura, un archivo de contraseña protegido o un socket local, y nunca leen el texto ni los valores de las consultas. `kua-host check-db` prueba una conexión e indica el grant exacto.
+- **Trazas de aplicaciones (#381, #414):** `kua-host instrument java|python|node` imprime, y con `-apply -yes` escribe, la configuración de OpenTelemetry de una aplicación y nunca la reinicia; `instrument remove` la restaura. El relay local del agente reenvía las trazas a KUA, y una ruta opcional para navegadores acepta spans de tu frontend web con lista permitida y límites de tasa y tamaño. Una traza sigue una solicitud desde el navegador por servicios Node.js, Java o Python hasta PostgreSQL, MySQL y RabbitMQ.
+- **Trazas sobre Architecture y mapa de dependencias (#379):** una traza se dibuja sobre los nodos de Architecture; los balanceadores y colas sin spans aparecen como evidencia de inventario y los tramos sin observar quedan parciales. KUApps → **Dependencias** guarda lo que las trazas probaron entre nodos, con primera y última observación, cantidad de trazas y errores, trazas de ejemplo y una confianza explicada; tú eliges qué agentes cuentan para cada aplicación, y confirmar, descartar o corregir una relación nunca cambia su evidencia.
+- **Llamadas a bases de datos enlazadas al recurso correcto (#463):** el descubrimiento de Architecture guarda las direcciones de RDS/Aurora (endpoints de escritura, lectura y custom), EC2, Compute Engine, Cloud SQL y VM y contenedores de Proxmox, así una llamada a una base se enlaza con su nodo. Si la VM tiene `kua-host` con una integración de base de datos, la relación nombra la base ("PostgreSQL :5432 (orders) en db-vm"); si no, indica que la VM no tiene integración de base de datos.
+- **Endpoints públicos en el Advisor (#208):** cadenas de endpoints públicos de AWS, GCP, Kubernetes y Vercel, registros DNS colgados hacia balanceadores eliminados, endpoints sin AWS WAF y dominios de Vercel cuyo DNS no apunta a Vercel, también por MCP.
+- **Salud en KUApps y cambios más seguros (#442):** la salud de un recurso se muestra aparte de la frescura de sus señales y solo es "saludable" con evidencia actual contra los umbrales de la aplicación; las operaciones fallidas de agregar, actualizar o quitar recursos y vincular o desvincular vistas se revierten, y vincular una vista lista lo que importa.
+
+### Actualizar a 2.1
+
+- **Vercel:** "Conectar con Vercel" ahora se completa con el intercambio alojado de KUA y los instaladores ya no contienen el secreto de la integración. Los perfiles con token y las integraciones OAuth propias siguen funcionando. Mientras el intercambio alojado no esté configurado, las nuevas conexiones con "Conectar con Vercel" responden que el servicio no está disponible; conectar con un token funciona.
+- **Agente de host:** no se instala ni se recolecta nada si no enrolas un agente. Los agentes remotos necesitan el listener TLS (`KUA_OTLP_TLS_*`); la API local sigue escuchando solo en 127.0.0.1.
+- **Dependencias de desarrollo:** Vitest 5, pinia 4 y marked 18; Electron Builder se mantiene en 26.18.1. Los avisos restantes están solo en herramientas de build (`docs/security/dependabot-review-2026-12-03.md`); la aplicación no tiene ninguno.
+
+### Otros cambios desde 2.0
+
 - Las conexiones de Vercel usan un intercambio OAuth alojado con verificador local; el empaquetado rechaza secretos de integración. Se conservan los tokens y clientes OAuth propios. El reemplazo debe publicarse antes de rotar el secreto; tras la rotación los instaladores antiguos no podrán crear conexiones nuevas, mientras los perfiles con tokens existentes seguirán utilizables.
 - Las dependencias actualizadas conservan las acciones de API y rutas SPA con Express 5, resuelven Lucide mediante su entrada ESM y preservan los metadatos y claves de caché si falla el llavero. Linux requiere Secret Service persistente; documentación y releases usan Node 24.
 
