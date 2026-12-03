@@ -22,12 +22,23 @@ function readArchitecture(filePath) {
   return result.stdout.trim();
 }
 
+const PREBUILD_ARCH = { x86_64: 'x64', arm64: 'arm64' };
+
+// The SQLite binary the packaged app loads, as better-sqlite3 resolves it: a binary
+// compiled into build/Release wins; otherwise (better-sqlite3 13+) the prebuilt one
+// for this platform and architecture in prebuilds/.
+function sqliteBinary(appDirectory, expectedArchitecture, exists = fs.existsSync) {
+  const module = path.join(appDirectory, 'Contents', 'Resources', 'app.asar.unpacked', 'node_modules', 'better-sqlite3');
+  const compiled = path.join(module, 'build', 'Release', 'better_sqlite3.node');
+  if (exists(compiled)) return compiled;
+  const prebuilt = path.join(module, 'prebuilds', `darwin-${PREBUILD_ARCH[expectedArchitecture]}.node`);
+  if (exists(prebuilt)) return prebuilt;
+  throw new Error(`No better-sqlite3 binary for ${expectedArchitecture} in ${module} (looked in build/Release and prebuilds)`);
+}
+
 function verifyBundle(appDirectory, expectedArchitecture) {
   const executable = path.join(appDirectory, 'Contents', 'MacOS', 'KuaDashboard');
-  const sqlite = path.join(
-    appDirectory, 'Contents', 'Resources', 'app.asar.unpacked', 'node_modules',
-    'better-sqlite3', 'build', 'Release', 'better_sqlite3.node',
-  );
+  const sqlite = sqliteBinary(appDirectory, expectedArchitecture);
   for (const filePath of [executable, sqlite]) {
     const architecture = readArchitecture(filePath);
     if (!architecture.includes(expectedArchitecture)) {
@@ -82,4 +93,4 @@ function build() {
 
 if (require.main === module) build();
 
-module.exports = { mergeManifests, verifyArchive, verifyBundle };
+module.exports = { mergeManifests, sqliteBinary, verifyArchive, verifyBundle };
