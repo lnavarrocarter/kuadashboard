@@ -7,6 +7,8 @@ description: "Qué cambió en cada versión de KUA: funcionalidades nuevas, corr
 
 ## Unreleased
 
+## v2.1.0 (2026-12-03)
+
 ### Lo principal de 2.1
 
 - **Agente local y APM para tus máquinas (#373):** `kua-host`, un agente nativo para Linux (systemd) y Windows (servicio), envía métricas de host, procesos y servicios al KUA de tu computador o a un KUA remoto por TLS. El enrolamiento usa un token de un solo uso; el token del agente se guarda como hash y se puede rotar o revocar. El panel **Agentes** muestra cada host con su frescura, métricas, integraciones, los datos que descartó y los que KUA rechazó, con el permiso exacto que le falta a cada integración (#374, #375, #377, #378).
