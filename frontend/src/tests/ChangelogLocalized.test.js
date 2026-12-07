@@ -32,13 +32,16 @@ describe('bilingual changelog', () => {
     const wrapper = mount(HelpModal, { props: { show: true }, global: { stubs: { BaseModal: BaseModalStub } } })
     await wrapper.findAll('.help-nav-item')[1].trigger('click')
     const releases = wrapper.findAll('.release-block')
-    expect(releases[0].text()).toContain('2.1.0')
-    expect(releases[1].text()).toContain('2.0.0')
-    const currentRelease = releases[2]
+    expect(releases[0].text()).toContain('2.1.1')
+    expect(releases[0].text()).toContain('Kubernetes and EKS resource lists work again')
+    expect(releases[1].text()).toContain('2.1.0')
+    expect(releases[2].text()).toContain('2.0.0')
+    const currentRelease = releases[3]
     expect(currentRelease.text()).toContain('September 2026')
     expect(currentRelease.text()).toContain('AWS Overview: active account')
     settings.lang = 'es'
     await wrapper.vm.$nextTick()
+    expect(releases[0].text()).toContain('Las listas de recursos de Kubernetes y EKS vuelven a funcionar')
     expect(currentRelease.text()).toContain('Septiembre 2026')
     expect(currentRelease.text()).toContain('Resumen de AWS: cuenta activa')
   })

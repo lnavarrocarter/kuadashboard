@@ -2,7 +2,7 @@
   "name": "kuadashboard",
   "displayName": "KUA — Know Unified Administration",
   "description": "%description%",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "publisher": "kuadashboard",
   "license": "MIT",
   "icon": "media/icon.png",

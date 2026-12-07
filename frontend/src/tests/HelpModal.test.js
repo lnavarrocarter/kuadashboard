@@ -23,11 +23,13 @@ describe('HelpModal release history', () => {
 
     await wrapper.findAll('.help-nav-item')[1].trigger('click')
     const releases = wrapper.findAll('.release-block')
-    expect(releases[0].text()).toContain('2.1.0')
-    expect(releases[0].text()).toContain('Local host agent and APM')
-    expect(releases[1].text()).toContain('2.0.0')
-    expect(releases[1].text()).toContain('Free plan limits apply from 2026-11-10')
-    const firstRelease = releases[2]
+    expect(releases[0].text()).toContain('2.1.1')
+    expect(releases[0].text()).toContain('Kubernetes and EKS resource lists work again')
+    expect(releases[1].text()).toContain('2.1.0')
+    expect(releases[1].text()).toContain('Local host agent and APM')
+    expect(releases[2].text()).toContain('2.0.0')
+    expect(releases[2].text()).toContain('Free plan limits apply from 2026-11-10')
+    const firstRelease = releases[3]
 
     expect(firstRelease.text()).toContain('1.17.0')
     expect(firstRelease.findAll('.release-summary-pill').length).toBeGreaterThan(1)
@@ -36,7 +38,7 @@ describe('HelpModal release history', () => {
 
     await firstRelease.get('.release-toggle').trigger('click')
 
-    expect(wrapper.findAll('.release-block')[2].findAll('.change-item').length).toBeGreaterThan(8)
-    expect(wrapper.findAll('.release-block')[2].get('.release-toggle').text()).toContain('fewer')
+    expect(wrapper.findAll('.release-block')[3].findAll('.change-item').length).toBeGreaterThan(8)
+    expect(wrapper.findAll('.release-block')[3].get('.release-toggle').text()).toContain('fewer')
   })
 })
