@@ -7,6 +7,10 @@ description: "What changed in each KUA release: new features, fixes and upgrade 
 
 ## Unreleased
 
+### Fixed
+
+- **Kubernetes and EKS resource lists work again:** namespaces and pods no longer fail with `Cannot read properties of undefined (reading 'map')` after upgrading to 2.1.0. The Kubernetes 2.x adapter reads the deserialized response data and preserves HTTP status codes and headers, including empty responses. Existing credentials and cluster configuration are unchanged.
+
 ## v2.1.0 (2026-12-03)
 
 ### 2.1 highlights
