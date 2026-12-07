@@ -11,9 +11,16 @@ export function localized(value, lang = 'en') {
   return value[lang] || value.en || ''
 }
 
-export const CHANGELOG_VERSION = '2.1.0'
+export const CHANGELOG_VERSION = '2.1.1'
 
 export const CHANGELOG = [
+  {
+    version: '2.1.1',
+    date: { en: 'December 2026', es: 'Diciembre 2026' },
+    items: [
+      { type: 'fix', text: { en: 'Kubernetes and EKS resource lists work again — namespaces and pods no longer fail with an undefined map error after upgrading to 2.1.0; existing credentials and cluster configuration are unchanged', es: 'Las listas de recursos de Kubernetes y EKS vuelven a funcionar — namespaces y pods ya no fallan al leer map de un valor indefinido después de actualizar a 2.1.0; no cambian las credenciales ni la configuración de los clústeres' } },
+    ],
+  },
   {
     version: '2.1.0',
     date: { en: 'December 2026', es: 'Diciembre 2026' },
