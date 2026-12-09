@@ -14,6 +14,7 @@ const stream     = require('stream');
 const WebSocket  = require('ws');
 const k8s        = require('@kubernetes/client-node');
 const { requestKubeApi } = require('./lib/kubeApiRequest');
+const { createKubeLogStream } = require('./lib/kubeLogStream');
 // Exec credential plugins (aws eks get-token…) run asynchronously instead of
 // client-node's spawnSync, which froze the whole server (lib/kubeExecCredentials.js).
 const kubeExecCredentials = require('./lib/kubeExecCredentials').getExecCredentials();
@@ -2674,9 +2675,7 @@ app.post('/api/nodes/:name/drain', async (req, res) => {
       undefined, undefined, undefined, undefined, undefined, PATCH_HEADERS);
 
     // 2. List all non-DaemonSet, non-mirror pods on the node
-    const podsRes = await core.listPodForAllNamespaces(
-      undefined, undefined, undefined, `spec.nodeName=${name}`
-    );
+    const podsRes = await core.listPodForAllNamespaces({ fieldSelector: `spec.nodeName=${name}` });
     const pods = podsRes.body.items.filter(pod => {
       const owners = pod.metadata.ownerReferences || [];
       return !owners.some(o => o.kind === 'DaemonSet')
@@ -2790,8 +2789,10 @@ app.put('/api/apply', async (req, res) => {
 wss.on('connection', (ws, request) => {
   let currentStreams = [];
   let currentReqs    = [];
+  let streamGeneration = 0;
 
   function stopStream() {
+    streamGeneration += 1;
     currentReqs.forEach(req => {
       try {
         if (typeof req.abort    === 'function') req.abort();
@@ -2811,6 +2812,7 @@ wss.on('connection', (ws, request) => {
 
     if (msg.action === 'start') {
       stopStream();
+      const generation = streamGeneration;
       const { namespace, name: pod, resourceType = 'pods', container, selectedPod } = request.consoleSession.session.target;
       const { previous, tailLines = 200 } = msg;
 
@@ -2818,6 +2820,7 @@ wss.on('connection', (ws, request) => {
         const config = request.consoleSession.authority.kubeConfig;
         const log = new k8s.Log(config);
         const pods = await resolveLogPods(resourceType, namespace, pod, config);
+        if (generation !== streamGeneration || ws.readyState !== WebSocket.OPEN) return;
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'targets', pods: pods.map(target => target.name) }));
         }
@@ -2829,24 +2832,34 @@ wss.on('connection', (ws, request) => {
           throw new Error(`No pods found for ${resourceType}/${pod}${selectedPod ? ` matching ${selectedPod}` : ''}${container ? ` with container ${container}` : ''}`);
         }
         for (const targetPod of selectedPods) {
-          const logStream = new stream.PassThrough();
-          currentStreams.push(logStream);
-          logStream.on('data', chunk => {
-            if (ws.readyState === WebSocket.OPEN)
-              ws.send(JSON.stringify({ type: 'log', pod: targetPod.name, data: redactText(chunk.toString('utf-8')) }));
-          });
-
-          const req = await log.log(
-            namespace, targetPod.name, container || null, logStream,
-            err => {
-              if (err && ws.readyState === WebSocket.OPEN)
+          const targetContainer = container || targetPod.containers[0];
+          if (!targetContainer) throw new Error(`No containers found for pod ${targetPod.name}`);
+          const logStream = createKubeLogStream({
+            onData(chunk) {
+              if (generation === streamGeneration && ws.readyState === WebSocket.OPEN)
+                ws.send(JSON.stringify({ type: 'log', pod: targetPod.name, data: redactText(chunk.toString('utf-8')) }));
+            },
+            onError(err) {
+              if (generation === streamGeneration && ws.readyState === WebSocket.OPEN)
                 ws.send(JSON.stringify({ type: 'error', data: `${targetPod.name}: ${err.message}` }));
             },
+          });
+          currentStreams.push(logStream);
+
+          const req = await log.log(
+            namespace, targetPod.name, targetContainer, logStream,
             { follow: true, tailLines, previous: !!previous }
           );
+          if (generation !== streamGeneration || ws.readyState !== WebSocket.OPEN) {
+            req.abort();
+            logStream.destroy();
+            return;
+          }
           currentReqs.push(req);
         }
       } catch (err) {
+        if (generation !== streamGeneration) return;
+        stopStream();
         if (ws.readyState === WebSocket.OPEN)
           ws.send(JSON.stringify({ type: 'error', data: err.message }));
       }
