@@ -19,6 +19,8 @@ export const CHANGELOG = [
     date: { en: 'December 2026', es: 'Diciembre 2026' },
     items: [
       { type: 'fix', text: { en: 'Kubernetes and EKS resource lists work again — namespaces and pods no longer fail with an undefined map error after upgrading to 2.1.0; existing credentials and cluster configuration are unchanged', es: 'Las listas de recursos de Kubernetes y EKS vuelven a funcionar — namespaces y pods ya no fallan al leer map de un valor indefinido después de actualizar a 2.1.0; no cambian las credenciales ni la configuración de los clústeres' } },
+      { type: 'fix', text: { en: 'Kubernetes actions and YAML details work with the new client — scale, stop, restart, cordon and uncordon preserve the required patch format; drain only evicts eligible pods on the selected node', es: 'Las acciones de Kubernetes y los detalles YAML funcionan con el cliente nuevo — escalar, detener, reiniciar, acordonar y descordonar conservan el formato de patch requerido; drenar solo desaloja los pods elegibles del nodo seleccionado' } },
+      { type: 'fix', text: { en: 'Kubernetes logs work again in the cache and live queries; streaming picks the first container when none is selected, reports disconnected streams and no longer crashes the backend when stopped or closed', es: 'Los logs de Kubernetes vuelven a funcionar en la caché y las consultas en vivo; el streaming elige el primer contenedor cuando no se selecciona uno, informa las desconexiones y deja de tumbar el backend al detenerlo o cerrarlo' } },
     ],
   },
   {

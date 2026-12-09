@@ -7,9 +7,12 @@ description: "Qué cambió en cada versión de KUA: funcionalidades nuevas, corr
 
 ## Unreleased
 
-## v2.1.1 (2026-12-07)
+## v2.1.1 (2026-12-09)
 
 ### Corregido
+
+- **Acciones de Kubernetes y detalles de recursos:** escalar, detener y reiniciar workloads y acordonar nodos conservan el tipo de patch requerido con el cliente Kubernetes 2.x. Los detalles de recursos y la edición YAML vuelven a aceptar los modelos anidados del cliente. El drenado filtra explícitamente los pods por `spec.nodeName` antes de desalojarlos, conservando las exclusiones existentes de DaemonSets y pods espejo.
+- **Logs de Kubernetes:** la caché y las consultas en vivo solicitan explícitamente timestamps con el cliente Kubernetes 2.x. El streaming selecciona el primer contenedor cuando no se especifica uno, informa las conexiones interrumpidas y deja de tumbar el backend al detenerlo o cerrarlo. Las conexiones pendientes se descartan al cambiar la sesión de logs.
 
 - **Las listas de recursos de Kubernetes y EKS vuelven a funcionar:** namespaces y pods ya no fallan con `Cannot read properties of undefined (reading 'map')` después de actualizar a 2.1.0. El adaptador de Kubernetes 2.x lee los datos deserializados de la respuesta y conserva los códigos de estado HTTP y las cabeceras, incluidas las respuestas vacías. No cambian las credenciales ni la configuración de los clústeres.
 
