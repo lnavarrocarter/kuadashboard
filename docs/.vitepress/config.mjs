@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitepress'
+import { createRequire } from 'node:module'
 import { isNoindex, SUMMARY } from './seo.mjs'
 
 const configDir = path.dirname(fileURLToPath(import.meta.url))
@@ -10,6 +11,21 @@ const docsDir = path.resolve(configDir, '..')
 // in the GitHub Pages copy (served under /kuadashboard/): one canonical site, not two competing.
 const siteUrl = (process.env.SITE_URL || 'https://kuadashboard.navarrocarter.com').replace(/\/+$/, '')
 const base = process.env.VITEPRESS_BASE || (process.env.SITE_URL ? '/' : '/kuadashboard/')
+
+// "## Unreleased" of the changelog pages is filled from the fragments in changes/ when the page
+// renders (scripts/changelog.js): pull requests add a file instead of editing the same lines.
+function unreleasedChangelog() {
+  const changelog = createRequire(import.meta.url)('../../scripts/changelog.js')
+  return {
+    name: 'kua-unreleased-changelog',
+    enforce: 'pre',
+    transform(code, id) {
+      const file = id.split('?')[0].replace(/\\/g, '/')
+      if (!/\/docs\/(es\/)?changelog\.md$/.test(file)) return null
+      return changelog.withUnreleased(code, changelog.readFragments(), file.endsWith('/es/changelog.md') ? 'es' : 'en')
+    },
+  }
+}
 
 function pageRoute(page) {
   const normalized = page.replace(/\\/g, '/')
@@ -286,6 +302,7 @@ export default defineConfig({
   description: 'KUA is an open source Kubernetes and multi-cloud dashboard for AWS, GCP, Vercel, Helm, logs and infrastructure operations.',
   base,
   ignoreDeadLinks: true,
+  vite: { plugins: [unreleasedChangelog()] },
 
   head: [
     ['meta', { name: 'author', content: 'KuaDashboard' }],

@@ -88,7 +88,7 @@ An agent can change a KUA Application in two steps, and only while you allow it:
 | `view.link` / `view.unlink` | `projectId` | delete the view |
 | `scopes.add` / `scopes.remove` | `provider`, `scopeId`, `location` (or `scopeKey` to remove); removing warns how many resources lose collection | |
 | `resource.update` | `resourceId`, `enabled`, `name`, `service`, `logGroup`; enabling shows its collection cost | |
-| `thresholds.update` | `thresholds` (error rate, duration, load balancer 5xx and latency, ready pods, restarts, recurring signatures) | |
+| `thresholds.update` | `thresholds` (error rate, duration, load balancer and Cloud Run 5xx and latency, ready pods, restarts, recurring signatures) | |
 | `collection.update` | `pollingEnabled`: on schedules collection every 30 minutes; the preview shows the calls and estimated USD per run and per month | collect before you approve |
 | `collection.run` | none: collects once now; the preview shows the cost of one run | |
 | `recommendations.dismiss` | `identityKeys[]` from `recommend_application_resources` | |

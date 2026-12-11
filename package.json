@@ -198,10 +198,31 @@
     "linux": {
       "target": [
         "AppImage",
-        "deb"
+        "deb",
+        "pacman"
       ],
       "icon": "assets/icon.png",
       "category": "Development"
+    },
+    "pacman": {
+      "depends": [
+        "alsa-lib",
+        "at-spi2-core",
+        "gtk3",
+        "libnotify",
+        "libsecret",
+        "libxss",
+        "libxtst",
+        "nss",
+        "util-linux-libs",
+        "xdg-utils"
+      ],
+      "fpm": [
+        "--after-upgrade",
+        "scripts/pacman-after-upgrade.sh",
+        "--description",
+        "Local dashboard for Kubernetes, AWS, GCP and Vercel"
+      ]
     },
     "nsis": {
       "oneClick": true,

@@ -7,10 +7,7 @@ description: "Qué cambió en cada versión de KUA: funcionalidades nuevas, corr
 
 ## Unreleased
 
-### Agregado
-
-- **KUApps cachea los logs de los recursos adjuntos (#356):** al adjuntar recursos desde el buscador de recursos, o con `resources.attach` desde un agente, sus logs pueden empezar a cachearse: Lambda, Cloud Run y Functions de GCP, Vercel y workloads de Kubernetes. Una casilla, marcada por defecto, muestra cuántos grupos de logs, la primera carga (últimas 24 horas) y el costo antes de adjuntar. Pro y Team además los actualizan con el intervalo mínimo del plan; Free los carga una vez. La primera carga corre como tarea en el gestor de tareas, con su costo. Quitar el recurso o borrar la aplicación detiene la actualización, salvo que otra aplicación use el mismo grupo. Con la caché llena no se activa nada. El formulario de nueva aplicación guarda si la aplicación cachea logs. La caché de logs por recurso de una aplicación ahora también cubre CloudWatch y Kubernetes.
-- **KUApps sabe dónde registran logs más recursos (#357):** al empezar a cachear, KUA lee de la configuración de cada recurso AWS dónde escribe sus logs, con lecturas sin costo. Se cubren Lambda (su propio grupo), ECS (el grupo `awslogs` de la task definition y Container Insights para clusters), Step Functions, API Gateway (logs de acceso y de ejecución), EventBridge (reglas que envían a CloudWatch Logs), RDS (logs exportados), EKS (plano de control) y EC2 (grupos con el id de la instancia). Las instancias de GCE y los clusters de GKE se leen de Cloud Logging. Lo leído queda guardado en el recurso; un recurso sin logs dice "logging not enabled" y uno que KUA no puede leer queda "no evaluado" sin afectar al resto. La vista de CloudWatch Logs también vincula grupos con aplicaciones que usan alcances.
+<!-- @unreleased -->
 
 ## v2.1.1 (2026-12-09)
 

@@ -33,6 +33,29 @@ describe('KUApps navigation', () => {
     }))
   })
 
+  it('has a GitHub tab only while its plugin is on, and it leads to the sync settings', async () => {
+    const plugin = active => ({ plugins: [{ manifest: { id: 'github.cicd' }, active }] })
+    for (const active of [false, true]) {
+      global.fetch = vi.fn(url => Promise.resolve({
+        ok: true, headers: { get: () => 'application/json' },
+        json: () => Promise.resolve(String(url).endsWith('/api/plugins') ? plugin(active)
+          : String(url).includes('/github/delivery') ? { enabled: false, repositories: [] }
+            : [{ id: 'app-a', name: 'Orders', provider: 'generic', profileId: 'local' }]),
+      }))
+      const wrapper = mount(KUAppsView, { props: { activeView: 'architecture', applicationId: 'app-a' }, global: { stubs: { ArchitectureView: true, ApmObservabilityView: true, KUAppSync: true } } })
+      await flushPromises()
+      expect(wrapper.find('[data-tab="github"]').exists()).toBe(active)
+      if (active) {
+        await wrapper.get('[data-tab="github"]').trigger('click')
+        await flushPromises()
+        await wrapper.get('[data-test="delivery-configure"]').trigger('click')
+        await flushPromises()
+        expect(wrapper.find('[data-test="github-cicd"]').exists()).toBe(true)
+      }
+      wrapper.unmount()
+    }
+  })
+
   it('opens on Overview and keeps Map, Signals and Review in one workspace', async () => {
     const wrapper = mount(KUAppsView, {
       props: { activeView: 'architecture', applicationId: 'app-a' },
