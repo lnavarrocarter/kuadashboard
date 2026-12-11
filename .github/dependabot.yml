@@ -1,10 +1,26 @@
 version: 2
 updates:
   - package-ecosystem: npm
-    directories: ["/", "/frontend", "/vscode", "/docs", "/mcpb"]
+    directories: ["/", "/vscode", "/docs", "/mcpb"]
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      npm-compatible:
+        update-types: [minor, patch]
+  # The frontend stays on OpenTelemetry 2.x: @opentelemetry/sdk-trace-web has no 3.x release, and
+  # 3.x packages need @opentelemetry/api 1.10, which it does not accept. Moving to
+  # @opentelemetry/browser-sdk is a migration of its own, not a version bump.
+  - package-ecosystem: npm
+    directory: "/frontend"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "@opentelemetry/*"
     groups:
       npm-security:
         applies-to: security-updates
