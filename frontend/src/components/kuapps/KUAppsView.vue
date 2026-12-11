@@ -330,6 +330,9 @@
           <section v-else-if="workspaceView === 'dependencies'" class="kuapps-dependencies-workspace">
             <KUAppDependencies :key="`dependencies:${selectedApplicationId}`" :application-id="selectedApplicationId" />
           </section>
+          <section v-else-if="workspaceView === 'github'" class="kuapps-dependencies-workspace">
+            <KUAppGithubDelivery v-if="githubPluginActive" :key="`github:${selectedApplicationId}`" :application-id="selectedApplicationId" @configure="openGithubSettings" />
+          </section>
           <section v-else-if="workspaceView === 'review'" class="kuapps-review-workspace">
             <header class="kuapps-section-heading">
               <div><span class="kuapps-kicker">{{ t('kuapps.workspace') }}</span><h3>{{ t('kuapps.review.title') }}</h3><small>{{ t('kuapps.review.hint') }}</small></div>
@@ -555,6 +558,7 @@ import KUAppSignals from './KUAppSignals.vue'
 import KUAppMissingResources from './KUAppMissingResources.vue'
 import { isAborted, taskCoordinatorFor } from '../../lib/taskCoordinator'
 import KUAppGithubCicd from './KUAppGithubCicd.vue'
+import KUAppGithubDelivery from './KUAppGithubDelivery.vue'
 import KUAppDependencies from './KUAppDependencies.vue'
 import KUAppResourceInspector from './KUAppResourceInspector.vue'
 import KUAppPossibleDuplicates from './KUAppPossibleDuplicates.vue'
@@ -624,7 +628,7 @@ const applicationLimit = computed(() => currentPlan.value?.limits?.kuaApps ?? nu
 const atApplicationLimit = computed(() => applicationLimit.value != null && applications.value.length >= applicationLimit.value)
 // Overview first: it says how the application is and what is waiting for a decision.
 // The tab also travels in the URL next to ?app= (#152), so a reload or a link opens the same tab.
-const WORKSPACE_TABS = new Set(['overview', 'resources', 'map', 'signals', 'dependencies', 'review', 'settings'])
+const WORKSPACE_TABS = new Set(['overview', 'resources', 'map', 'signals', 'dependencies', 'github', 'review', 'settings'])
 function readUrlWorkspaceTab() {
   try { return new URLSearchParams(globalThis.location?.search || '').get('tab') || '' } catch { return '' }
 }
@@ -649,15 +653,18 @@ const registryError = ref('')
 const syncResourceRemovalId = ref('')
 const selectedResourceId = ref('')
 const selectedCanvasResource = ref(null)
-const workspaceViews = [
+// GitHub has a tab only while its plugin is on.
+const githubPluginActive = ref(false)
+const workspaceViews = computed(() => [
   { id: 'overview', label: 'kuapps.overview', icon: 'layout-dashboard' },
   { id: 'resources', label: 'kuapps.resources', icon: 'boxes' },
   { id: 'map', label: 'kuapps.map.title', icon: 'network' },
   { id: 'signals', label: 'kuapps.signals', icon: 'square-activity' },
   { id: 'dependencies', label: 'kuapps.dependencies.title', icon: 'waypoints' },
+  ...(githubPluginActive.value ? [{ id: 'github', label: 'kuapps.githubTab.tab', icon: 'git-pull-request-arrow' }] : []),
   { id: 'review', label: 'kuapps.review.title', icon: 'list-checks' },
   { id: 'settings', label: 'kuapps.settings', icon: 'settings' },
-]
+])
 const scopeWarnings = computed(() => (selectedApplicationDetail.value?.warnings || []).filter(warning => warning.scopeKey))
 const suggestedRelationships = computed(() => applicationRegistry.value.relationships.filter(relationship => relationship.status === 'suggested'))
 // What the Review tab holds: relationships to decide and scopes without a usable profile.
@@ -1066,7 +1073,7 @@ function onWorkspaceTabKeydown(event) {
   if (!keys.includes(event.key)) return
   event.preventDefault()
   const nav = event.currentTarget?.parentElement
-  const ids = workspaceViews.map(item => item.id)
+  const ids = workspaceViews.value.map(item => item.id)
   const current = ids.indexOf(workspaceView.value)
   const next = event.key === 'Home' ? 0 : event.key === 'End' ? ids.length - 1
     : (current + (event.key === 'ArrowRight' ? 1 : -1) + ids.length) % ids.length
@@ -1455,9 +1462,14 @@ watch(() => props.activeView, value => {
 })
 watch(() => [selectedApplication.value?.id, advisorProfileId.value], () => { productAdvisor.value = null; loadProductAdvisor() }, { immediate: true })
 watch(() => [props.activeView, props.observabilityProvider], () => nextTick(() => createIcons({ icons })))
-const githubPluginActive = ref(false)
+function openGithubSettings() {
+  settingsSection.value = 'sources'
+  workspaceView.value = 'settings'
+}
 async function loadPlugins() {
   try { githubPluginActive.value = ((await api('GET', '/api/plugins'))?.plugins || []).some(plugin => plugin.manifest.id === 'github.cicd' && plugin.active) } catch { githubPluginActive.value = false }
+  if (!githubPluginActive.value && workspaceView.value === 'github') workspaceView.value = 'overview'
+  nextTick(() => createIcons({ icons }))
 }
 watch(settingsSection, section => { if (section === 'sources') loadPlugins() })
 onMounted(async () => {

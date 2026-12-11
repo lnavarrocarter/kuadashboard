@@ -47,7 +47,11 @@ describe('KUApp GitHub sync option', () => {
     await flushPromises()
     await wrapper.get('[data-test="github-suggest-acme/api"]').trigger('click')
     await flushPromises()
-    expect(state).toEqual({ enabled: true, repositories: ['acme/api'] })
+    expect(state).toEqual({ enabled: true, repositories: ['acme/api'], days: 7 })
+    await wrapper.get('[data-test="github-days"]').setValue('30')
+    await flushPromises()
+    expect(state.days).toBe(30)
+    expect(wrapper.find('[data-test="github-days"] option[value="90"]').exists()).toBe(false)
     expect(wrapper.get('[data-test="github-selected"]').text()).toContain('acme/api')
 
     await wrapper.get('[data-test="github-browse"]').trigger('click')
