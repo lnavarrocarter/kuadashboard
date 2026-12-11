@@ -1249,6 +1249,63 @@
       "cost": null,
       "destructive": false,
       "audit": true
+    },
+    "log-cache.resolve-sources": {
+      "summary": "Read again where the logs of an AWS resource go",
+      "routes": [
+        "POST /api/observability/:provider/applications/:applicationId/log-cache/sources"
+      ],
+      "kind": "cloud-read",
+      "stores": [
+        "apm-db"
+      ],
+      "derives": [],
+      "revision": "none",
+      "invalidates": [
+        "overview"
+      ],
+      "batchable": false,
+      "cost": null,
+      "destructive": false,
+      "audit": false
+    },
+    "application.logs-estimate": {
+      "summary": "Estimate caching the logs of an application's resources",
+      "routes": [
+        "POST /api/kua-apps/applications/:applicationId/logs/estimate"
+      ],
+      "kind": "read",
+      "stores": [],
+      "derives": [],
+      "revision": "none",
+      "invalidates": [],
+      "batchable": false,
+      "cost": null,
+      "destructive": false,
+      "audit": false
+    },
+    "application.logs-cache": {
+      "summary": "Cache the logs of an application's resources",
+      "routes": [
+        "POST /api/kua-apps/applications/:applicationId/logs/cache"
+      ],
+      "kind": "cloud-read",
+      "stores": [
+        "log-cache",
+        "apm-db"
+      ],
+      "derives": [],
+      "revision": "none",
+      "invalidates": [
+        "overview"
+      ],
+      "batchable": false,
+      "cost": {
+        "api": "CloudWatch Logs FilterLogEvents; Kubernetes, GCP Cloud Logging and Vercel log reads",
+        "note": "First load of each log group (last 24 hours, up to 10 FilterLogEvents pages per CloudWatch group) and, on Pro and Team, automatic refresh (#358). FilterLogEvents has no request charge; data transfer out costs USD 0.09/GB after 100 GB free per month. Free control-plane reads find where AWS resources log."
+      },
+      "destructive": false,
+      "audit": true
     }
   }
 }

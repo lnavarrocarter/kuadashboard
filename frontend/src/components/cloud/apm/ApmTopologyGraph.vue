@@ -32,6 +32,8 @@
             <details v-if="finding.resourceIds?.length" :class="['finding', 'finding-detail', finding.severity]" :data-test="`finding-${finding.code}`">
               <summary>{{ t(`apm.analysis.${finding.code}`, { count: finding.resourceIds.length }) }}</summary>
               <p v-if="nextStep(finding.code)" class="finding-next">{{ nextStep(finding.code) }}</p>
+              <!-- Logs not cached: cache them from here, with the cost first (#358). -->
+              <KUAppCacheLogsAction v-if="finding.code === 'logs_not_cached' && applicationId" :application-id="applicationId" :resource-ids="finding.resourceIds" @started="$emit('logs-cached', $event)" />
               <ul class="finding-resources">
                 <li v-for="name in findingNames(finding).shown" :key="name">{{ name }}</li>
                 <li v-if="findingNames(finding).more" class="finding-more">{{ t('apm.analysis.more', { n: findingNames(finding).more }) }}</li>
@@ -186,6 +188,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, watch } from 'vue'
+import KUAppCacheLogsAction from '../../kuapps/KUAppCacheLogsAction.vue'
 import { createIcons, icons } from 'lucide'
 import { useI18n } from '../../../composables/useI18n'
 import { apmResourceIcon, apmResourceLabel, apmResourceLocation } from './resourcePresentation'
@@ -200,9 +203,11 @@ const props = defineProps({
   reviewOnly: { type: Boolean, default: false },
   // In Review: 'decisions' (suggestions and references to add) or 'findings' (structure); '' both.
   reviewPart: { type: String, default: '' },
+  // The KUA Application: findings can act on it (the logs not cached finding caches them, #358).
+  applicationId: { type: String, default: '' },
 })
 
-defineEmits(['select', 'confirm-dependency', 'confirm-all-dependencies', 'analyze-cloud', 'add-cloud-resource', 'open-lambda-logs', 'open-kubernetes-logs', 'explain'])
+defineEmits(['select', 'confirm-dependency', 'confirm-all-dependencies', 'analyze-cloud', 'add-cloud-resource', 'open-lambda-logs', 'open-kubernetes-logs', 'explain', 'logs-cached'])
 
 function analyzedAtLabel(value) {
   const date = new Date(value)

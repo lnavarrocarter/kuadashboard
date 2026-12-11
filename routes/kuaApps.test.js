@@ -615,6 +615,32 @@ test('the UI estimates the logs of the resources it attaches and starts caching 
   }
 });
 
+test('an application caches the logs of its own resources, all or some of them, after an estimate (#358)', async () => {
+  const { setApplicationLogCache } = require('../lib/kua/applicationLogCache');
+  const calls = [];
+  setApplicationLogCache({
+    cachesLogs: () => true,
+    estimate: (_application, resources) => { calls.push(['estimate', resources.map(item => item.name)]); return { groups: resources.length, toResolve: 0 }; },
+    activate: (_application, resources, { actor }) => { calls.push(['activate', resources.map(item => item.name), actor]); return { status: 'started', groups: resources.length, toResolve: 0 }; },
+    release() {},
+  });
+  const subject = await fixture();
+  try {
+    const application = subject.apmDatabase.createApplication({ name: 'Orders' });
+    const arn = name => `arn:aws:lambda:us-east-1:111111111111:function:${name}`;
+    const api = subject.apmDatabase.addResource(application.id, { provider: 'aws', type: 'lambda', key: arn('api'), arn: arn('api'), scopeId: '111111111111', location: 'us-east-1', name: 'api' });
+    subject.apmDatabase.addResource(application.id, { provider: 'aws', type: 'lambda', key: arn('worker'), arn: arn('worker'), scopeId: '111111111111', location: 'us-east-1', name: 'worker' });
+    assert.equal((await subject.request(`/applications/${application.id}/logs/estimate`, { method: 'POST', body: {} })).body.groups, 2);
+    const started = await subject.request(`/applications/${application.id}/logs/cache`, { method: 'POST', body: { resourceIds: [api.id] } });
+    assert.equal(started.body.status, 'started');
+    assert.deepEqual(calls, [['estimate', ['api', 'worker']], ['activate', ['api'], 'ui']]);
+    assert.equal((await subject.request('/applications/missing/logs/estimate', { method: 'POST', body: {} })).status, 404);
+  } finally {
+    setApplicationLogCache(null);
+    await subject.close();
+  }
+});
+
 test('syncing now and refreshing the team space are audited (#329)', async () => {
   const database = new ArchitectureDatabase({ filePath: ':memory:' });
   const apmDatabase = new ApmDatabase({ filePath: ':memory:' });

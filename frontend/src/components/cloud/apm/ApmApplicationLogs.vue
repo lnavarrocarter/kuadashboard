@@ -44,7 +44,8 @@
       <div class="logs-resource-header">
         <div><strong>{{ selectedResource.name }}</strong><small>{{ resourceLabel(selectedResource) }}</small></div>
         <span class="logs-source-badge">{{ sourceLabel }}</span>
-        <button v-if="isKubernetes(selectedResource)" class="btn sm" @click="$emit('open-kubernetes-logs', selectedResource)">
+        <span v-if="fromCache" class="logs-source-badge" data-test="logs-from-cache">{{ t('apmLogs.fromCache') }}</span>
+        <button v-if="isKubernetes(selectedResource) && !fromCache" class="btn sm" @click="$emit('open-kubernetes-logs', selectedResource)">
           <i data-lucide="external-link"></i> {{ t('apmLogs.openKubernetes') }}
         </button>
         <button v-if="isVercel(selectedResource) && latestDeployment" class="btn sm" @click="vercelLogsOpen = true">
@@ -57,12 +58,22 @@
         <i data-lucide="shield-alert"></i>
         <span><strong>{{ t('apmLogs.redacted', { n: redaction.secrets }) }}</strong> {{ t('apmLogs.redactedHint') }}</span>
       </p>
-      <div v-if="cacheableSelected" class="logs-cache-tools">
-        <span v-if="cachedGroup?.cache" class="text-dim">{{ t('apmLogs.cacheEnabled', { n: cachedGroup.cache.events || 0 }) }}</span>
-        <button v-if="!cachedGroup?.cache" class="btn sm" :disabled="cacheLoading || cacheBusy" @click="prepareCache">
+      <div v-if="cacheableSelected" class="logs-cache-tools" data-test="logs-cache-state">
+        <!-- The cache state of the resource (#358): cached, why it has no logs, or that it can be read. -->
+        <span v-if="cachedGroup?.cache" class="text-dim">
+          {{ t('apmLogs.cacheEnabled', { n: cachedEvents }) }}
+          <template v-if="cachedGroup.cache.coverageFrom"> · {{ t('apmLogs.cacheWindow', { from: formatTimestamp(cachedGroup.cache.coverageFrom) }) }}</template>
+          <template v-if="cachedGroup.cache.lastSyncAt"> · {{ t('apmLogs.cacheUpdated', { at: formatTimestamp(cachedGroup.cache.lastSyncAt) }) }}</template>
+        </span>
+        <small v-if="cachedGroup?.cache?.lastError" class="alert-error">{{ t('apmLogs.cacheLastError', { error: cachedGroup.cache.lastError }) }}</small>
+        <span v-if="!cachedGroup && sourceNote" class="text-dim" data-test="logs-source-note">{{ sourceNote }}</span>
+        <button v-if="!cacheStatus?.groups?.length && cacheStatus?.resolvable" class="btn sm" :disabled="cacheBusy" data-test="logs-find-source" @click="findSource">
+          <i data-lucide="search"></i> {{ t('apmLogs.findSource') }}
+        </button>
+        <button v-if="!cachedGroup?.cache && cacheStatus?.groups?.length" class="btn sm" :disabled="cacheLoading || cacheBusy" @click="prepareCache">
           <i data-lucide="database"></i> {{ t('apmLogs.cacheEnable') }}
         </button>
-        <template v-else>
+        <template v-if="cachedGroup?.cache">
           <LogRefreshControl
             :endpoint="cacheEndpoint" :resource-id="selectedResource.id" :provider="cacheProvider"
             :profile-id="profileId" :minutes="cachedGroup.cache.refreshMinutes" :last-sync-at="cachedGroup.cache.lastSyncAt"
@@ -109,6 +120,7 @@
     <BaseModal :show="estimateOpen" @close="estimateOpen = false">
       <template #title>{{ t('apmLogs.cacheEstimateTitle') }}</template>
       <p>{{ t('apmLogs.cacheEstimate', { n: estimate?.estimatedRequestsPerSync || 0 }) }}</p>
+      <p v-if="estimate?.cost?.transferUsdPerGb">{{ t('apmLogs.cacheAwsCost') }}</p>
       <p v-if="cacheProvider === 'gcp'">{{ t('apmLogs.cacheGcpQuota') }}</p>
       <p v-if="cacheProvider === 'vercel'">{{ t('apmLogs.cacheVercelQuota') }}</p>
       <p>{{ t('apmLogs.cacheProtection') }}</p>
@@ -140,7 +152,7 @@ const props = defineProps({
   // The Observability view picks the resource itself: no resource tabs here.
   hideResourceTabs: { type: Boolean, default: false },
 })
-const emit = defineEmits(['open-kubernetes-logs', 'cache-updated'])
+const emit = defineEmits(['open-kubernetes-logs', 'cache-updated', 'sources-updated'])
 
 const { apiFetch } = useApi()
 const { t } = useI18n()
@@ -159,6 +171,8 @@ const cacheBusy = ref(false)
 const cacheError = ref('')
 const estimate = ref(null)
 const estimateOpen = ref(false)
+const cacheStatus = ref(null)
+const fromCache = ref(false)
 
 const sourceLabel = computed(() => {
   const provider = resourceProvider(selectedResource.value)
@@ -172,7 +186,7 @@ const sourceLabel = computed(() => {
 // Resources with logs, grouped by type and in name order, so the list reads the same every time.
 const loggableResources = computed(() => props.resources
   .filter(resource => (resource.capabilities ? resource.capabilities.logs : isKubernetes(resource) || isVercel(resource) ||
-    ['lambda', 'ecs', 'eventbridge', 'gcp-cloud-run', 'gcp-function'].includes(resource.type)))
+    ['lambda', 'ecs', 'eventbridge', 'stepfunctions', 'apigateway', 'rds', 'eks', 'ec2', 'gcp-cloud-run', 'gcp-function', 'gcp-compute-instance', 'gcp-gke'].includes(resource.type)))
   .slice()
   .sort((a, b) => String(a.type).localeCompare(String(b.type)) || String(a.name).localeCompare(String(b.name), undefined, { sensitivity: 'base', numeric: true })))
 
@@ -181,9 +195,17 @@ const loggableResources = computed(() => props.resources
 const requestFor = resource => ({ headers: { 'X-Profile-Id': resource.access?.profileId || props.profileId } })
 const regionParam = resource => (resource.access?.region ? `&region=${encodeURIComponent(resource.access.region)}` : '')
 const cacheProvider = computed(() => resourceProvider(selectedResource.value))
-const cacheableSelected = computed(() => ['gcp-cloud-run', 'gcp-function', 'vercel-project'].includes(selectedResource.value?.type))
+// Every resource with logs shows its cache state (#358), for every provider.
+const cacheableSelected = computed(() => !!selectedResource.value && !!props.application?.id && !selectedResource.value.access?.error)
+const cachedEvents = computed(() => (cacheStatus.value?.groups || []).reduce((sum, group) => sum + (group.cache?.events || 0), 0))
+const sourceNote = computed(() => {
+  const sources = cacheStatus.value?.sources
+  if (sources && sources.status !== 'resolved') return t(`apmLogs.sources.${sources.status}`, { reason: sources.reason || '' })
+  if (cacheStatus.value && !cacheStatus.value.groups?.length && !cacheStatus.value.resolvable) return t('apmLogs.sources.none')
+  return ''
+})
 const cacheEndpoint = computed(() => `/api/observability/${encodeURIComponent(props.provider)}/applications/${encodeURIComponent(props.application?.id || '')}/log-cache`)
-const cacheRequestsPerSync = computed(() => cacheProvider.value === 'gcp' ? 5 : 2)
+const cacheRequestsPerSync = computed(() => cacheProvider.value === 'gcp' ? 5 : cacheProvider.value === 'vercel' ? 2 : 10)
 
 function isKubernetes(resource) { return resource?.provider === 'kubernetes' || resource?.type === 'kubernetes' }
 function isVercel(resource) { return resource?.provider === 'vercel' || resource?.type === 'vercel-project' }
@@ -208,14 +230,36 @@ function resourceValue(resource, key, fallback = '') {
   return resource.metadata?.[key] || resource[key] || fallback
 }
 
+// The cache state first: with cached logs the tab reads them and makes no cloud call (#358).
+async function refreshResource() {
+  await loadCacheStatus()
+  await loadLogs()
+}
+
 function selectResource(resource) {
   selectedResource.value = resource
-  loadLogs()
-  loadCacheStatus()
+  refreshResource()
+}
+
+async function loadCachedLogs(resource) {
+  const query = new URLSearchParams({ resourceId: resource.id, from: String(Date.now() - hours.value * 60 * 60 * 1000), limit: '300' })
+  const data = await apiFetch(`${cacheEndpoint.value}/events?${query}`, cacheRequestOptions())
+  entries.value = (data?.events || []).map(event => ({ ...event, severity: severityOf(event.message) }))
+  fromCache.value = true
+  if (!entries.value.length) message.value = t('apmLogs.cacheEmptyRange')
+}
+
+function severityOf(text) {
+  const match = /\b(CRITICAL|FATAL|ERROR|WARN(?:ING)?|INFO|DEBUG)\b/i.exec(String(text || ''))
+  if (!match) return 'DEFAULT'
+  const level = match[1].toUpperCase()
+  return level === 'WARN' ? 'WARNING' : level === 'FATAL' ? 'CRITICAL' : level
 }
 
 async function loadLogs() {
-  if (!selectedResource.value || isKubernetes(selectedResource.value)) {
+  fromCache.value = false
+  const cached = (cacheStatus.value?.groups || []).some(group => group.cache)
+  if (!selectedResource.value || (isKubernetes(selectedResource.value) && !cached)) {
     entries.value = []
     message.value = isKubernetes(selectedResource.value) ? t('apmLogs.useKubernetesViewer') : ''
     return
@@ -228,6 +272,10 @@ async function loadLogs() {
   latestDeployment.value = null
   try {
     const resource = selectedResource.value
+    if (cached && !resource.access?.error) {
+      await loadCachedLogs(resource)
+      return
+    }
     // No verified profile of this computer reaches the resource's scope: say so instead of failing.
     if (resource.access?.error) {
       message.value = t('apmLogs.noAccess')
@@ -243,6 +291,10 @@ async function loadLogs() {
       } else if (resource.type === 'ecs') {
         const cluster = resourceValue(resource, 'cluster', resource.service || 'default')
         data = await apiFetch(`/api/cloud/aws/logs/ecs/${encodeURIComponent(cluster)}/${encodeURIComponent(resource.name)}?minutes=${minutes}&limit=${limit}${regionParam(resource)}`, requestFor(resource))
+      } else if (resource.type !== 'eventbridge') {
+        // Step Functions, API Gateway, RDS, EKS and EC2 are read from the cache only (#358).
+        message.value = t('apmLogs.cacheToRead')
+        return
       } else {
         const bus = resourceValue(resource, 'bus', 'default')
         data = await apiFetch(`/api/cloud/aws/logs/eventbridge?bus=${encodeURIComponent(bus)}&rule=${encodeURIComponent(resource.name)}&minutes=${minutes}${regionParam(resource)}`, requestFor(resource))
@@ -252,6 +304,10 @@ async function loadLogs() {
       message.value = data?.message || (data?.logGroupName ? data.logGroupName : '')
     } else if (provider === 'gcp') {
       const location = resourceRegion(resource)
+      if (!['gcp-cloud-run', 'gcp-function'].includes(resource.type)) {
+        message.value = t('apmLogs.cacheToRead')
+        return
+      }
       if (resource.type === 'gcp-cloud-run') {
         data = await apiFetch(`/api/cloud/gcp/cloudrun/${encodeURIComponent(location)}/${encodeURIComponent(resource.name)}/logs?hours=${hours.value}&limit=${limit}`, requestFor(resource))
       } else {
@@ -278,20 +334,22 @@ async function loadLogs() {
 function cacheRequestOptions(method = 'GET', body) {
   return {
     method,
-    headers: { 'X-Profile-Id': props.profileId, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    headers: { 'X-Profile-Id': selectedResource.value?.access?.profileId || props.profileId, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   }
 }
 
 async function loadCacheStatus() {
   cachedGroup.value = null
+  cacheStatus.value = null
   cacheError.value = ''
   if (!cacheableSelected.value || !selectedResource.value || !props.application?.id) return
   cacheLoading.value = true
   try {
     const query = new URLSearchParams({ resourceId: selectedResource.value.id })
     const data = await apiFetch(`${cacheEndpoint.value}?${query}`, cacheRequestOptions())
-    cachedGroup.value = data?.groups?.[0] || null
+    cacheStatus.value = data || null
+    cachedGroup.value = data?.groups?.find(group => group.cache) || null
   } catch (requestError) {
     cacheError.value = requestError.message
   } finally {
@@ -314,6 +372,21 @@ async function prepareCache() {
   }
 }
 
+// Reads where an AWS resource logs from its configuration (free reads), then shows what it found.
+async function findSource() {
+  cacheBusy.value = true
+  cacheError.value = ''
+  try {
+    await apiFetch(`${cacheEndpoint.value}/sources`, cacheRequestOptions('POST', { resourceId: selectedResource.value.id }))
+    emit('sources-updated', selectedResource.value.id)
+    await loadCacheStatus()
+  } catch (requestError) {
+    cacheError.value = requestError.message
+  } finally {
+    cacheBusy.value = false
+  }
+}
+
 async function enableCache() {
   await syncCache({ closeEstimate: true })
 }
@@ -327,7 +400,7 @@ async function syncCache({ closeEstimate = false } = {}) {
       historyHours: cacheProvider.value === 'vercel' ? 0 : Number(hours.value),
     }))
     if (closeEstimate) estimateOpen.value = false
-    await loadCacheStatus()
+    await refreshResource()
     emit('cache-updated')
   } catch (requestError) {
     cacheError.value = requestError.message
@@ -342,7 +415,7 @@ async function disableCache() {
   try {
     const query = new URLSearchParams({ resourceId: selectedResource.value.id })
     await apiFetch(`${cacheEndpoint.value}?${query}`, cacheRequestOptions('DELETE'))
-    cachedGroup.value = null
+    await refreshResource()
     emit('cache-updated')
   } catch (requestError) {
     cacheError.value = requestError.message
@@ -363,15 +436,13 @@ function formatTimestamp(value) {
 watch(() => props.resources.map(resource => resource.id).join('|'), () => {
   const current = selectedResource.value && loggableResources.value.find(resource => resource.id === selectedResource.value.id)
   selectedResource.value = current || loggableResources.value[0] || null
-  loadLogs()
-  loadCacheStatus()
+  refreshResource()
 })
-watch(() => props.profileId, loadLogs)
+watch(() => props.profileId, refreshResource)
 watch(hours, loadLogs)
 onMounted(() => {
   selectedResource.value = loggableResources.value[0] || null
-  loadLogs()
-  loadCacheStatus()
+  refreshResource()
 })
 </script>
 

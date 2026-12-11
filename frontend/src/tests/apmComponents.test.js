@@ -409,6 +409,8 @@ describe('Application provider logs', () => {
 
   it('loads AWS resource logs from CloudWatch in the selected Application context', async () => {
     global.fetch = vi.fn((url) => {
+      // Not cached: the cache state says so, and the tab reads CloudWatch (#358).
+      if (url.includes('/log-cache?')) return response({ groups: [{ logGroup: '/aws/lambda/orders-worker', cache: null }] })
       expect(url).toContain('/api/cloud/aws/logs/lambda/orders-worker')
       return response({ events: [{ timestamp: '2026-08-04T12:00:00Z', message: 'ok', logStreamName: 'stream' }] })
     })
@@ -429,6 +431,46 @@ describe('Application provider logs', () => {
       expect.stringContaining('/api/cloud/aws/logs/lambda/orders-worker'),
       expect.objectContaining({ headers: { 'X-Profile-Id': 'aws:dev' } }),
     )
+    wrapper.unmount()
+  })
+
+  it('reads cached logs from the cache without calling the cloud, and says it (#358)', async () => {
+    global.fetch = vi.fn((url) => {
+      if (url.includes('/log-cache?')) return response({ groups: [{ logGroup: '/aws/lambda/orders-worker', provider: 'aws', cache: { events: 2, refreshMinutes: null, lastSyncAt: '2026-12-11T10:00:00Z', coverageFrom: '2026-12-10T10:00:00Z' } }] })
+      if (url.includes('/log-cache/events?')) return response({ cached: true, events: [{ timestamp: 1765447200000, message: 'ERROR payment declined', logGroup: '/aws/lambda/orders-worker' }] })
+      if (url === '/api/system/plan') return response({ features: { logAutoRefresh: false }, limits: { logRefreshMinMinutes: null }, refreshChoices: [] })
+      throw new Error(`Unexpected URL: ${url}`)
+    })
+    const wrapper = mount(ApmApplicationLogs, {
+      props: { provider: 'aws', profileId: 'aws:dev', application: { id: 'app-orders' }, resources: [{ id: 'lambda-1', type: 'lambda', provider: 'aws', name: 'orders-worker' }] },
+      global: { stubs: { teleport: true } },
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-test="logs-from-cache"]').text()).toBe('From the cache')
+    expect(wrapper.get('[data-test="logs-cache-state"]').text()).toContain('Local cache enabled · 2 events')
+    expect(wrapper.text()).toContain('ERROR payment declined')
+    expect(wrapper.get('.log-severity').text()).toBe('ERROR')
+    expect(global.fetch.mock.calls.some(([url]) => url.includes('/api/cloud/'))).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('says why a resource has no logs and finds where it logs on request (#358)', async () => {
+    let resolved = false
+    global.fetch = vi.fn((url, options = {}) => {
+      if (url.includes('/log-cache?')) return response({ groups: [], resolvable: true, sources: resolved ? { status: 'not_enabled', groups: [], reason: 'Logging is OFF for this state machine' } : null })
+      if (url.endsWith('/log-cache/sources') && options.method === 'POST') { resolved = true; return response({ sources: { status: 'not_enabled' } }) }
+      throw new Error(`Unexpected URL: ${url}`)
+    })
+    const wrapper = mount(ApmApplicationLogs, {
+      props: { provider: 'aws', profileId: 'aws:dev', application: { id: 'app-orders' }, resources: [{ id: 'sfn-1', type: 'stepfunctions', provider: 'aws', name: 'orders' }] },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('These logs are read from the local cache')
+    await wrapper.get('[data-test="logs-find-source"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="logs-source-note"]').text()).toBe('Logging not enabled: Logging is OFF for this state machine')
+    expect(wrapper.find('[data-test="logs-find-source"]').exists()).toBe(true)
+    expect(global.fetch.mock.calls.some(([url]) => url.includes('/api/cloud/'))).toBe(false)
     wrapper.unmount()
   })
 
