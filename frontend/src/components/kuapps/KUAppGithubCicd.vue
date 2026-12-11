@@ -49,6 +49,13 @@
           <p v-else-if="manual.length > 0 && manual.length < 3" class="kuapp-github-pending">{{ t('kuapps.github.minLetters') }}</p>
         </div>
 
+        <label class="kuapp-github-period">
+          <span class="kuapp-github-text"><strong>{{ t('kuapps.github.period') }}</strong><small>{{ t('kuapps.github.periodHint') }}</small></span>
+          <select v-model.number="days" :disabled="busy" data-test="github-days" @change="save">
+            <option v-for="value in [7, 14, 30]" :key="value" :value="value">{{ t('kuapps.github.periodDays', { count: value }) }}</option>
+          </select>
+        </label>
+
         <button v-if="!browsing" class="btn sm" type="button" :disabled="busy" data-test="github-browse" @click="browse"><i data-lucide="folder-search"></i>{{ t('kuapps.github.browse') }}</button>
         <div v-else class="kuapp-github-browse" data-test="github-browser">
           <label class="kuapp-github-owner-pick">{{ t('kuapps.github.owner') }}
@@ -106,6 +113,8 @@ const emit = defineEmits(['changed'])
 const { t } = useI18n()
 const connection = ref(null)
 const enabled = ref(false)
+// Days the GitHub tab reads: one week by default, up to 30.
+const days = ref(7)
 const selected = ref([])
 const discovered = ref([])
 const owners = ref([])
@@ -150,6 +159,7 @@ async function load(refresh = false) {
     enabled.value = current.enabled
     selected.value = current.repositories
     discovered.value = current.discovered || []
+    days.value = current.days || 7
     if (connection.value.authenticated) {
       activity.value = enabled.value && (selected.value.length || discovered.value.length) ? await api('GET', `${base()}/activity${refresh ? '?refresh=true' : ''}`) : null
     }
@@ -165,10 +175,11 @@ async function save() {
   busy.value = true
   error.value = ''
   try {
-    const result = await api('PUT', base(), { enabled: enabled.value, repositories: selected.value })
+    const result = await api('PUT', base(), { enabled: enabled.value, repositories: selected.value, days: days.value })
     enabled.value = result.enabled
     selected.value = result.repositories
     discovered.value = result.discovered || []
+    days.value = result.days || 7
     activity.value = enabled.value && (selected.value.length || discovered.value.length) ? await api('GET', `${base()}/activity`) : null
     emit('changed')
   } catch (err) {
@@ -282,6 +293,8 @@ watch(() => props.applicationId, () => { browsing.value = false; ownerRepos.valu
 .kuapp-github-suggest button:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .kuapp-github-browse { display: grid; gap: 8px; padding: 8px; border: 1px dashed var(--border); border-radius: 6px; }
 .kuapp-github-owner-pick { display: grid; gap: 4px; color: var(--text-dim); font-size: 12px; }
+.kuapp-github-period { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 14px; }
+.kuapp-github-period select { height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text); font-size: 12px; }
 .kuapp-github-metrics { margin: 0; padding: 6px 10px; border-radius: 5px; background: var(--surface); font-size: 12px; }
 .kuapp-github-events { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .kuapp-github-events li { display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; border-radius: 6px; background: var(--surface); font-size: 13px; }

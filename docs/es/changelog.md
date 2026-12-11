@@ -7,10 +7,7 @@ description: "Qué cambió en cada versión de KUA: funcionalidades nuevas, corr
 
 ## Unreleased
 
-### Agregado
-
-- **KUApps cachea los logs de los recursos adjuntos (#356):** al adjuntar recursos desde el buscador de recursos, o con `resources.attach` desde un agente, sus logs pueden empezar a cachearse: Lambda, Cloud Run y Functions de GCP, Vercel y workloads de Kubernetes. Una casilla, marcada por defecto, muestra cuántos grupos de logs, la primera carga (últimas 24 horas) y el costo antes de adjuntar. Pro y Team además los actualizan con el intervalo mínimo del plan; Free los carga una vez. La primera carga corre como tarea en el gestor de tareas, con su costo. Quitar el recurso o borrar la aplicación detiene la actualización, salvo que otra aplicación use el mismo grupo. Con la caché llena no se activa nada. El formulario de nueva aplicación guarda si la aplicación cachea logs. La caché de logs por recurso de una aplicación ahora también cubre CloudWatch y Kubernetes.
-- **Salud de Cloud Run:** KUApps evalúa la tasa 5xx y la latencia p95 de los servicios Cloud Run contra dos umbrales nuevos de la aplicación (5 % y 1.000 ms por defecto) y muestra sus solicitudes, errores 5xx y latencia en Señales. Los períodos con solicitudes y sin 5xx ahora se guardan como cero errores, así que un servicio necesita una recolección después de actualizar para poder figurar como sano. Los incumplimientos aparecen en los problemas de la aplicación; un servicio sin tráfico queda como desconocido.
+<!-- @unreleased -->
 
 ## v2.1.1 (2026-12-09)
 
