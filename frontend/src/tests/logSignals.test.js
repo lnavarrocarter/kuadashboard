@@ -240,7 +240,34 @@ describe('structure findings name their resources and the next step (#239 N05)',
     const wrapper = mount(ApmTopologyGraph, { props: { topology } })
     const finding = wrapper.get('[data-test="finding-logs_not_cached"]')
     expect(finding.get('summary').text()).toBe('2 resource(s) that write logs have none cached yet.')
-    expect(finding.text()).toContain('Signals → choose the resource → Logs → Cache for log intelligence')
+    expect(finding.text()).toContain('Cache them here, or for one resource: Signals → choose the resource → Logs')
     expect(finding.findAll('.finding-resources li').map(item => item.text())).toEqual(['orders-api', 'billing'])
+  })
+
+  it('the logs finding caches those resources after showing the estimate and its cost (#358)', async () => {
+    const { settings } = await import('../composables/useSettings')
+    settings.lang = 'en'
+    const posts = []
+    global.fetch = vi.fn((url, options = {}) => {
+      posts.push([url, JSON.parse(options.body || '{}')])
+      if (url.endsWith('/logs/estimate')) return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ groups: 2, toResolve: 0, firstLoadHours: 24, refreshMinutes: 15, cost: { transferUsdPerGb: 0.09 } }) })
+      if (url.endsWith('/logs/cache')) return Promise.resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ status: 'started', groups: 2, toResolve: 0 }) })
+      throw new Error(`Unexpected URL: ${url}`)
+    })
+    const topology = {
+      application: { id: 'a', name: 'A' },
+      resources: [{ id: 'r1', type: 'lambda', name: 'orders-api' }, { id: 'r2', type: 'lambda', name: 'billing' }],
+      relationships: [],
+      analysis: { score: 80, coveragePercent: 50, counts: { suggestions: 0 }, findings: [{ code: 'logs_not_cached', severity: 'info', resourceIds: ['r1', 'r2'] }], suggestions: [] },
+    }
+    const wrapper = mount(ApmTopologyGraph, { props: { topology, applicationId: 'app-1' } })
+    await wrapper.get('[data-test="cache-logs-estimate"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.cache-logs-summary').text()).toContain('0.09')
+    expect(posts.map(([url]) => url)).toEqual(['/api/kua-apps/applications/app-1/logs/estimate'])
+    await wrapper.get('[data-test="cache-logs-confirm"]').trigger('click')
+    await flushPromises()
+    expect(posts[1]).toEqual(['/api/kua-apps/applications/app-1/logs/cache', { resourceIds: ['r1', 'r2'] }])
+    expect(wrapper.emitted('logs-cached')).toHaveLength(1)
   })
 })

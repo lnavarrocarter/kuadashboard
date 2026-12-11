@@ -8,6 +8,7 @@ const { evaluateThresholds } = require('../lib/apm/thresholds');
 const { analyzeTopology } = require('../lib/apm/topologyAnalysis');
 const { applicationLogHistory, loadApplicationSignals, logScopeForResource } = require('../lib/kua/relationshipSignals');
 const { providerOfGroup, syncLogGroup, AWS_FIRST_LOAD_PAGES, TRANSFER_USD_PER_GB } = require('../lib/kua/applicationLogCache');
+const { RESOLVABLE_TYPES } = require('../lib/kua/logSourceResolver');
 const { logGroupsForResource } = require('../lib/logIntelligenceEvidence');
 const { estimateLogSyncRequests } = require('../lib/logProviderSync');
 const { checkRefreshMinutes } = require('../lib/plans');
@@ -40,6 +41,11 @@ function createApmRouter({
   processTracer = createAwsProcessTracer(),
   logCache = () => require('../lib/awsLogCache').getLogCache(),
   syncProviderLogs = null,
+  // Where an AWS resource logs, read from its configuration (#357): free control-plane reads.
+  resolveLogSources = (resource, scope) => {
+    const { resolveLogSources: resolve, awsSender } = require('../lib/kua/logSourceResolver');
+    return resolve(resource, { send: awsSender(scope) });
+  },
   checkApplicationLimit = count => require('../lib/plans').checkKuaAppLimit(count),
   // Whether a provider is on (#194): the logs of a provider whose plugin is off are not read.
   providerActive = () => true,
@@ -828,11 +834,12 @@ function createApmRouter({
     }));
   });
 
-  function logCacheTarget(application, resourceId) {
+  function logCacheTarget(application, resourceId, { allowEmpty = false } = {}) {
     const resource = database.listResources(application.id).find(item => item.id === resourceId);
     if (!resource || !resource.enabled) throw Object.assign(new Error('Enabled application resource not found'), { statusCode: 404 });
     const scope = logScopeForResource(database, application, resource);
     if (!scope) throw Object.assign(new Error('No verified profile and region reaches this resource'), { statusCode: 409 });
+    if (allowEmpty && !logGroupsForResource(resource).length) return { resource, scope, groups: [] };
     // Every provider with a log source (#356): CloudWatch and Kubernetes workloads too.
     const groups = logGroupsForResource(resource);
     const off = groups.map(group => providerOfGroup(scope, group)).find(item => !providerActive(item));
@@ -863,9 +870,56 @@ function createApmRouter({
     const application = scopedApplication(req, res);
     if (!application) return;
     try {
-      const { resource, scope, groups } = logCacheTarget(application, req.query.resourceId);
+      // Every resource answers (#358): one without known groups says why (logSources), or that it can be read.
+      const { resource, scope, groups } = logCacheTarget(application, req.query.resourceId, { allowEmpty: true });
       const cache = logCache();
-      res.json({ resourceId: resource.id, groups: groups.map(logGroup => ({ logGroup, cache: cache.describeGroup(scope.profileId, scope.region, logGroup) })) });
+      const sources = resource.metadata?.logSources || null;
+      res.json({
+        resourceId: resource.id,
+        groups: groups.map(logGroup => ({ logGroup, provider: providerOfGroup(scope, logGroup), cache: cache.describeGroup(scope.profileId, scope.region, logGroup) })),
+        sources,
+        resolvable: (resource.provider || 'aws') === 'aws' && RESOLVABLE_TYPES.has(resource.type),
+      });
+    } catch (error) { handleError(res, error); }
+  });
+
+  // Cached events of a resource, newest first (#358). Never calls the cloud.
+  router.get('/applications/:applicationId/log-cache/events', async (req, res) => {
+    const application = scopedApplication(req, res);
+    if (!application) return;
+    try {
+      const { resource, scope, groups } = logCacheTarget(application, req.query.resourceId, { allowEmpty: true });
+      const cache = logCache();
+      const cached = groups.filter(logGroup => cache.describeGroup(scope.profileId, scope.region, logGroup));
+      const to = Number(req.query.to) || Date.now();
+      const from = Number(req.query.from) || to - 3 * 60 * 60 * 1000;
+      const limit = Math.max(1, Math.min(Number(req.query.limit) || 300, 1000));
+      const events = [];
+      for (const logGroup of cached) {
+        for (const event of await cache.query({ ...scope, logGroup, from, to, limit })) events.push({ ...event, logGroup });
+      }
+      events.sort((a, b) => b.timestamp - a.timestamp);
+      res.json({
+        resourceId: resource.id, cached: cached.length > 0, from, to,
+        groups: cached.map(logGroup => ({ logGroup, cache: cache.describeGroup(scope.profileId, scope.region, logGroup) })),
+        events: events.slice(0, limit),
+      });
+    } catch (error) { handleError(res, error); }
+  });
+
+  // Reads again where the logs of an AWS resource go (#357, #358): free control-plane reads.
+  router.post('/applications/:applicationId/log-cache/sources', async (req, res) => {
+    const application = scopedApplication(req, res);
+    if (!application) return;
+    try {
+      const resource = database.listResources(application.id).find(item => item.id === req.body?.resourceId);
+      if (!resource || !resource.enabled) throw Object.assign(new Error('Enabled application resource not found'), { statusCode: 404 });
+      if (!RESOLVABLE_TYPES.has(resource.type)) throw Object.assign(new Error('KUA cannot read where this resource logs'), { statusCode: 400 });
+      const scope = logScopeForResource(database, application, resource);
+      if (!scope) throw Object.assign(new Error('No verified profile and region reaches this resource'), { statusCode: 409 });
+      const sources = await resolveLogSources(resource, scope);
+      database.setResourceLogSources(resource.id, sources);
+      res.json({ resourceId: resource.id, sources });
     } catch (error) { handleError(res, error); }
   });
 

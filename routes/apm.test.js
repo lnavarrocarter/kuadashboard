@@ -17,7 +17,7 @@ const { ApplicationRegistryService } = require('../lib/kua/applicationRegistrySe
 const { PostureStore } = require('../lib/advisor/posture');
 const { buildReport, check } = require('../lib/advisor/core');
 
-async function fixture({ deploymentReader, eksWorkloadReader, topologyReader, processTracer, kubernetesAdapter, syncProviderLogs, providerActive, githubCicd } = {}) {
+async function fixture({ deploymentReader, eksWorkloadReader, topologyReader, processTracer, kubernetesAdapter, syncProviderLogs, providerActive, githubCicd, resolveLogSources } = {}) {
   // In-memory log cache: tests never touch the user's data directory.
   const logCache = createLogCache({ dataDir: ':memory:' });
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kua-apm-api-'));
@@ -63,6 +63,7 @@ async function fixture({ deploymentReader, eksWorkloadReader, topologyReader, pr
     ...(providerActive ? { providerActive } : {}),
     logCache: () => logCache,
     syncProviderLogs,
+    ...(resolveLogSources ? { resolveLogSources } : {}),
   }));
   app.use('/api/architecture', createArchitectureRouter({
     database: architectureDatabase,
@@ -1476,6 +1477,47 @@ test('CloudWatch log groups of an application resource are estimated and cached 
     });
     assert.equal(enabled.status, 200);
     assert.deepEqual(syncs.map(item => [item.profileId, item.region, item.logGroup, item.provider]), [['local:dev', 'us-east-1', '/aws/lambda/api', 'aws']]);
+  } finally {
+    await subject.close();
+  }
+});
+
+test('the Logs tab reads cached events without calling the cloud, and each resource says why it has no logs (#358)', async () => {
+  const resolved = [];
+  const subject = await fixture({ resolveLogSources: async resource => { resolved.push(resource.name); return { status: 'not_enabled', groups: [], reason: 'Logging is OFF for this state machine', resolvedAt: '2026-12-11T00:00:00.000Z' }; } });
+  try {
+    const application = subject.database.createApplication({ name: 'Orders' });
+    const awsScope = normalizeScope({ provider: 'aws', scopeId: '111111111111', location: 'us-east-1' });
+    subject.database.addApplicationScope(application.id, awsScope);
+    subject.database.setScopeBinding(application.id, awsScope.key, { profileId: 'local:dev', status: 'verified' });
+    const arn = name => `arn:aws:lambda:us-east-1:111111111111:function:${name}`;
+    const fn = subject.database.addResource(application.id, { provider: 'aws', type: 'lambda', key: arn('api'), arn: arn('api'), scopeId: '111111111111', location: 'us-east-1', name: 'api' });
+    const machineArn = 'arn:aws:states:us-east-1:111111111111:stateMachine:orders';
+    const machine = subject.database.addResource(application.id, { provider: 'aws', type: 'stepfunctions', key: machineArn, arn: machineArn, scopeId: '111111111111', location: 'us-east-1', name: 'orders' });
+
+    const now = Date.now();
+    subject.logCache.enable({ profileId: 'local:dev', region: 'us-east-1', logGroup: '/aws/lambda/api' });
+    await subject.logCache.ingest({ profileId: 'local:dev', region: 'us-east-1', logGroup: '/aws/lambda/api', events: [
+      { eventId: 'a', timestamp: now - 60000, message: 'ERROR first' },
+      { eventId: 'b', timestamp: now - 30000, message: 'INFO second' },
+    ] });
+    const status = await subject.genericRequest(`/applications/${application.id}/log-cache?resourceId=${fn.id}`, { profile: 'local:dev' });
+    assert.equal(status.body.groups[0].provider, 'aws');
+    assert.equal(status.body.groups[0].cache.events, 2);
+    const events = await subject.genericRequest(`/applications/${application.id}/log-cache/events?resourceId=${fn.id}&from=${now - 3600000}`, { profile: 'local:dev' });
+    assert.equal(events.status, 200);
+    assert.equal(events.body.cached, true);
+    assert.deepEqual(events.body.events.map(event => event.message), ['INFO second', 'ERROR first'], 'newest first');
+
+    const unresolved = await subject.genericRequest(`/applications/${application.id}/log-cache?resourceId=${machine.id}`, { profile: 'local:dev' });
+    assert.deepEqual([unresolved.status, unresolved.body.groups, unresolved.body.sources, unresolved.body.resolvable], [200, [], null, true]);
+    const read = await subject.genericRequest(`/applications/${application.id}/log-cache/sources`, { profile: 'local:dev', method: 'POST', body: { resourceId: machine.id } });
+    assert.equal(read.body.sources.status, 'not_enabled');
+    assert.deepEqual(resolved, ['orders']);
+    const after = await subject.genericRequest(`/applications/${application.id}/log-cache?resourceId=${machine.id}`, { profile: 'local:dev' });
+    assert.equal(after.body.sources.reason, 'Logging is OFF for this state machine');
+    const empty = await subject.genericRequest(`/applications/${application.id}/log-cache/events?resourceId=${machine.id}`, { profile: 'local:dev' });
+    assert.deepEqual([empty.body.cached, empty.body.events], [false, []]);
   } finally {
     await subject.close();
   }

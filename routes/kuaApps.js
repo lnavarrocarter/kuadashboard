@@ -373,6 +373,28 @@ function createKuaAppsRouter({ database, apmDatabase, auditLog, account = getAcc
     return { items, scopesAdded: scopesAdded.map(({ provider, scopeId, location }) => ({ provider, scopeId, location })), revision: apmDatabase.getApplication(application.id).revision, ...(logs ? { logs } : {}) };
   }));
 
+  // Caching the logs of an application's own resources (#358): the "logs not cached" finding offers it.
+  // resourceIds limits it to some resources; the estimate is local, caching starts the first load.
+  function applicationLogTargets(req) {
+    const application = apmDatabase.getApplication(req.params.applicationId);
+    if (!application) throw Object.assign(new Error('Application not found'), { statusCode: 404, code: 'NOT_FOUND' });
+    const service = getApplicationLogCache();
+    if (!service) throw Object.assign(new Error('Log caching is not available in this process'), { statusCode: 503, code: 'UNAVAILABLE' });
+    const ids = Array.isArray(req.body?.resourceIds) && req.body.resourceIds.length ? new Set(req.body.resourceIds.map(String)) : null;
+    const resources = apmDatabase.listResources(application.id).filter(resource => resource.enabled && (!ids || ids.has(resource.id)));
+    return { application, service, resources };
+  }
+  router.post('/applications/:applicationId/logs/estimate', (req, res) => send(res, 200, () => {
+    const { application, service, resources } = applicationLogTargets(req);
+    return service.estimate(application, resources);
+  }));
+  router.post('/applications/:applicationId/logs/cache', (req, res) => send(res, 200, () => {
+    const { application, service, resources } = applicationLogTargets(req);
+    const logs = service.activate(application, resources, { actor: 'ui' });
+    if (logs.status === 'started') auditLog?.log({ category: 'kua', action: 'Log caching started', resource: application.name, context: 'kuapps', details: { applicationId: application.id, groups: logs.groups, toResolve: logs.toResolve, refreshMinutes: logs.refreshMinutes, actor: 'ui' } });
+    return logs;
+  }));
+
   // What caching the logs of these resources would read and cost, before attaching them (#356). Local only.
   router.post('/applications/:applicationId/resources/log-estimate', (req, res) => send(res, 200, () => {
     const application = apmDatabase.getApplication(req.params.applicationId);

@@ -44,6 +44,8 @@ Agents change a KUA Application in two steps: `preview_application_change` store
 | `apm-application.update` | `PATCH /api/observability/:provider/applications/:applicationId` | write | `apm-db` | — | moves | `overview` | audited |
 | `application.create` | `POST /api/kua-apps/applications` | write | `apm-db`, `scopes` | — | none | — | audited |
 | `application.delete` | `DELETE /api/kua-apps/applications/:applicationId` | write | `apm-db`, `registry`, `scopes` | — | checked | — | destructive · audited |
+| `application.logs-cache` | `POST /api/kua-apps/applications/:applicationId/logs/cache` | cloud-read | `log-cache`, `apm-db` | — | none | `overview` | audited · cost: CloudWatch Logs FilterLogEvents; Kubernetes, GCP Cloud Logging and Vercel log reads |
+| `application.logs-estimate` | `POST /api/kua-apps/applications/:applicationId/logs/estimate` | read | — | — | none | — | — |
 | `application.update` | `PATCH /api/kua-apps/applications/:applicationId` | write | `apm-db` | — | checked-moves | `overview` | audited |
 | `bundle.import` | `POST /api/kua-apps/import` | write | `apm-db`, `scopes`, `architecture-graph` | `registry` | none | — | audited |
 | `bundle.import-preview` | `POST /api/kua-apps/import/preview` | read | — | — | none | — | — |
@@ -62,6 +64,7 @@ Agents change a KUA Application in two steps: `preview_application_change` store
 | `kubernetes-discovery.preview` | `POST /api/observability/:provider/applications/:applicationId/discovery/kubernetes/preview` | cloud-read | — | — | none | — | batch |
 | `log-cache.disable` | `DELETE /api/observability/:provider/applications/:applicationId/log-cache` | write | `log-cache` | — | none | `overview` | destructive · audited |
 | `log-cache.enable` | `POST /api/observability/:provider/applications/:applicationId/log-cache` | cloud-read | `log-cache` | — | none | `overview` | — |
+| `log-cache.resolve-sources` | `POST /api/observability/:provider/applications/:applicationId/log-cache/sources` | cloud-read | `apm-db` | — | none | `overview` | — |
 | `log-cache.set-refresh` | `PATCH /api/observability/:provider/applications/:applicationId/log-cache` | write | `log-cache` | — | none | — | — |
 | `missing-resource.ignore` | `POST /api/kua-apps/applications/:applicationId/observer/ignore` | write | `apm-db` | — | none | `kuapps.missing` | — |
 | `process.trace` | `POST /api/observability/:provider/applications/:applicationId/process-traces` | cloud-read | — | — | none | — | audited |

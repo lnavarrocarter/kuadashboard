@@ -181,6 +181,8 @@
             <section class="review-part" data-test="review-decisions">
               <h3>{{ t('apm.review.decisions') }} <span class="review-count">{{ pendingDecisionCount }}</span></h3>
               <ApmTopologyGraph
+                :application-id="store.selectedApplication?.id || ''"
+                @logs-cached="store.loadLogHistory"
                 review-only
                 review-part="decisions"
                 :topology="store.topology"
@@ -288,6 +290,8 @@
           </template>
 
           <ApmTopologyGraph
+                :application-id="store.selectedApplication?.id || ''"
+                @logs-cached="store.loadLogHistory"
             v-else-if="activeView === 'topology'"
             :topology="store.topology"
             :selected-resource-id="selectedResourceId"
@@ -356,6 +360,8 @@
                 <section class="review-part" data-test="review-findings">
                   <h3>{{ t('apm.review.findings') }}</h3>
                   <ApmTopologyGraph
+                :application-id="store.selectedApplication?.id || ''"
+                @logs-cached="store.loadLogHistory"
                     review-only
                           review-part="findings"
                     :topology="store.topology"
