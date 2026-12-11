@@ -104,6 +104,16 @@ See [Proxmox VE](./proxmox.md).
 
 **Plugins/Connections** lists the first-party plugins (GitHub CI/CD, Vercel, Proxmox VE) with what each one reads and costs, and turns them on or off for this computer.
 
+With **GitHub CI/CD** on, each KUA Application has a **GitHub** tab. Pick its repositories in **Settings → Sources and sync**; KUA reads them with the GitHub CLI (`gh`) logged in on this computer and writes nothing. The tab shows:
+
+- **Deploys** by environment, from GitHub deployments. A repository without deployments uses its workflows whose name says deploy or release, and says so. Preview environments are left out of the figures.
+- **Workflows** with their recent runs, success rate and median time.
+- **Pull requests**, open and merged, with their checks, reviews and time until merge.
+- **Code quality**: open code scanning alerts, and the test coverage that Codecov, Coveralls or a check named `coverage` publishes on the default branch with the percentage in its text.
+- **People** who opened, merged or reviewed pull requests, or deployed.
+
+The tab shows the last week; **Period of the GitHub tab** in the same settings extends it to 14 or 30 days. Each read of GitHub covers one week (the first one, the whole period), up to 300 workflow runs and 300 finished pull requests per repository. When a period has more, the tab warns and the next read completes the older part, so the history ends up with all of them. Deployments are the latest 100. Everything read is kept in `github-history.sqlite3` in KUA's data folder: what GitHub stops returning, or a read that fails, does not take it away. The history is never deleted and stays on this computer. Answers are kept for five minutes.
+
 ## Tools
 
 - **Port Forwarding** — Reliable Service/Pod tunnels with target pod resolution, persistent state and auto-reconnect

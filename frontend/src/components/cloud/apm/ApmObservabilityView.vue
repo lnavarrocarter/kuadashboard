@@ -680,8 +680,8 @@ const kubernetesPreviewOpen = ref(false)
 const kubernetesContextId = ref('')
 const savingThresholds = ref(false)
 const thresholdError = ref('')
-const thresholdValues = reactive({ errorRatePercent: 5, durationMs: 1000, elb5xxRatePercent: 5, elbLatencyP95Ms: 1000, readyPodsPercent: 100, restartDelta: 1, recurringSignatureGrowthPercent: 100 })
-const thresholdEnabled = reactive({ errorRatePercent: true, durationMs: true, elb5xxRatePercent: true, elbLatencyP95Ms: true, readyPodsPercent: true, restartDelta: true, recurringSignatureGrowthPercent: true })
+const thresholdValues = reactive({ errorRatePercent: 5, durationMs: 1000, elb5xxRatePercent: 5, elbLatencyP95Ms: 1000, cloudRun5xxRatePercent: 5, cloudRunLatencyP95Ms: 1000, readyPodsPercent: 100, restartDelta: 1, recurringSignatureGrowthPercent: 100 })
+const thresholdEnabled = reactive({ errorRatePercent: true, durationMs: true, elb5xxRatePercent: true, elbLatencyP95Ms: true, cloudRun5xxRatePercent: true, cloudRunLatencyP95Ms: true, readyPodsPercent: true, restartDelta: true, recurringSignatureGrowthPercent: true })
 const activeView = ref('overview')
 const selectedResourceId = ref('')
 const confirmingSuggestions = ref(false)
@@ -691,6 +691,8 @@ const thresholdDefinitions = computed(() => [
   { key: 'durationMs', label: t('apm.threshold.duration'), description: t('apm.threshold.durationHint'), min: 0, step: 1 },
   { key: 'elb5xxRatePercent', label: t('apm.threshold.elb5xx'), description: t('apm.threshold.elb5xxHint'), min: 0, max: 100, step: 0.1 },
   { key: 'elbLatencyP95Ms', label: t('apm.threshold.elbLatency'), description: t('apm.threshold.elbLatencyHint'), min: 0, step: 1 },
+  { key: 'cloudRun5xxRatePercent', label: t('apm.threshold.cloudRun5xx'), description: t('apm.threshold.cloudRun5xxHint'), min: 0, max: 100, step: 0.1 },
+  { key: 'cloudRunLatencyP95Ms', label: t('apm.threshold.cloudRunLatency'), description: t('apm.threshold.cloudRunLatencyHint'), min: 0, step: 1 },
   { key: 'readyPodsPercent', label: t('apm.threshold.readyPods'), description: t('apm.threshold.readyPodsHint'), min: 0, max: 100, step: 0.1 },
   { key: 'restartDelta', label: t('apm.threshold.restarts'), description: t('apm.threshold.restartsHint'), min: 0, step: 1 },
   { key: 'recurringSignatureGrowthPercent', label: t('apm.threshold.signatureGrowth'), description: t('apm.threshold.signatureGrowthHint'), min: 0, max: 1000, step: 1 },

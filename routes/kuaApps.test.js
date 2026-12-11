@@ -472,8 +472,12 @@ test('GitHub CI/CD plugin (#238): sync is an option of the application and uses 
   const client = {
     user: async () => ({ login: 'octocat' }),
     availableRepositories: async () => [{ nameWithOwner: 'acme/api' }],
-    workflowRuns: async () => ({ workflow_runs: [{ id: 1, run_number: 5, name: 'Deploy', status: 'completed', conclusion: 'success', head_sha: 'c'.repeat(40), head_branch: 'main', triggering_actor: { login: 'ana' }, updated_at: new Date().toISOString(), html_url: 'https://github.com/acme/api/actions/runs/1' }] }),
+    workflowRuns: async () => ({ workflow_runs: [{ id: 1, run_number: 5, name: 'Deploy', status: 'completed', conclusion: 'success', head_sha: 'c'.repeat(40), head_branch: 'main', triggering_actor: { login: 'ana' }, run_started_at: new Date().toISOString(), updated_at: new Date().toISOString(), html_url: 'https://github.com/acme/api/actions/runs/1' }] }),
     deployments: async () => [],
+    runsSince: async () => client.workflowRuns(),
+    repositoryPart: async () => ({}),
+    finishedPulls: async () => ({ nodes: [] }),
+    codeAlerts: async () => [],
   };
   const github = createGithubCicd({ client });
   const { createPluginRegistry } = require('../lib/plugins/pluginRegistry');
@@ -490,14 +494,23 @@ test('GitHub CI/CD plugin (#238): sync is an option of the application and uses 
     await plugins.setActive('github.cicd', true);
     assert.deepEqual((await subject.request('/github/connection')).body, { available: true, authenticated: true, login: 'octocat', readOnly: true });
     assert.deepEqual((await subject.request('/github/repositories')).body, { repositories: ['acme/api'] });
-    assert.deepEqual((await subject.request(base)).body, { enabled: false, repositories: [], discovered: [] });
+    assert.deepEqual((await subject.request(base)).body, { enabled: false, repositories: [], discovered: [], days: 7 });
     assert.equal((await subject.request(base, { method: 'PUT', body: { repositories: ['not a repo'] } })).status, 400);
-    assert.deepEqual((await subject.request(base, { method: 'PUT', body: { enabled: true, repositories: ['https://github.com/acme/api'] } })).body, { enabled: true, repositories: ['acme/api'], discovered: [] });
+    assert.deepEqual((await subject.request(base, { method: 'PUT', body: { enabled: true, repositories: ['https://github.com/acme/api'] } })).body, { enabled: true, repositories: ['acme/api'], discovered: [], days: 7 });
     const activity = await subject.request(`${base}/activity`);
     assert.equal(activity.status, 200);
     assert.equal(activity.body.events[0].number, 5);
     assert.equal(activity.body.metrics.deploys, 1);
     assert.deepEqual((await subject.request(`${base}/causes`)).body, { causes: [] });
+    const delivery = await subject.request(`${base}/delivery`);
+    assert.equal(delivery.status, 200);
+    assert.equal(delivery.body.summary.workflowRuns, 1);
+    assert.equal(delivery.body.days, 7, 'one week unless the settings ask for more');
+    assert.equal((await subject.request(base, { method: 'PUT', body: { days: 90 } })).status, 400);
+    assert.equal((await subject.request(base, { method: 'PUT', body: { days: 30 } })).body.days, 30);
+    assert.equal((await subject.request(`${base}/delivery`)).body.days, 30);
+    assert.equal((await subject.request(`${base}/delivery?repository=acme/other`)).status, 404);
+    assert.equal((await subject.request('/applications/missing/github/delivery')).status, 404);
     assert.equal((await subject.request('/applications/missing/github/causes')).status, 404);
     assert.equal((await subject.request('/applications/missing/github/activity')).status, 404);
     assert.equal((await subject.request('/applications/missing/github', { method: 'PUT', body: { enabled: true } })).status, 404);

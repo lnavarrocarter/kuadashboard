@@ -29,6 +29,7 @@ function fileIcon(name) {
   if (name.endsWith('.dmg'))      return '🍎'
   if (name.endsWith('.AppImage')) return '🐧'
   if (name.endsWith('.deb'))      return '🐧'
+  if (name.endsWith('.pacman'))   return '🐧'
   return '📦'
 }
 
@@ -42,11 +43,12 @@ function platformLabel(name) {
   if (name.endsWith('.dmg'))      return name.includes('arm64') ? 'macOS (Apple Silicon)' : 'macOS (Intel)'
   if (name.endsWith('.AppImage')) return 'Linux (AppImage)'
   if (name.endsWith('.deb'))      return 'Linux (deb)'
+  if (name.endsWith('.pacman'))   return 'Linux (Arch, pacman)'
   return 'Other'
 }
 
 function releaseAssets(release) {
-  return release.assets.filter(a => /\.(exe|dmg|AppImage|deb)$/.test(a.name))
+  return release.assets.filter(a => /\.(exe|dmg|AppImage|deb|pacman)$/.test(a.name))
 }
 
 function renderMarkdown(body) {
