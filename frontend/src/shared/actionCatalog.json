@@ -648,9 +648,27 @@
         "kuapps.missing"
       ],
       "batchable": true,
-      "cost": null,
+      "cost": {
+        "api": "CloudWatch Logs FilterLogEvents; Kubernetes, GCP Cloud Logging and Vercel log reads",
+        "note": "Only with cacheLogs true (#356): the first load of each log group of the attached resources (last 24 hours, up to 10 FilterLogEvents pages per CloudWatch group) and, on Pro and Team, automatic refresh. FilterLogEvents has no request charge; data transfer out costs USD 0.09/GB after 100 GB free per month."
+      },
       "destructive": false,
       "audit": true
+    },
+    "resource.log-estimate": {
+      "summary": "Estimate the log caching of resources before attaching them",
+      "routes": [
+        "POST /api/kua-apps/applications/:applicationId/resources/log-estimate"
+      ],
+      "kind": "read",
+      "stores": [],
+      "derives": [],
+      "revision": "none",
+      "invalidates": [],
+      "batchable": false,
+      "cost": null,
+      "destructive": false,
+      "audit": false
     },
     "resource.detach": {
       "summary": "Detach a resource (nothing is deleted in the cloud)",

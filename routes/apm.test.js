@@ -1454,6 +1454,33 @@ test('GCP and Vercel log cache is estimated locally and opted into per verified 
   }
 });
 
+test('CloudWatch log groups of an application resource are estimated and cached from the application too (#356)', async () => {
+  const syncs = [];
+  const subject = await fixture({ syncProviderLogs: async ({ cache, ...target }) => { syncs.push(target); return { status: 'ok', inserted: 0 }; } });
+  try {
+    const application = subject.database.createApplication({ name: 'Lambda app' });
+    const awsScope = normalizeScope({ provider: 'aws', scopeId: '111111111111', location: 'us-east-1' });
+    subject.database.addApplicationScope(application.id, awsScope);
+    subject.database.setScopeBinding(application.id, awsScope.key, { profileId: 'local:dev', status: 'verified' });
+    const fn = subject.database.addResource(application.id, {
+      provider: 'aws', type: 'lambda', key: 'arn:aws:lambda:us-east-1:111111111111:function:api',
+      arn: 'arn:aws:lambda:us-east-1:111111111111:function:api', scopeId: '111111111111', location: 'us-east-1', name: 'api',
+    });
+    const estimate = await subject.genericRequest(`/applications/${application.id}/log-cache/estimate?resourceId=${fn.id}`, { profile: 'local:dev' });
+    assert.equal(estimate.status, 200);
+    assert.deepEqual(estimate.body.groups, [{ logGroup: '/aws/lambda/api', provider: 'aws', requests: 10 }]);
+    assert.deepEqual(estimate.body.cost, { usd: 0, transferUsdPerGb: 0.09 });
+
+    const enabled = await subject.genericRequest(`/applications/${application.id}/log-cache`, {
+      profile: 'local:dev', method: 'POST', body: { resourceId: fn.id },
+    });
+    assert.equal(enabled.status, 200);
+    assert.deepEqual(syncs.map(item => [item.profileId, item.region, item.logGroup, item.provider]), [['local:dev', 'us-east-1', '/aws/lambda/api', 'aws']]);
+  } finally {
+    await subject.close();
+  }
+});
+
 test('the log cache of a provider whose plugin is off answers PLUGIN_DISABLED and syncs nothing', async () => {
   const syncs = [];
   const subject = await fixture({ syncProviderLogs: async target => { syncs.push(target); return { status: 'ok', inserted: 0 }; }, providerActive: id => id !== 'vercel' });
