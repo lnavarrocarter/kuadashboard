@@ -226,6 +226,19 @@ const ELB_CATALOG = {
   ],
 }
 
+const CLOUD_RUN_CATALOG = {
+  kpis: [
+    { id: 'requests', labelKey: 'apm.cloudRunRequests', metric: 'gcp_run_requests', aggregate: 'sum', format: METRIC_FORMATS.number, detailKey: 'apm.cloudMonitoringSource' },
+    { id: 'errorRate', labelKey: 'apm.cloudRun5xxRate', metric: 'gcp_run_5xx', overMetric: 'gcp_run_requests', aggregate: 'ratio', format: METRIC_FORMATS.percent, detailKey: 'apm.cloudMonitoringSource' },
+    { id: 'latencyP95', labelKey: 'apm.cloudRunLatencyP95', metric: 'gcp_run_latency_p95_ms', aggregate: 'average', format: METRIC_FORMATS.ms, detailKey: 'apm.cloudMonitoringSource' },
+  ],
+  charts: [
+    { metric: 'gcp_run_requests', labelKey: 'apm.cloudRunRequests', unit: '', color: '#58a6ff' },
+    { metric: 'gcp_run_5xx', labelKey: 'apm.cloudRun5xx', unit: '', color: '#f85149' },
+    { metric: 'gcp_run_latency_p95_ms', labelKey: 'apm.cloudRunLatencyP95', unit: 'ms', color: '#3fb950' },
+  ],
+}
+
 export const RESOURCE_METRIC_CATALOG = Object.freeze({
   lambda: LAMBDA_CATALOG,
   kubernetes: KUBERNETES_WORKLOAD_CATALOG,
@@ -244,7 +257,7 @@ export const RESOURCE_METRIC_CATALOG = Object.freeze({
   cloudfront: TOPOLOGY_ONLY,
   autoscaling: TOPOLOGY_ONLY,
   elasticache: TOPOLOGY_ONLY,
-  'gcp-cloud-run': TOPOLOGY_ONLY,
+  'gcp-cloud-run': CLOUD_RUN_CATALOG,
   'gcp-function': TOPOLOGY_ONLY,
   'vercel-project': TOPOLOGY_ONLY,
   // Proxmox VE (#195): in the topology, no metrics collected yet.

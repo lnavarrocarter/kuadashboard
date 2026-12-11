@@ -25,7 +25,7 @@ Enable **Show sanitized request/response** to inspect execution-level and per-st
 
 - **Lambda**: KUA reads CloudWatch Logs with `FilterLogEvents` and extracts aggregates from Lambda `REPORT` lines. A collection cycle reads at most two pages of 500 events per enabled function.
 - **Kubernetes**: KUA reads CPU and memory from `metrics.k8s.io` with an isolated kubeconfig context. Metrics already loaded by another KUA view can be captured opportunistically without another request.
-- **GCP topology**: Cloud Run services and Cloud Functions can be associated with GCP applications. GKE contexts are detected from kubeconfig and their workloads use the Kubernetes collector.
+- **GCP topology**: Cloud Run services and Cloud Functions can be associated with GCP applications. For Cloud Run, KUA also collects requests, 5xx errors and p95 latency from Cloud Monitoring. GKE contexts are detected from kubeconfig and their workloads use the Kubernetes collector.
 - **Vercel topology**: Vercel Projects can be associated with Vercel applications. Because Vercel does not provide a managed Kubernetes service, linking a Kubernetes context is always explicit.
 - **Platform metrics**: GCP and Vercel platform resources are topology-only until a provider-specific metric collector is enabled. KUA does not present inventory state as an APM metric.
 - **Buckets**: measurements are reduced to 30-minute UTC buckets containing only `count`, `sum`, `min`, `max`, and `last` values.
@@ -55,7 +55,7 @@ KUA never invokes a Lambda, modifies a workload, creates a metric, or provisions
 
 ## Thresholds
 
-Each application has local thresholds for observed error rate, average Lambda duration, ready pod percentage, and restart delta. Signals can be disabled independently. Health is `unknown` until at least one enabled threshold has data, `healthy` when all evaluated values pass, and `degraded` when any value breaches its threshold.
+Each application has local thresholds for observed error rate, average Lambda duration, ready pod percentage, restart delta, and the 5xx rate and p95 latency of load balancers and Cloud Run services (5% and 1,000 ms by default). Signals can be disabled independently. Health is `unknown` until at least one enabled threshold has data, `healthy` when all evaluated values pass, and `degraded` when any value breaches its threshold. A Cloud Run service without recent requests stays `unknown`: no traffic is not evidence of health.
 
 The shared threshold engine also evaluates the recent cached log error rate and the growth of recurring sanitized signatures against the previous 24 hours. Log breaches contribute to application health and the KUApps Product Advisor's SLO findings. Threshold evaluation uses only stored aggregates and does not initiate cloud requests.
 

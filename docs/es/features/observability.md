@@ -25,7 +25,7 @@ Activa **Mostrar request/response sanitizados** para inspeccionar entradas, par�
 
 - **Lambda**: KUA lee CloudWatch Logs con `FilterLogEvents` y extrae agregados de las líneas `REPORT` de Lambda. Un ciclo de recolección lee como máximo dos páginas de 500 eventos por función habilitada.
 - **Kubernetes**: KUA lee CPU y memoria desde `metrics.k8s.io` con un contexto kubeconfig aislado. Las métricas ya cargadas por otra vista de KUA pueden capturarse de forma oportunista sin otra solicitud.
-- **Topología GCP**: los servicios Cloud Run y Cloud Functions pueden asociarse con aplicaciones GCP. Los contextos GKE se detectan desde kubeconfig y sus workloads usan el colector Kubernetes.
+- **Topología GCP**: los servicios Cloud Run y Cloud Functions pueden asociarse con aplicaciones GCP. De Cloud Run, KUA también recolecta solicitudes, errores 5xx y latencia p95 desde Cloud Monitoring. Los contextos GKE se detectan desde kubeconfig y sus workloads usan el colector Kubernetes.
 - **Topología Vercel**: los proyectos Vercel pueden asociarse con aplicaciones Vercel. Como Vercel no ofrece un Kubernetes administrado, enlazar un contexto Kubernetes siempre es explícito.
 - **Métricas de plataforma**: los recursos de plataforma GCP y Vercel permanecen sólo como topología hasta habilitar un colector específico. KUA no presenta el estado del inventario como métrica APM.
 - **Buckets**: las mediciones se reducen a buckets UTC de 30 minutos que contienen sólo valores `count`, `sum`, `min`, `max` y `last`.
@@ -55,7 +55,7 @@ KUA nunca invoca una Lambda, modifica un workload, crea una métrica ni provisio
 
 ## Umbrales
 
-Cada aplicación tiene umbrales locales para tasa de error observada, duración Lambda promedio, porcentaje de pods listos y delta de reinicios. Las señales pueden deshabilitarse de forma independiente. La salud es `unknown` hasta que al menos un umbral habilitado tenga datos, `healthy` cuando todos los valores evaluados cumplen y `degraded` cuando algún valor vulnera su umbral.
+Cada aplicación tiene umbrales locales para tasa de error observada, duración Lambda promedio, porcentaje de pods listos, delta de reinicios, y tasa 5xx y latencia p95 de los balanceadores y los servicios Cloud Run (5 % y 1.000 ms por defecto). Las señales pueden deshabilitarse de forma independiente. La salud es `unknown` hasta que al menos un umbral habilitado tenga datos, `healthy` cuando todos los valores evaluados cumplen y `degraded` cuando algún valor vulnera su umbral. Un servicio Cloud Run sin solicitudes recientes queda en `unknown`: la falta de tráfico no demuestra que esté sano.
 
 El motor compartido de umbrales también evalúa la tasa reciente de errores de logs cacheados y el crecimiento de firmas sanitizadas recurrentes frente a las 24 horas anteriores. Los incumplimientos de logs contribuyen a la salud de la aplicación y a los hallazgos SLO del Advisor de producto de KUApps. La evaluación usa sólo agregados guardados y no inicia solicitudes cloud.
 
