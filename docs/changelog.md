@@ -7,6 +7,10 @@ description: "What changed in each KUA release: new features, fixes and upgrade 
 
 ## Unreleased
 
+### Added
+
+- **Cloud Run health:** KUApps evaluates the 5xx rate and p95 latency of Cloud Run services against two new application thresholds (5% and 1,000 ms by default) and shows their requests, 5xx errors and latency in Signals. Periods with requests and no 5xx are now stored as zero errors, so a service needs one collection after updating before it can be reported healthy. Breaches appear in the application's issues; a service without traffic stays unknown.
+
 ## v2.1.1 (2026-12-09)
 
 ### Fixed
