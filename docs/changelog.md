@@ -7,6 +7,10 @@ description: "What changed in each KUA release: new features, fixes and upgrade 
 
 ## Unreleased
 
+### Fixed
+
+- **KUApps from AI agents (#441):** `resources.attach` accepts the names KUA itself returns and agents commonly use: CloudFormation types (`AWS::Lambda::Function`), `elbv2`, `alb` or `nlb` for load balancers, and any case. An AWS resource given only by its ARN takes its type from the ARN. ECR repositories, ACM certificates and WAFv2 web ACLs can be attached to an application. They join only when attached explicitly: linking a view that shows them does not import them. `get_architecture_graph` returns the account of AWS nodes that the view did not store, taken from the registry or the ARN.
+
 ## v2.1.1 (2026-12-09)
 
 ### Fixed
