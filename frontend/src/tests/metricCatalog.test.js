@@ -172,6 +172,17 @@ describe('metricCatalog', () => {
     expect(section.charts.map(chart => chart.metric)).toContain('elb_unhealthy_host_count_orders_api')
   })
 
+  it('shows Cloud Run requests, 5xx rate and latency', () => {
+    const metric = (metricName, sum) => ({ resourceType: 'gcp-cloud-run', kind: '', metricName, sum, count: 1 })
+    const [section] = buildResourceMetricSections({
+      resources: [{ type: 'gcp-cloud-run' }],
+      metricsByResourceType: [metric('gcp_run_requests', 200), metric('gcp_run_5xx', 4), metric('gcp_run_latency_p95_ms', 320)],
+    })
+    expect(section.collectsMetrics).toBe(true)
+    expect(section.kpis.find(kpi => kpi.id === 'errorRate').value).toBe('2.0%')
+    expect(section.kpis.find(kpi => kpi.id === 'latencyP95').value).toBe('320 ms')
+  })
+
   it('never reports a value when the metric is missing, instead of showing a misleading zero', () => {
     const sections = buildResourceMetricSections({
       resources: [{ type: 'lambda' }],
