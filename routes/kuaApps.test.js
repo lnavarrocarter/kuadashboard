@@ -476,6 +476,7 @@ test('GitHub CI/CD plugin (#238): sync is an option of the application and uses 
     deployments: async () => [],
     runsSince: async () => client.workflowRuns(),
     repositoryPart: async () => ({}),
+    finishedPulls: async () => ({ nodes: [] }),
     codeAlerts: async () => [],
   };
   const github = createGithubCicd({ client });

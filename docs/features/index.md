@@ -112,7 +112,7 @@ With **GitHub CI/CD** on, each KUA Application has a **GitHub** tab. Pick its re
 - **Code quality**: open code scanning alerts, and the test coverage that Codecov, Coveralls or a check named `coverage` publishes on the default branch with the percentage in its text.
 - **People** who opened, merged or reviewed pull requests, or deployed.
 
-The tab shows the last week; **Period of the GitHub tab** in the same settings extends it to 14 or 30 days. Each read of GitHub covers one week (the first one, the whole period), up to 300 workflow runs, 100 deployments and 100 finished pull requests per repository, and warns when there are more. Everything read is kept in `github-history.sqlite3` in KUA's data folder: what GitHub stops returning, or a read that fails, does not take it away. The history is never deleted and stays on this computer. Answers are kept for five minutes.
+The tab shows the last week; **Period of the GitHub tab** in the same settings extends it to 14 or 30 days. Each read of GitHub covers one week (the first one, the whole period), up to 300 workflow runs and 300 finished pull requests per repository. When a period has more, the tab warns and the next read completes the older part, so the history ends up with all of them. Deployments are the latest 100. Everything read is kept in `github-history.sqlite3` in KUA's data folder: what GitHub stops returning, or a read that fails, does not take it away. The history is never deleted and stays on this computer. Answers are kept for five minutes.
 
 ## Tools
 
