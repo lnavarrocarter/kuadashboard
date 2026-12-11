@@ -7,6 +7,9 @@ description: "What changed in each KUA release: new features, fixes and upgrade 
 
 ## Unreleased
 
+### Fixed
+
+- **KUApps from AI agents (#441):** `resources.attach` accepts the names KUA itself returns and agents commonly use: CloudFormation types (`AWS::Lambda::Function`), `elbv2`, `alb` or `nlb` for load balancers, and any case. An AWS resource given only by its ARN takes its type from the ARN. ECR repositories, ACM certificates and WAFv2 web ACLs can be attached to an application. They join only when attached explicitly: linking a view that shows them does not import them. `get_architecture_graph` returns the account of AWS nodes that the view did not store, taken from the registry or the ARN.
 ### Added
 
 - **Cloud Run health:** KUApps evaluates the 5xx rate and p95 latency of Cloud Run services against two new application thresholds (5% and 1,000 ms by default) and shows their requests, 5xx errors and latency in Signals. Periods with requests and no 5xx are now stored as zero errors, so a service needs one collection after updating before it can be reported healthy. Breaches appear in the application's issues; a service without traffic stays unknown.
