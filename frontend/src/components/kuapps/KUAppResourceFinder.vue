@@ -268,10 +268,12 @@ const logCostText = computed(() => {
   const estimate = logEstimate.value
   if (!estimate) return ''
   if (estimate.budget?.full) return t('kuapps.find.cacheLogsBudget')
-  if (!estimate.groups) return t('kuapps.find.cacheLogsNone')
+  const resolve = estimate.toResolve ? ` ${t('kuapps.find.cacheLogsResolve', { count: estimate.toResolve })}` : ''
+  if (!estimate.groups && !estimate.toResolve) return t('kuapps.find.cacheLogsNone')
+  if (!estimate.groups) return resolve.trim()
   const refresh = estimate.refreshMinutes ? t('kuapps.find.cacheLogsRefresh', { minutes: estimate.refreshMinutes }) : t('kuapps.find.cacheLogsOnce')
   const cost = estimate.cost?.transferUsdPerGb ? t('kuapps.find.cacheLogsCostAws') : t('kuapps.find.cacheLogsCostFree')
-  return t('kuapps.find.cacheLogsSummary', { count: estimate.groups, hours: estimate.firstLoadHours, refresh, cost })
+  return t('kuapps.find.cacheLogsSummary', { count: estimate.groups, hours: estimate.firstLoadHours, refresh, cost }) + resolve
 })
 
 // ── Attach the selection ──
@@ -280,7 +282,7 @@ async function attach() {
   attaching.value = true
   try {
     const data = await apiFetch(`/api/kua-apps/applications/${encodeURIComponent(props.applicationId)}/resources/attach`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resources: [...selection.values()], cacheLogs: !!(logEstimate.value?.available && logEstimate.value.groups && cacheLogs.value) }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resources: [...selection.values()], cacheLogs: !!(logEstimate.value?.available && (logEstimate.value.groups || logEstimate.value.toResolve) && cacheLogs.value) }),
     })
     const added = data.items.filter(item => item.outcome === 'attached').length
     const failed = data.items.filter(item => item.outcome === 'failed')
