@@ -472,8 +472,11 @@ test('GitHub CI/CD plugin (#238): sync is an option of the application and uses 
   const client = {
     user: async () => ({ login: 'octocat' }),
     availableRepositories: async () => [{ nameWithOwner: 'acme/api' }],
-    workflowRuns: async () => ({ workflow_runs: [{ id: 1, run_number: 5, name: 'Deploy', status: 'completed', conclusion: 'success', head_sha: 'c'.repeat(40), head_branch: 'main', triggering_actor: { login: 'ana' }, updated_at: new Date().toISOString(), html_url: 'https://github.com/acme/api/actions/runs/1' }] }),
+    workflowRuns: async () => ({ workflow_runs: [{ id: 1, run_number: 5, name: 'Deploy', status: 'completed', conclusion: 'success', head_sha: 'c'.repeat(40), head_branch: 'main', triggering_actor: { login: 'ana' }, run_started_at: new Date().toISOString(), updated_at: new Date().toISOString(), html_url: 'https://github.com/acme/api/actions/runs/1' }] }),
     deployments: async () => [],
+    runsSince: async () => client.workflowRuns(),
+    repositoryPart: async () => ({}),
+    codeAlerts: async () => [],
   };
   const github = createGithubCicd({ client });
   const { createPluginRegistry } = require('../lib/plugins/pluginRegistry');
@@ -498,6 +501,12 @@ test('GitHub CI/CD plugin (#238): sync is an option of the application and uses 
     assert.equal(activity.body.events[0].number, 5);
     assert.equal(activity.body.metrics.deploys, 1);
     assert.deepEqual((await subject.request(`${base}/causes`)).body, { causes: [] });
+    const delivery = await subject.request(`${base}/delivery?days=7`);
+    assert.equal(delivery.status, 200);
+    assert.equal(delivery.body.summary.workflowRuns, 1);
+    assert.equal((await subject.request(`${base}/delivery?days=1000`)).status, 400);
+    assert.equal((await subject.request(`${base}/delivery?repository=acme/other`)).status, 404);
+    assert.equal((await subject.request('/applications/missing/github/delivery')).status, 404);
     assert.equal((await subject.request('/applications/missing/github/causes')).status, 404);
     assert.equal((await subject.request('/applications/missing/github/activity')).status, 404);
     assert.equal((await subject.request('/applications/missing/github', { method: 'PUT', body: { enabled: true } })).status, 404);

@@ -7,6 +7,10 @@ description: "Qué cambió en cada versión de KUA: funcionalidades nuevas, corr
 
 ## Unreleased
 
+### Añadido
+
+- **Pestaña GitHub en KUApps:** una aplicación que se sincroniza con GitHub muestra sus deploys por ambiente, los workflows con su tasa de éxito y duración, los pull requests abiertos y fusionados con checks y revisiones, las alertas de code scanning, la cobertura de tests y quién participó, en 7, 30 o 90 días. La cobertura se lee de lo que publica Codecov, Coveralls o un check de coverage; lo que un repositorio no publica aparece como ausente, nunca como cero.
+
 ## v2.1.1 (2026-12-09)
 
 ### Corregido

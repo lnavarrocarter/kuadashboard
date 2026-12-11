@@ -7,6 +7,10 @@ description: "What changed in each KUA release: new features, fixes and upgrade 
 
 ## Unreleased
 
+### Added
+
+- **GitHub tab in KUApps:** an application that syncs with GitHub shows its deploys by environment, workflows with their success rate and duration, open and merged pull requests with checks and reviews, code scanning alerts, test coverage and who took part, for 7, 30 or 90 days. Coverage is read from what Codecov, Coveralls or a coverage check publishes; what a repository does not publish is shown as missing, never as zero.
+
 ## v2.1.1 (2026-12-09)
 
 ### Fixed

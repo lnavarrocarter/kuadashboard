@@ -104,6 +104,16 @@ Mira [Proxmox VE](./proxmox.md).
 
 **Plugins/Conexiones** lista los plugins first-party (GitHub CI/CD, Vercel, Proxmox VE) con lo que lee y cuesta cada uno, y los activa o desactiva en este equipo.
 
+Con **GitHub CI/CD** activo, cada KUA Application tiene una pestaña **GitHub**. Elige sus repositorios en **Ajustes → Fuentes y sincronización**; KUA los lee con el GitHub CLI (`gh`) autenticado en este equipo y no escribe nada. La pestaña muestra:
+
+- **Deploys** por ambiente, desde los deployments de GitHub. Un repositorio sin deployments usa los workflows cuyo nombre dice deploy o release, y lo indica. Los ambientes de preview no cuentan en las cifras.
+- **Workflows** con sus ejecuciones recientes, tasa de éxito y tiempo mediano.
+- **Pull requests** abiertos y fusionados, con sus checks, revisiones y tiempo hasta fusionar.
+- **Calidad del código**: alertas abiertas de code scanning y la cobertura de tests que Codecov, Coveralls o un check llamado `coverage` publica en la rama principal con el porcentaje en su texto.
+- **Personas** que abrieron, fusionaron o revisaron pull requests, o desplegaron.
+
+Lee hasta 300 ejecuciones, 100 deployments y 100 pull requests terminados por repositorio, y avisa cuando el período tiene más. Las respuestas se guardan cinco minutos.
+
 ## Herramientas
 
 - **Port Forwarding** — Tuneles confiables para Services/Pods con resolucion del pod objetivo, estado persistente y auto-reconexion

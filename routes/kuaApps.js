@@ -239,6 +239,10 @@ function createKuaAppsRouter({ database, apmDatabase, auditLog, account = getAcc
     const activity = await github.activity(application.id, { refresh: req.query.refresh === 'true' });
     return { ...activity, events: activity.events.slice(0, 30), metrics: await github.metrics(application.id) };
   }));
+  router.get('/applications/:applicationId/github/delivery', (req, res) => sendAsync(res, 200, () => github.delivery(
+    applicationOr404(req.params.applicationId).id,
+    { days: req.query.days || 30, repository: String(req.query.repository || ''), refresh: req.query.refresh === 'true' },
+  )));
   router.get('/applications/:applicationId/github/causes', (req, res) => sendAsync(res, 200, async () => ({
     causes: await github.causes(applicationOr404(req.params.applicationId).id),
   })));
