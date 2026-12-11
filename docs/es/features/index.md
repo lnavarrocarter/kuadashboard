@@ -112,7 +112,7 @@ Con **GitHub CI/CD** activo, cada KUA Application tiene una pestaña **GitHub**.
 - **Calidad del código**: alertas abiertas de code scanning y la cobertura de tests que Codecov, Coveralls o un check llamado `coverage` publica en la rama principal con el porcentaje en su texto.
 - **Personas** que abrieron, fusionaron o revisaron pull requests, o desplegaron.
 
-Lee hasta 300 ejecuciones, 100 deployments y 100 pull requests terminados por repositorio, y avisa cuando el período tiene más. Las respuestas se guardan cinco minutos.
+La pestaña muestra la última semana; **Período de la pestaña GitHub**, en los mismos ajustes, lo amplía a 14 o 30 días. Cada lectura de GitHub cubre una semana (la primera, el período completo), hasta 300 ejecuciones, 100 deployments y 100 pull requests terminados por repositorio, y avisa cuando hay más. Todo lo leído queda en `github-history.sqlite3`, en la carpeta de datos de KUA: lo que GitHub deja de devolver, o una lectura que falla, no lo borra. El historial nunca se borra y no sale de este computador. Las respuestas se guardan cinco minutos.
 
 ## Herramientas
 

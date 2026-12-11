@@ -9,7 +9,7 @@ description: "What changed in each KUA release: new features, fixes and upgrade 
 
 ### Added
 
-- **GitHub tab in KUApps:** an application that syncs with GitHub shows its deploys by environment, workflows with their success rate and duration, open and merged pull requests with checks and reviews, code scanning alerts, test coverage and who took part, for 7, 30 or 90 days. Coverage is read from what Codecov, Coveralls or a coverage check publishes; what a repository does not publish is shown as missing, never as zero.
+- **GitHub tab in KUApps:** an application that syncs with GitHub shows its deploys by environment, workflows with their success rate and duration, open and merged pull requests with checks and reviews, code scanning alerts, test coverage and who took part, for the last week, or up to 30 days chosen in the application's settings. GitHub is read one week at a time and everything read is kept in a local history (`github-history.sqlite3`), which is never deleted, synced or exported. Coverage is read from what Codecov, Coveralls or a coverage check publishes; what a repository does not publish is shown as missing, never as zero.
 
 ## v2.1.1 (2026-12-09)
 

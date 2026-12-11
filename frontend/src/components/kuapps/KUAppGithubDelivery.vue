@@ -7,9 +7,8 @@
           <option value="">{{ t('kuapps.githubTab.allRepositories', { count: data.repositories.length }) }}</option>
           <option v-for="name in data.repositories" :key="name" :value="name">{{ name }}</option>
         </select>
-        <div class="kgd-range" role="group" :aria-label="t('kuapps.githubTab.range')">
-          <button v-for="value in [7, 30, 90]" :key="value" type="button" :class="{ active: days === value }" :aria-pressed="days === value" :data-test="`delivery-days-${value}`" @click="setDays(value)">{{ t('kuapps.githubTab.days', { count: value }) }}</button>
-        </div>
+        <span class="kgd-period" data-test="delivery-period">{{ t('kuapps.githubTab.period', { count: data.days }) }}</span>
+        <button class="btn sm" type="button" data-test="delivery-change-period" @click="$emit('configure')">{{ t('kuapps.githubTab.changePeriod') }}</button>
         <button class="btn sm" type="button" :disabled="loading" data-test="delivery-refresh" @click="load(true)">{{ t('kuapps.githubTab.refresh') }}</button>
       </div>
     </header>
@@ -137,7 +136,6 @@ const { t } = useI18n()
 const data = ref(null)
 const loading = ref(false)
 const error = ref('')
-const days = ref(30)
 const repository = ref('')
 const pulls = ref('open')
 let sequence = 0
@@ -197,10 +195,11 @@ async function load(refresh = false) {
   loading.value = true
   error.value = ''
   try {
-    const query = new URLSearchParams({ days: String(days.value) })
+    // The period is a setting of the application (Settings → Sources and sync).
+    const query = new URLSearchParams()
     if (repository.value) query.set('repository', repository.value)
     if (refresh) query.set('refresh', 'true')
-    const result = await api('GET', `/api/kua-apps/applications/${encodeURIComponent(props.applicationId)}/github/delivery?${query}`)
+    const result = await api('GET', `/api/kua-apps/applications/${encodeURIComponent(props.applicationId)}/github/delivery${query.size ? `?${query}` : ''}`)
     if (current === sequence) data.value = result
   } catch (err) {
     // What is on screen belongs to another filter: an error must not leave it there as the answer.
@@ -209,7 +208,6 @@ async function load(refresh = false) {
     if (current === sequence) loading.value = false
   }
 }
-function setDays(value) { days.value = value; load() }
 watch(() => props.applicationId, () => { data.value = null; repository.value = ''; load() }, { immediate: true })
 </script>
 
@@ -220,6 +218,7 @@ watch(() => props.applicationId, () => { data.value = null; repository.value = '
 .kgd small, .kgd-note, .kgd-dim { color: var(--text-dim); font-size: 12px; line-height: 1.5; }
 .kgd-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .kgd-filters select { height: 27px; max-width: 280px; padding: 0 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text); font-size: 12px; }
+.kgd-period { color: var(--text-dim); font-size: 12px; }
 .kgd-range { display: flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .kgd-range button { height: 25px; padding: 0 10px; border: 0; border-right: 1px solid var(--border); background: var(--bg-panel); color: var(--text-dim); font-size: 12px; cursor: pointer; }
 .kgd-range button:last-child { border-right: 0; }

@@ -50,17 +50,20 @@ describe('KUApp GitHub tab', () => {
     expect(wrapper.text()).not.toContain('kuapps.githubTab')
   })
 
-  it('filters by period and repository, and an error does not leave the previous figures', async () => {
-    respond(url => (url.includes('days=7') ? { status: 502, body: { error: 'GitHub could not be reached' } } : { body: full }))
+  it('filters by repository, reads the period of the settings, and an error does not leave the previous figures', async () => {
+    respond(url => (url.includes('refresh=true') ? { status: 502, body: { error: 'GitHub could not be reached' } } : { body: full }))
     const wrapper = await open()
     await wrapper.get('[data-test="delivery-repository"]').setValue('acme/web')
     await flushPromises()
-    expect(fetch.mock.calls.at(-1)[0]).toContain('days=30&repository=acme%2Fweb')
-    await wrapper.get('[data-test="delivery-days-7"]').trigger('click')
+    expect(fetch.mock.calls.at(-1)[0]).toMatch(/delivery\?repository=acme%2Fweb$/)
+    expect(wrapper.get('[data-test="delivery-period"]').text()).toBe('Last 30 days')
+    await wrapper.get('[data-test="delivery-change-period"]').trigger('click')
+    expect(wrapper.emitted('configure')).toHaveLength(1)
+    await wrapper.get('[data-test="delivery-refresh"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toContain('GitHub could not be reached')
     expect(wrapper.find('[data-test="delivery-tile-deploys"]').exists()).toBe(false)
-    expect(wrapper.find('[data-test="delivery-days-30"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="delivery-repository"]').exists()).toBe(true)
   })
 
   it('leads to the settings when the application has no repositories', async () => {

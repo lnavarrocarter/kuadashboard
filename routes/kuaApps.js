@@ -230,7 +230,7 @@ function createKuaAppsRouter({ database, apmDatabase, auditLog, account = getAcc
     github.settings(applicationOr404(req.params.applicationId).id)));
   router.put('/applications/:applicationId/github', (req, res) => send(res, 200, () => {
     const application = applicationOr404(req.params.applicationId);
-    const result = github.configure(application.id, { enabled: req.body?.enabled, repositories: req.body?.repositories });
+    const result = github.configure(application.id, { enabled: req.body?.enabled, repositories: req.body?.repositories, days: req.body?.days });
     auditLog?.log({ category: 'kua', action: 'GitHub sync of application changed', resource: application.name, context: 'kuapps', details: { applicationId: application.id, ...result } });
     return result;
   }));
@@ -241,7 +241,7 @@ function createKuaAppsRouter({ database, apmDatabase, auditLog, account = getAcc
   }));
   router.get('/applications/:applicationId/github/delivery', (req, res) => sendAsync(res, 200, () => github.delivery(
     applicationOr404(req.params.applicationId).id,
-    { days: req.query.days || 30, repository: String(req.query.repository || ''), refresh: req.query.refresh === 'true' },
+    { repository: String(req.query.repository || ''), refresh: req.query.refresh === 'true' },
   )));
   router.get('/applications/:applicationId/github/causes', (req, res) => sendAsync(res, 200, async () => ({
     causes: await github.causes(applicationOr404(req.params.applicationId).id),
