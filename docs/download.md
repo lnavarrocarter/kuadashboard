@@ -105,4 +105,14 @@ sudo dpkg -i kuadashboard_x.x.x_amd64.deb
 sudo apt-get install -f
 ```
 
+#### Arch Linux (.pacman)
+
+Available from version 2.1.1, for Arch Linux and distributions based on it:
+
+```bash
+sudo pacman -U ./kuadashboard-x.x.x.pacman
+```
+
+pacman installs the missing dependencies from the official repositories. Use the same command to update to a newer version.
+
 Then launch from the application menu or run `kuadashboard` from the terminal.

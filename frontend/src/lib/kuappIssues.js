@@ -8,6 +8,8 @@ export const THRESHOLD_LABELS = {
   restartDelta: 'apm.threshold.restarts',
   elb5xxRatePercent: 'apm.threshold.elb5xx',
   elbLatencyP95Ms: 'apm.threshold.elbLatency',
+  cloudRun5xxRatePercent: 'apm.threshold.cloudRun5xx',
+  cloudRunLatencyP95Ms: 'apm.threshold.cloudRunLatency',
   elbGenerated5xxCount: 'apm.signal.elbGenerated5xx',
   logErrorRatePercent: 'apm.threshold.errorRate',
 }

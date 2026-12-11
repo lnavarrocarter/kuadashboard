@@ -88,7 +88,7 @@ Un agente puede cambiar una KUA Application en dos pasos, y solo mientras lo per
 | `view.link` / `view.unlink` | `projectId` | borrar la vista |
 | `scopes.add` / `scopes.remove` | `provider`, `scopeId`, `location` (o `scopeKey` para quitar); quitar avisa cuántos recursos dejan de recolectarse | |
 | `resource.update` | `resourceId`, `enabled`, `name`, `service`, `logGroup`; activar muestra su costo de recolección | |
-| `thresholds.update` | `thresholds` (tasa de error, duración, 5xx y latencia de load balancer, pods listos, reinicios, firmas recurrentes) | |
+| `thresholds.update` | `thresholds` (tasa de error, duración, 5xx y latencia de load balancer y de Cloud Run, pods listos, reinicios, firmas recurrentes) | |
 | `collection.update` | `pollingEnabled`: encendido programa la recolección cada 30 minutos; la vista previa muestra las llamadas y los USD estimados por ejecución y por mes | recolectar antes de que apruebes |
 | `collection.run` | nada: recolecta una vez ahora; la vista previa muestra el costo de una ejecución | |
 | `recommendations.dismiss` | `identityKeys[]` de `recommend_application_resources` | |

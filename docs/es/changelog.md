@@ -10,6 +10,9 @@ description: "Qué cambió en cada versión de KUA: funcionalidades nuevas, corr
 ### Añadido
 
 - **Pestaña GitHub en KUApps:** una aplicación que se sincroniza con GitHub muestra sus deploys por ambiente, los workflows con su tasa de éxito y duración, los pull requests abiertos y fusionados con checks y revisiones, las alertas de code scanning, la cobertura de tests y quién participó, en la última semana, o hasta 30 días elegidos en los ajustes de la aplicación. GitHub se lee de a una semana y todo lo leído queda en un historial local (`github-history.sqlite3`), que nunca se borra, sincroniza ni exporta. La cobertura se lee de lo que publica Codecov, Coveralls o un check de coverage; lo que un repositorio no publica aparece como ausente, nunca como cero.
+### Agregado
+
+- **Salud de Cloud Run:** KUApps evalúa la tasa 5xx y la latencia p95 de los servicios Cloud Run contra dos umbrales nuevos de la aplicación (5 % y 1.000 ms por defecto) y muestra sus solicitudes, errores 5xx y latencia en Señales. Los períodos con solicitudes y sin 5xx ahora se guardan como cero errores, así que un servicio necesita una recolección después de actualizar para poder figurar como sano. Los incumplimientos aparecen en los problemas de la aplicación; un servicio sin tráfico queda como desconocido.
 
 ## v2.1.1 (2026-12-09)
 

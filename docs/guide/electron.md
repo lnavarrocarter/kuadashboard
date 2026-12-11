@@ -67,7 +67,7 @@ npm run electron:build:win
 # macOS only (DMG)
 npm run electron:build:mac
 
-# Linux only (AppImage + deb)
+# Linux only (AppImage + deb + pacman; pacman needs bsdtar, from libarchive-tools on Debian/Ubuntu)
 npm run electron:build:linux
 
 # All platforms
@@ -93,7 +93,8 @@ dist-electron/
 ├── KuaDashboard-<version>.dmg    # macOS disk image
 ├── linux-unpacked/            # Unpacked Linux app
 ├── KuaDashboard-<version>.AppImage # Linux AppImage
-└── kuadashboard_<version>_amd64.deb # Debian/Ubuntu package
+├── kuadashboard_<version>_amd64.deb # Debian/Ubuntu package
+└── kuadashboard-<version>.pacman # Arch Linux package
 ```
 
 ## Custom Icons

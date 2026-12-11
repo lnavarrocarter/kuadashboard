@@ -58,6 +58,7 @@ Descarga el instalador más reciente para tu plataforma desde la página de [Des
 | macOS      | DMG | `KuaDashboard-x.x.x.dmg` |
 | Linux      | AppImage | `KuaDashboard-x.x.x.AppImage` |
 | Linux      | Debian/Ubuntu | `kuadashboard_x.x.x_amd64.deb` |
+| Linux      | Arch Linux | `kuadashboard-x.x.x.pacman` |
 
 ### Modelo de confianza en Windows y macOS
 
@@ -77,6 +78,12 @@ chmod +x KuaDashboard-x.x.x.AppImage
 ```bash
 sudo dpkg -i kuadashboard_x.x.x_amd64.deb
 sudo apt-get install -f   # corregir dependencias si es necesario
+```
+
+### Linux — Arch Linux
+
+```bash
+sudo pacman -U ./kuadashboard-x.x.x.pacman
 ```
 
 ## Configuración de Kubeconfig

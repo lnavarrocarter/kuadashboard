@@ -96,3 +96,15 @@ spctl -a -vv /Applications/KuaDashboard.app
 chmod +x KuaDashboard-x.x.x.AppImage
 ./KuaDashboard-x.x.x.AppImage
 ```
+
+### Arch Linux (.pacman)
+
+Disponible desde la versión 2.1.1, para Arch Linux y distribuciones basadas en ella:
+
+```bash
+sudo pacman -U ./kuadashboard-x.x.x.pacman
+```
+
+pacman instala las dependencias que falten desde los repositorios oficiales. Usa el mismo comando para actualizar a una versión más nueva.
+
+Luego ábrelo desde el menú de aplicaciones o ejecuta `kuadashboard` en la terminal.
