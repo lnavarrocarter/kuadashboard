@@ -6787,6 +6787,7 @@ export default {
   'kuapps.find.cacheLogsOnce': 'se cargan una vez (la actualización automática es de Pro y Team)',
   'kuapps.find.cacheLogsCostAws': 'CloudWatch no cobra por petición; la transferencia cuesta USD 0,09/GB después de 100 GB gratis al mes.',
   'kuapps.find.cacheLogsCostFree': 'Sin cargo por llamada.',
+  'kuapps.find.cacheLogsResolve': 'Dónde registran logs {count} recursos se lee de su configuración al empezar a cachear (lecturas sin costo).',
   'kuapps.find.cacheLogsNone': 'Ninguno de estos recursos tiene una fuente de logs conocida.',
   'kuapps.find.cacheLogsBudget': 'La caché de logs está llena: no se cacheará nada. Aumenta su tamaño en Configuración.',
   'kuapps.find.cacheLogsStarted': 'Cacheando en segundo plano los logs de {count} grupos',
