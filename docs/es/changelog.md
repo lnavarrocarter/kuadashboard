@@ -10,6 +10,9 @@ description: "Qué cambió en cada versión de KUA: funcionalidades nuevas, corr
 ### Corregido
 
 - **KUApps desde agentes de IA (#441):** `resources.attach` acepta los nombres que el propio KUA devuelve y que los agentes suelen usar: tipos de CloudFormation (`AWS::Lambda::Function`), `elbv2`, `alb` o `nlb` para load balancers, y cualquier combinación de mayúsculas. Un recurso AWS indicado solo con su ARN toma el tipo del ARN. Los repositorios ECR, certificados ACM y web ACLs de WAFv2 se pueden adjuntar a una aplicación. Solo entran si se adjuntan explícitamente: enlazar una vista que los muestra no los importa. `get_architecture_graph` devuelve la cuenta de los nodos AWS que la vista no guardó, tomada del registro o del ARN.
+### Agregado
+
+- **Salud de Cloud Run:** KUApps evalúa la tasa 5xx y la latencia p95 de los servicios Cloud Run contra dos umbrales nuevos de la aplicación (5 % y 1.000 ms por defecto) y muestra sus solicitudes, errores 5xx y latencia en Señales. Los períodos con solicitudes y sin 5xx ahora se guardan como cero errores, así que un servicio necesita una recolección después de actualizar para poder figurar como sano. Los incumplimientos aparecen en los problemas de la aplicación; un servicio sin tráfico queda como desconocido.
 
 ## v2.1.1 (2026-12-09)
 

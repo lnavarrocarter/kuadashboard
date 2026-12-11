@@ -101,6 +101,10 @@ jobs:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
 
+      - name: Install pacman packaging tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libarchive-tools
+
       - name: Build Electron app
         shell: bash
         run: |
@@ -147,9 +151,9 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           shopt -s nullglob
-          packages=(dist-electron/*.AppImage dist-electron/*.deb)
+          packages=(dist-electron/*.AppImage dist-electron/*.deb dist-electron/*.pacman)
           if (( ${#packages[@]} == 0 )); then
-            echo "No Linux packages were generated. Expected .AppImage or .deb in dist-electron/."
+            echo "No Linux packages were generated. Expected .AppImage, .deb or .pacman in dist-electron/."
             ls -la dist-electron/
             exit 1
           fi
@@ -163,6 +167,7 @@ jobs:
             dist-electron/${{ matrix.artifact-glob }}
             dist-electron/*.AppImage
             dist-electron/*.deb
+            dist-electron/*.pacman
             dist-electron/*.zip
             dist-electron/latest*.yml
             dist-electron/rc*.yml
@@ -281,7 +286,7 @@ jobs:
       - name: Generate SHA256 checksums
         run: |
           cd artifacts
-          find . -type f \( -name "*.exe" -o -name "*.dmg" -o -name "*.zip" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.tar.gz" -o -name "*.vsix" -o -name "latest*.yml" -o -name "rc*.yml" \) -print0 \
+          find . -type f \( -name "*.exe" -o -name "*.dmg" -o -name "*.zip" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.pacman" -o -name "*.tar.gz" -o -name "*.vsix" -o -name "latest*.yml" -o -name "rc*.yml" \) -print0 \
             | sort -z \
             | xargs -0 sha256sum > SHA256SUMS.txt
 
@@ -312,6 +317,7 @@ jobs:
             artifacts/mac/latest-mac.yml
             artifacts/linux/*.AppImage
             artifacts/linux/*.deb
+            artifacts/linux/*.pacman
             artifacts/linux/latest-linux.yml
             artifacts/win/rc.yml
             artifacts/mac/rc-mac.yml

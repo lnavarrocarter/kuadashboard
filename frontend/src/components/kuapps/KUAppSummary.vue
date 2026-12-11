@@ -143,6 +143,7 @@ const THRESHOLD_LABELS = {
   errorRatePercent: 'apm.threshold.errorRate', durationMs: 'apm.threshold.duration',
   readyPodsPercent: 'apm.threshold.readyPods', restartDelta: 'apm.threshold.restarts',
   elb5xxRatePercent: 'apm.threshold.elb5xx', elbLatencyP95Ms: 'apm.threshold.elbLatency',
+  cloudRun5xxRatePercent: 'apm.threshold.cloudRun5xx', cloudRunLatencyP95Ms: 'apm.threshold.cloudRunLatency',
   elbGenerated5xxCount: 'apm.signal.elbGenerated5xx',
 }
 

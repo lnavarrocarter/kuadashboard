@@ -123,7 +123,7 @@ import { withBase } from 'vitepress'
   <a class="home-os" :href="withBase('/es/download')">
     <span class="home-os-icon" aria-hidden="true">🐧</span>
     <strong>Linux</strong>
-    <span>Ubuntu 20.04+ / Debian 11+ · x64 · AppImage y .deb</span>
+    <span>Ubuntu 20.04+ / Debian 11+ / Arch · x64 · AppImage, .deb y .pacman</span>
   </a>
 </div>
 
