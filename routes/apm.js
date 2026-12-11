@@ -7,8 +7,9 @@ const { createEksWorkloadReader } = require('../lib/apm/eksWorkloadReader');
 const { evaluateThresholds } = require('../lib/apm/thresholds');
 const { analyzeTopology } = require('../lib/apm/topologyAnalysis');
 const { applicationLogHistory, loadApplicationSignals, logScopeForResource } = require('../lib/kua/relationshipSignals');
+const { providerOfGroup, syncLogGroup, AWS_FIRST_LOAD_PAGES, TRANSFER_USD_PER_GB } = require('../lib/kua/applicationLogCache');
 const { logGroupsForResource } = require('../lib/logIntelligenceEvidence');
-const { createLogProviderSync, parseProviderLogGroup, estimateLogSyncRequests } = require('../lib/logProviderSync');
+const { estimateLogSyncRequests } = require('../lib/logProviderSync');
 const { checkRefreshMinutes } = require('../lib/plans');
 const { createAwsTopologyReader } = require('../lib/apm/awsTopologyReader');
 const { createCloudTopologyCache } = require('../lib/apm/cloudTopologyCache');
@@ -832,10 +833,11 @@ function createApmRouter({
     if (!resource || !resource.enabled) throw Object.assign(new Error('Enabled application resource not found'), { statusCode: 404 });
     const scope = logScopeForResource(database, application, resource);
     if (!scope) throw Object.assign(new Error('No verified profile and region reaches this resource'), { statusCode: 409 });
-    const groups = logGroupsForResource(resource).filter(group => ['gcp', 'vercel'].includes(parseProviderLogGroup(group)?.provider));
-    const off = groups.map(group => parseProviderLogGroup(group).provider).find(item => !providerActive(item));
+    // Every provider with a log source (#356): CloudWatch and Kubernetes workloads too.
+    const groups = logGroupsForResource(resource);
+    const off = groups.map(group => providerOfGroup(scope, group)).find(item => !providerActive(item));
     if (off) throw Object.assign(new Error(`The ${off} plugin is turned off. Turn it on in Plugins/Connections.`), { statusCode: 404, code: 'PLUGIN_DISABLED' });
-    if (!groups.length) throw Object.assign(new Error('This resource has no supported GCP or Vercel log source'), { statusCode: 400 });
+    if (!groups.length) throw Object.assign(new Error('This resource has no known log source'), { statusCode: 400 });
     return { resource, scope, groups };
   }
 
@@ -845,10 +847,15 @@ function createApmRouter({
     try {
       const { resource, scope, groups } = logCacheTarget(application, req.query.resourceId);
       const estimates = groups.map(logGroup => {
-        const provider = parseProviderLogGroup(logGroup).provider;
-        return { logGroup, provider, requests: estimateLogSyncRequests(provider) };
+        const provider = providerOfGroup(scope, logGroup);
+        return { logGroup, provider, requests: provider === 'aws' ? AWS_FIRST_LOAD_PAGES : estimateLogSyncRequests(provider) || 1 };
       });
-      res.json({ resourceId: resource.id, region: scope.region, groups: estimates, estimatedRequestsPerSync: estimates.reduce((sum, item) => sum + item.requests, 0), cloudReads: false });
+      const aws = estimates.some(item => item.provider === 'aws');
+      res.json({
+        resourceId: resource.id, region: scope.region, groups: estimates,
+        estimatedRequestsPerSync: estimates.reduce((sum, item) => sum + item.requests, 0), cloudReads: false,
+        cost: { usd: 0, transferUsdPerGb: aws ? TRANSFER_USD_PER_GB : 0 },
+      });
     } catch (error) { handleError(res, error); }
   });
 
@@ -873,13 +880,15 @@ function createApmRouter({
       const cache = logCache();
       const sync = syncProviderLogs
         ? target => syncProviderLogs({ cache, ...target })
-        : createLogProviderSync({ cache });
+        : target => syncLogGroup({ cache, ...target });
+      await cache.ready();
       const results = [];
       for (const logGroup of groups) {
-        const provider = parseProviderLogGroup(logGroup).provider;
+        const provider = providerOfGroup(scope, logGroup);
         cache.enable({ ...scope, logGroup, historyMs: provider === 'vercel' ? 0 : hours * 60 * 60 * 1000 });
+        cache.addOwner?.({ applicationId: application.id, resourceId: resource.id, ...scope, logGroup });
         if (refreshMinutes !== undefined) cache.setRefresh({ ...scope, logGroup, minutes: refreshMinutes });
-        const result = await sync({ ...scope, logGroup, latestOnly: false });
+        const result = await sync({ ...scope, logGroup, provider, latestOnly: false });
         results.push({ logGroup, result, cache: cache.describeGroup(scope.profileId, scope.region, logGroup) });
       }
       res.json({ resourceId: resource.id, results });

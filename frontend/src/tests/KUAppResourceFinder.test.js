@@ -59,6 +59,28 @@ describe('KUAppResourceFinder', () => {
     expect(wrapper.emitted('attached')).toHaveLength(1)
   })
 
+  it('offers to cache the logs of the selection with what it reads and costs, and sends the choice (#356)', async () => {
+    const calls = stubApi({
+      ...BASE,
+      '/recommendations': { suggestions: [{ identityKey: 'g', confidence: 0.98, resource: GLUE, evidence: [] }], failures: [] },
+      '/resources/log-estimate': { available: true, cacheLogs: true, groups: 1, firstLoadHours: 24, refreshMinutes: 15, cost: { usd: 0, transferUsdPerGb: 0.09 }, budget: { full: false } },
+      '/resources/attach': { items: [{ name: 'nightly', outcome: 'attached' }], scopesAdded: [], logs: { status: 'started', groups: 1 } },
+    })
+    const wrapper = mount(KUAppResourceFinder, { props: { applicationId: 'app-1', profileId: 'p-aws', profileProvider: 'aws' } })
+    await flushPromises()
+    await wrapper.find('[data-test="kuapps-find-suggestion"] input').setValue(true)
+    await new Promise(resolve => setTimeout(resolve, 300))
+    await flushPromises()
+    const option = wrapper.find('[data-test="kuapps-find-cache-logs"]')
+    expect(option.text()).toContain('1 log groups: last 24 h now, then refreshed every 15 min.')
+    expect(option.text()).toContain('USD 0.09/GB')
+    expect(option.find('input').element.checked).toBe(true)
+    await option.find('input').setValue(false)
+    await wrapper.find('[data-test="kuapps-find-attach"]').trigger('click')
+    await flushPromises()
+    expect(calls.find(call => call.url.includes('/resources/attach')).body.cacheLogs).toBe(false)
+  })
+
   it('opens the search when there is nothing to suggest, and resolves a pasted ARN', async () => {
     const calls = stubApi({
       ...BASE,

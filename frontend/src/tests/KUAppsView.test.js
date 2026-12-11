@@ -100,7 +100,7 @@ describe('KUApps navigation', () => {
 
     const post = global.fetch.mock.calls.find(([, options]) => options?.method === 'POST')
     expect(post[0]).toBe('/api/kua-apps/applications')
-    expect(JSON.parse(post[1].body)).toMatchObject({ name: 'Checkout' })
+    expect(JSON.parse(post[1].body)).toMatchObject({ name: 'Checkout', cacheLogs: true })
     expect(wrapper.emitted('application-context').at(-1)[0]).toMatchObject({ id: 'app-new' })
     wrapper.unmount()
   })

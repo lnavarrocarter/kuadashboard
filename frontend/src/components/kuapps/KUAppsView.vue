@@ -40,6 +40,10 @@
           <label>{{ t('kuapps.create.name') }}<input v-model.trim="draft.name" required maxlength="120" /></label>
           <label>{{ t('kuapps.create.environment') }}<input v-model.trim="draft.environment" maxlength="60" :placeholder="t('kuapps.create.environmentHint')" /></label>
           <label>{{ t('kuapps.create.team') }}<input v-model.trim="draft.team" maxlength="80" /></label>
+          <label class="kuapps-create-check" data-test="kuapps-create-cache-logs">
+            <input v-model="draft.cacheLogs" type="checkbox" />
+            <span>{{ t('kuapps.create.cacheLogs') }}<small>{{ t('kuapps.create.cacheLogsHint') }}</small></span>
+          </label>
           <p v-if="createError" class="kuapps-create-error">{{ createError }}</p>
           <div class="kuapps-create-actions">
             <button class="btn sm primary" type="submit" :disabled="createBusy || !draft.name">{{ t('kuapps.create.submit') }}</button>
@@ -1402,7 +1406,7 @@ function startCreate() {
     showBlockedNotice({ code: 'PLAN_REQUIRED', feature: 'kuaApps', required: 'pro', limit: applicationLimit.value })
     return
   }
-  draft.value = { name: '', environment: '', team: '' }
+  draft.value = { name: '', environment: '', team: '', cacheLogs: true }
   createError.value = ''
   creating.value = true
   nextTick(() => createIcons({ icons }))
@@ -1671,6 +1675,8 @@ defineExpose({ reloadActiveTab })
 .kuapps-create-form h2 { margin: 0; font-size: 18px; }
 .kuapps-create-form p { margin: 0; color: var(--text-dim); font-size: 12px; }
 .kuapps-create-form label { display: flex; flex-direction: column; gap: 4px; color: var(--text-dim); font-size: 12px; }
+.kuapps-create-form .kuapps-create-check { flex-direction: row; align-items: flex-start; gap: 8px; color: var(--text); }
+.kuapps-create-check small { display: block; color: var(--text-dim); }
 .kuapps-create-form input { height: 30px; padding: 0 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); }
 .kuapps-create-form .kuapps-create-error { color: var(--red); }
 .kuapps-create-actions { display: flex; flex-wrap: wrap; gap: 6px; }

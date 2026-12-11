@@ -239,6 +239,11 @@ const logRefreshTask = backgroundTaskRegistry.register({
 });
 logRefreshTask.setControls(createPeriodicTaskControls(logAutoRefresh, logRefreshTask, { runNow: () => logAutoRefresh.tick() }));
 logAutoRefresh.start({ task: logRefreshTask });
+// Logs of the resources attached to a KUA Application start caching when the user asks (#356).
+const applicationLogCacheModule = require('./lib/kua/applicationLogCache');
+applicationLogCacheModule.setApplicationLogCache(applicationLogCacheModule.createApplicationLogCache({
+  apmDatabase, taskRegistry: backgroundTaskRegistry, providerActive,
+}));
 // Proxmox guest and node RRD data is local and free; keep its history on a one-minute cadence (#336).
 const proxmoxTelemetry = require('./lib/proxmox/telemetryScheduler').createProxmoxTelemetryScheduler({ providerActive });
 const proxmoxTelemetryTask = backgroundTaskRegistry.register({

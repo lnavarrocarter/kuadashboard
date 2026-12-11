@@ -88,6 +88,13 @@
 
     <footer v-if="mode !== 'map'" class="kfind-footer">
       <span>{{ t('kuapps.find.selected', { count: selected.size }) }}</span>
+      <label v-if="selected.size && logEstimate?.available" class="kfind-logs" data-test="kuapps-find-cache-logs">
+        <input v-model="cacheLogs" type="checkbox" />
+        <span>
+          {{ t('kuapps.find.cacheLogs') }}
+          <small>{{ logCostText }}</small>
+        </span>
+      </label>
       <button class="btn sm primary" :disabled="!selected.size || attaching" data-test="kuapps-find-attach" @click="attach">
         {{ attaching ? t('kuapps.find.attaching') : t('kuapps.find.attach', { count: selected.size }) }}
       </button>
@@ -240,19 +247,49 @@ function typeLabel(resource, item = null) {
   return resource.type
 }
 
+// ── Logs of the selection (#356): checked by default when the application caches logs ──
+const logEstimate = ref(null)
+const cacheLogs = ref(true)
+let estimateTimer = null
+async function estimateLogs() {
+  if (!selection.size) { logEstimate.value = null; return }
+  try {
+    const data = await apiFetch(`/api/kua-apps/applications/${encodeURIComponent(props.applicationId)}/resources/log-estimate`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resources: [...selection.values()] }),
+    })
+    if (logEstimate.value === null && data.available) cacheLogs.value = data.cacheLogs !== false && !data.budget?.full
+    logEstimate.value = data
+  } catch {
+    logEstimate.value = null
+  }
+}
+watch(() => selection.size, () => { clearTimeout(estimateTimer); estimateTimer = setTimeout(estimateLogs, 250) })
+const logCostText = computed(() => {
+  const estimate = logEstimate.value
+  if (!estimate) return ''
+  if (estimate.budget?.full) return t('kuapps.find.cacheLogsBudget')
+  if (!estimate.groups) return t('kuapps.find.cacheLogsNone')
+  const refresh = estimate.refreshMinutes ? t('kuapps.find.cacheLogsRefresh', { minutes: estimate.refreshMinutes }) : t('kuapps.find.cacheLogsOnce')
+  const cost = estimate.cost?.transferUsdPerGb ? t('kuapps.find.cacheLogsCostAws') : t('kuapps.find.cacheLogsCostFree')
+  return t('kuapps.find.cacheLogsSummary', { count: estimate.groups, hours: estimate.firstLoadHours, refresh, cost })
+})
+
 // ── Attach the selection ──
 const attaching = ref(false)
 async function attach() {
   attaching.value = true
   try {
     const data = await apiFetch(`/api/kua-apps/applications/${encodeURIComponent(props.applicationId)}/resources/attach`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resources: [...selection.values()] }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resources: [...selection.values()], cacheLogs: !!(logEstimate.value?.available && logEstimate.value.groups && cacheLogs.value) }),
     })
     const added = data.items.filter(item => item.outcome === 'attached').length
     const failed = data.items.filter(item => item.outcome === 'failed')
     toast(t('kuapps.find.attached', { count: added, scopes: data.scopesAdded?.length || 0 }), failed.length ? 'warn' : 'success')
     if (failed.length) toast(t('kuapps.find.attachFailed', { list: failed.map(item => `${item.name}: ${item.error}`).join('; ') }), 'error')
+    if (data.logs?.status === 'started') toast(t('kuapps.find.cacheLogsStarted', { count: data.logs.groups }), 'success')
+    else if (data.logs?.status === 'budget') toast(t('kuapps.find.cacheLogsBudget'), 'warn')
     selection.clear()
+    logEstimate.value = null
     emit('attached', data)
     loadSuggestions()
   } catch (error) {
@@ -286,5 +323,7 @@ defineExpose({ mode, setMode })
 .kfind-chip.warn, .kfind-released .kfind-main strong { color: var(--warn, #d29922); }
 .kfind-failures { color: var(--warn, #d29922); font-size: 12px; margin: 0; }
 .kfind-more { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.kfind-logs { display: flex; gap: 6px; align-items: flex-start; flex: 1; font-size: 12px; }
+.kfind-logs small { display: block; color: var(--text-dim); }
 .kfind-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
 </style>

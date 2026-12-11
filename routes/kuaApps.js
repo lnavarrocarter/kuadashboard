@@ -1,6 +1,7 @@
 'use strict';
 
 const express = require('express');
+const { getApplicationLogCache } = require('../lib/kua/applicationLogCache');
 const { readKuaAppBundle, validateKuaAppBundle } = require('../lib/kua/kuaAppBundle');
 const { createKuaAppIo } = require('../lib/kua/kuaAppIo');
 const { ApplicationScopeService } = require('../lib/kua/applicationScopes');
@@ -363,10 +364,25 @@ function createKuaAppsRouter({ database, apmDatabase, auditLog, account = getAcc
     if (!raw.length || raw.length > 100) throw Object.assign(new Error('resources must have 1 to 100 items'), { statusCode: 400, code: 'INVALID' });
     const { resourceInput } = require('../lib/kua/changePlans');
     const inputs = raw.map((resource, index) => resourceInput(resource, index));
-    const { results, scopesAdded = [] } = applicationRegistry.attachResources(application, inputs, { expectedRevision: req.body?.expectedRevision, clearDetachments: true });
+    const { results, scopesAdded = [], logs } = applicationRegistry.attachResources(application, inputs, {
+      expectedRevision: req.body?.expectedRevision, clearDetachments: true, cacheLogs: req.body?.cacheLogs === true, actor: 'ui',
+    });
     const items = results.map(result => ({ name: result.input.name, outcome: result.error ? 'failed' : result.created ? 'attached' : 'already_member', ...(result.error ? { error: result.error } : {}) }));
     auditLog?.log({ category: 'kua', action: 'Resources attached', resource: application.name, context: 'kuapps', details: { applicationId: application.id, attached: items.filter(item => item.outcome === 'attached').length, scopesAdded: scopesAdded.length } });
-    return { items, scopesAdded: scopesAdded.map(({ provider, scopeId, location }) => ({ provider, scopeId, location })), revision: apmDatabase.getApplication(application.id).revision };
+    if (logs?.status === 'started') auditLog?.log({ category: 'kua', action: 'Log caching started', resource: application.name, context: 'kuapps', details: { applicationId: application.id, groups: logs.groups, refreshMinutes: logs.refreshMinutes, actor: 'ui' } });
+    return { items, scopesAdded: scopesAdded.map(({ provider, scopeId, location }) => ({ provider, scopeId, location })), revision: apmDatabase.getApplication(application.id).revision, ...(logs ? { logs } : {}) };
+  }));
+
+  // What caching the logs of these resources would read and cost, before attaching them (#356). Local only.
+  router.post('/applications/:applicationId/resources/log-estimate', (req, res) => send(res, 200, () => {
+    const application = apmDatabase.getApplication(req.params.applicationId);
+    if (!application) throw Object.assign(new Error('Application not found'), { statusCode: 404, code: 'NOT_FOUND' });
+    const raw = Array.isArray(req.body?.resources) ? req.body.resources : [];
+    if (!raw.length || raw.length > 100) throw Object.assign(new Error('resources must have 1 to 100 items'), { statusCode: 400, code: 'INVALID' });
+    const service = getApplicationLogCache();
+    if (!service) return { available: false };
+    const { resourceInput } = require('../lib/kua/changePlans');
+    return { available: true, cacheLogs: service.cachesLogs(application.id), ...service.estimateInputs(application, raw.map((resource, index) => resourceInput(resource, index))) };
   }));
 
   router.get('/agent-access', (_req, res) => send(res, 200, () => agentAccess.get()));

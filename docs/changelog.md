@@ -7,6 +7,10 @@ description: "What changed in each KUA release: new features, fixes and upgrade 
 
 ## Unreleased
 
+### Added
+
+- **KUApps cache the logs of attached resources (#356):** attaching resources from the resource finder, or from an agent's `resources.attach`, can start caching their logs: Lambda, GCP Cloud Run and Functions, Vercel and Kubernetes workloads. A checkbox, on by default, shows how many log groups, the first load (last 24 hours) and the cost before attaching. Pro and Team also refresh them at the plan's minimum interval; Free loads them once. The first load runs as a task in the task manager, with its cost. Detaching the resource or deleting the application stops the refresh, unless another application uses the same group. Nothing starts when the cache is full. The new-application form remembers whether the application caches logs. The per-resource log cache of an application now covers CloudWatch and Kubernetes too.
+
 ## v2.1.1 (2026-12-09)
 
 ### Fixed

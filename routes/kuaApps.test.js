@@ -572,6 +572,36 @@ test('the UI attaches several catalog resources at once, with their scopes and t
   } finally { await subject.close(); }
 });
 
+test('the UI estimates the logs of the resources it attaches and starts caching them only when asked (#356)', async () => {
+  const { setApplicationLogCache } = require('../lib/kua/applicationLogCache');
+  const activated = [];
+  setApplicationLogCache({
+    cachesLogs: () => true,
+    estimateInputs: (_application, inputs) => ({ groups: inputs.length, firstLoadHours: 24, refreshMinutes: 15, cost: { usd: 0, transferUsdPerGb: 0.09 }, budget: { full: false } }),
+    activate: (_application, resources, { actor }) => { activated.push([resources.map(resource => resource.name), actor]); return { status: 'started', groups: resources.length, refreshMinutes: 15 }; },
+    release() {},
+  });
+  const subject = await fixture();
+  try {
+    const application = subject.apmDatabase.createApplication({ name: 'Orders' });
+    const fn = { provider: 'aws', type: 'lambda', key: 'arn:aws:lambda:us-east-1:111111111111:function:api', name: 'api' };
+    const estimate = await subject.request(`/applications/${application.id}/resources/log-estimate`, { method: 'POST', body: { resources: [fn] } });
+    assert.equal(estimate.status, 200);
+    assert.deepEqual([estimate.body.available, estimate.body.cacheLogs, estimate.body.groups, estimate.body.cost.transferUsdPerGb], [true, true, 1, 0.09]);
+    assert.equal(activated.length, 0, 'an estimate starts nothing');
+
+    const plain = await subject.request(`/applications/${application.id}/resources/attach`, { method: 'POST', body: { resources: [fn] } });
+    assert.equal(plain.body.logs, undefined);
+    const other = { ...fn, key: 'arn:aws:lambda:us-east-1:111111111111:function:worker', name: 'worker' };
+    const cached = await subject.request(`/applications/${application.id}/resources/attach`, { method: 'POST', body: { resources: [other], cacheLogs: true } });
+    assert.equal(cached.body.logs.status, 'started');
+    assert.deepEqual(activated, [[['worker'], 'ui']]);
+  } finally {
+    setApplicationLogCache(null);
+    await subject.close();
+  }
+});
+
 test('syncing now and refreshing the team space are audited (#329)', async () => {
   const database = new ArchitectureDatabase({ filePath: ':memory:' });
   const apmDatabase = new ApmDatabase({ filePath: ':memory:' });
