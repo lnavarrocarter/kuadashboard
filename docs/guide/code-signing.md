@@ -160,6 +160,8 @@ Possible causes:
 
 ### macOS app not opening after install
 
+For an unsigned download blocked by quarantine, follow the [installation troubleshooting steps](/guide/installation#macos-quarantine), including checksum verification and the app-only quarantine command. This is a local workaround, not a substitute for signing and notarization.
+
 Possible causes:
 
 - Notarization did not run due to missing Apple secrets.

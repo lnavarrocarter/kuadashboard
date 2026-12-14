@@ -62,9 +62,38 @@ Descarga el instalador más reciente para tu plataforma desde la página de [Des
 
 ### Modelo de confianza en Windows y macOS
 
-Los releases de escritorio se distribuyen con firma de codigo (Windows) y notarizacion (macOS).
+Los builds de escritorio admiten firma de código (Windows y macOS) y notarización (macOS), pero los releases compilados sin las credenciales necesarias no están firmados. El release macOS 2.1.1 no está firmado ni notarizado, por lo que Gatekeeper puede bloquear la primera apertura.
 
 Para ver el proceso completo de generacion/exportacion de certificados y configuracion de secrets en CI, revisa [Firma de Codigo y Notarizacion](/es/guide/code-signing).
+
+### macOS: "KuaDashboard está dañado" {#macos-quarantine}
+
+macOS puede mostrar **"KuaDashboard está dañado y no puede abrirse. Deberías moverlo al basurero"**, o indicar que no se puede verificar el desarrollador. En un release sin firma, esto puede deberse a la marca de cuarentena aplicada a las descargas del navegador; no significa necesariamente que la descarga esté corrupta.
+
+::: warning Solo para una descarga verificada y de confianza
+Descarga únicamente desde los [releases oficiales](https://github.com/lnavarrocarter/kuadashboard/releases). Antes de omitir la advertencia, compara el DMG descargado con `SHA256SUMS.txt` del **mismo release**. Si el checksum no coincide, o macOS informa malware o que la app dañará tu computador, detente: no uses los comandos siguientes.
+:::
+
+1. Descarga el DMG para tu Mac: `KuaDashboard-<version>-arm64.dmg` para Apple Silicon, o `KuaDashboard-<version>.dmg` para Intel. Verifica su checksum en Terminal, reemplazando el nombre de ejemplo por el archivo descargado:
+
+   ```bash
+   shasum -a 256 "$HOME/Downloads/KuaDashboard-2.1.1-arm64.dmg"
+   ```
+
+   Compara el hash con la entrada de ese archivo en `SHA256SUMS.txt`.
+
+2. Abre el DMG y arrastra **KuaDashboard.app** a **Aplicaciones**. Abre la copia instalada, no la que está dentro del DMG. Si macOS ofrece **Configuración del Sistema → Privacidad y seguridad → Abrir de todos modos** después de bloquearla, úsalo solo tras la verificación anterior.
+
+3. Si la advertencia de cuarentena sigue impidiendo abrir la app verificada, cierra KuaDashboard y ejecuta:
+
+   ```bash
+   xattr -dr com.apple.quarantine "/Applications/KuaDashboard.app"
+   open "/Applications/KuaDashboard.app"
+   ```
+
+   Esto elimina únicamente el atributo de cuarentena de KuaDashboard y sus archivos internos. **No** desactiva Gatekeeper globalmente, firma ni notariza la app, ni repara una descarga corrupta. Nunca apliques el comando a todo `/Applications`, a tu carpeta personal ni al DMG descargado.
+
+Una actualización sin firma o una reinstalación puede requerir repetir estos pasos. Si la app sigue sin abrir, vuelve a descargarla del release oficial y verifica su checksum en lugar de desactivar las protecciones de macOS.
 
 ### Linux — AppImage
 

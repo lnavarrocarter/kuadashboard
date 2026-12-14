@@ -160,6 +160,8 @@ Posibles causas:
 
 ### La app de macOS no abre despues de instalar
 
+Si la cuarentena bloquea una descarga sin firma, sigue los [pasos de solución en la guía de instalación](/es/guide/installation#macos-quarantine), incluida la verificación del checksum y el comando limitado a la app. Es una solución local, no un reemplazo de la firma y la notarización.
+
 Posibles causas:
 
 - La notarizacion no corrio por falta de secretos Apple.
