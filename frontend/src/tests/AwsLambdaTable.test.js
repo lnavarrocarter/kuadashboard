@@ -42,7 +42,8 @@ describe('AwsView Lambda table (A05)', () => {
 
   it('opening the view reads the functions and their activity once, not twice', async () => {
     const fetchMock = vi.fn(async url => {
-      const body = String(url).endsWith('/api/cloud/aws/lambda') ? [fn('orders', {})] : {}
+      const path = String(url).split('?')[0]
+      const body = path.endsWith('/api/cloud/aws/lambda') ? [fn('orders', {})] : path.endsWith('/activity') ? { functions: {} } : []
       return { ok: true, headers: { get: () => 'application/json' }, json: async () => body }
     })
     vi.stubGlobal('fetch', fetchMock)
