@@ -1,5 +1,5 @@
 ---
-description: "Configura credenciales en KUA: perfiles de AWS, SSO y credenciales temporales, configuraciones de gcloud y service accounts, tokens de Vercel y kubeconfigs, cifrados en tu computador."
+description: "Configura credenciales en KUA: perfiles de AWS, SSO y credenciales temporales, configuraciones de gcloud y service accounts, tokens de Vercel, conexiones MySQL y kubeconfigs, cifrados en tu computador."
 ---
 
 # Configurar credenciales
@@ -46,3 +46,25 @@ KuaDashboard lee kubeconfig desde `KUBECONFIG`, `~/.kube/config`, YAML importado
 4. Usa una identidad dedicada con los permisos RBAC mínimos necesarios. Evita credenciales con cluster-admin.
 
 Referencias oficiales: [Organizar acceso con kubeconfig](https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/) y [Buenas prácticas de RBAC](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
+## MySQL
+
+El plugin MySQL (MySQL 8 y MariaDB 10.6+) lee la estructura y la salud de un servidor y nunca las filas de una tabla. Actívalo en **Plugins** y crea una conexión MySQL.
+
+1. Crea un usuario que vea la estructura pero no los datos:
+
+   ```sql
+   CREATE USER 'kua_ro'@'%' IDENTIFIED BY '…';
+   GRANT PROCESS ON *.* TO 'kua_ro'@'%';
+   GRANT SELECT ON performance_schema.* TO 'kua_ro'@'%';
+   -- Uno por esquema que muestre KUA: REFERENCES revela su estructura, no sus filas.
+   GRANT REFERENCES ON shop.* TO 'kua_ro'@'%';
+   ```
+
+2. Completa `MYSQL_HOST`, `MYSQL_PORT` (3306 por defecto), `MYSQL_USER` y `MYSQL_PASSWORD`. La contraseña queda en el llavero de este computador.
+3. Elige cómo se verifica TLS:
+   - **Verificar certificado** revisa el certificado y el nombre del host. Pega la CA del servidor en `MYSQL_CA_PEM` si la emitió una CA en la que este computador no confía, como el certificado que genera MySQL (`ca.pem` en el directorio de datos).
+   - **Verificar solo la CA** revisa el certificado con la CA que pegues, pero no el nombre del host. Úsalo con un servidor al que llegas por un túnel.
+   - **Sin TLS** solo corresponde en una red de confianza. Los usuarios de MySQL 8 con `caching_sha2_password` necesitan TLS: KUA no pide la clave del servidor por una conexión sin cifrar.
+4. Elige el entorno y qué pueden hacer los agentes de IA con la conexión (apagado por defecto). Los agentes tendrán herramientas para usarla en una versión posterior.
+
+Referencias oficiales: [privilegios de MySQL](https://dev.mysql.com/doc/refman/8.4/en/privileges-provided.html) y [conexiones cifradas](https://dev.mysql.com/doc/refman/8.4/en/using-encrypted-connections.html).

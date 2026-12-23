@@ -148,3 +148,71 @@ describe('Proxmox credential profile (#195)', () => {
     wrapper.unmount()
   })
 })
+
+describe('MySQL connection profile (#532)', () => {
+  const type = async (wrapper, selector, value) => {
+    const input = document.body.querySelector(selector)
+    input.value = value
+    input.dispatchEvent(new Event(input.tagName === 'SELECT' ? 'change' : 'input'))
+    await wrapper.vm.$nextTick()
+  }
+  const saveButton = (label = 'Save profile') => [...document.body.querySelectorAll('button')].find(button => button.textContent.trim() === label)
+
+  it('needs a host and a user, keeps TLS verified, and starts agents off', async () => {
+    const wrapper = mount(ProfileModal, { attachTo: document.body, props: { show: true, defaultProvider: 'mysql' } })
+    await type(wrapper, 'input', 'shop-db')
+    expect(saveButton().disabled).toBe(true)
+    await type(wrapper, '[data-test="mysql-host"]', ' db.lan ')
+    await type(wrapper, '[data-test="mysql-user"]', 'kua_ro')
+    await type(wrapper, '[data-test="mysql-password"]', ' pass with spaces ')
+    expect(saveButton().disabled).toBe(false)
+    await type(wrapper, '[data-test="mysql-port"]', '33o6')
+    expect(saveButton().disabled, 'a port is a number').toBe(true)
+    await type(wrapper, '[data-test="mysql-port"]', '3307')
+
+    saveButton().click()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('save')[0][0]).toMatchObject({
+      provider: 'mysql',
+      keys: { MYSQL_HOST: 'db.lan', MYSQL_PORT: '3307', MYSQL_USER: 'kua_ro', MYSQL_PASSWORD: ' pass with spaces ', MYSQL_TLS: 'verify', MYSQL_ENVIRONMENT: 'development', MYSQL_AI_LEVEL: '0' },
+    })
+    expect(wrapper.emitted('save')[0][0].keys.MYSQL_CA_PEM).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('verify-ca needs the CA, and no TLS sends no CA', async () => {
+    const wrapper = mount(ProfileModal, { attachTo: document.body, props: { show: true, defaultProvider: 'mysql' } })
+    await type(wrapper, 'input', 'tunnel-db')
+    await type(wrapper, '[data-test="mysql-host"]', '127.0.0.1')
+    await type(wrapper, '[data-test="mysql-user"]', 'kua_ro')
+    document.body.querySelector('[data-test="mysql-tls-verify-ca"]').click()
+    await wrapper.vm.$nextTick()
+    expect(saveButton().disabled).toBe(true)
+    await type(wrapper, '[data-test="mysql-ca"]', '-----BEGIN CERTIFICATE-----\nX\n-----END CERTIFICATE-----')
+    expect(saveButton().disabled).toBe(false)
+    document.body.querySelector('[data-test="mysql-tls-off"]').click()
+    await wrapper.vm.$nextTick()
+    expect(document.body.querySelector('[data-test="mysql-ca"]')).toBeNull()
+    saveButton().click()
+    await wrapper.vm.$nextTick()
+    const { keys } = wrapper.emitted('save')[0][0]
+    expect([keys.MYSQL_TLS, keys.MYSQL_CA_PEM]).toEqual(['off', undefined])
+    wrapper.unmount()
+  })
+
+  it('an edit keeps the stored environment, agent level, TLS and password unless changed', async () => {
+    const profile = { id: 'm1', name: 'shop-db', provider: 'mysql', keyNames: ['MYSQL_HOST', 'MYSQL_USER', 'MYSQL_PASSWORD', 'MYSQL_TLS', 'MYSQL_AI_LEVEL'] }
+    const wrapper = mount(ProfileModal, { attachTo: document.body, props: { show: false, profile } })
+    await wrapper.setProps({ show: true })
+    expect(document.body.querySelector('[data-test="mysql-tls-modes"]')).toBeNull()
+    saveButton('Save').click()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('save')[0][0].keys).toEqual({})
+
+    await type(wrapper, '[data-test="mysql-ai-level"]', '1')
+    saveButton('Save').click()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('save')[1][0].keys).toEqual({ MYSQL_AI_LEVEL: '1' })
+    wrapper.unmount()
+  })
+})

@@ -28,6 +28,7 @@
               <option value="aws">Amazon Web Services (AWS)</option>
               <option value="vercel">Vercel</option>
               <option value="proxmox">Proxmox VE</option>
+              <option value="mysql">MySQL / MariaDB</option>
               <option value="generic">{{ t('profm.generic') }}</option>
             </select>
           </label>
@@ -241,6 +242,56 @@
                 <textarea v-model="form.keys.PROXMOX_CA_PEM" class="ctrl-input code-input" rows="5" placeholder="-----BEGIN CERTIFICATE-----" />
               </label>
               <span v-else class="text-dim" style="font-size:12px">{{ t('proxmox.tls.systemHint') }}</span>
+            </template>
+
+            <!-- MySQL / MariaDB fields (#532) -->
+            <template v-else-if="form.provider === 'mysql'">
+              <div class="gcloud-info-box" data-test="mysql-user-hint">{{ t('mysql.form.userHint') }}</div>
+              <div class="mysql-form-row">
+                <label class="field-label">
+                  MYSQL_HOST
+                  <input v-model="form.keys.MYSQL_HOST" class="ctrl-input" placeholder="db.example.lan" data-test="mysql-host" />
+                </label>
+                <label class="field-label mysql-port">
+                  MYSQL_PORT
+                  <input v-model="form.keys.MYSQL_PORT" class="ctrl-input" inputmode="numeric" placeholder="3306" data-test="mysql-port" />
+                </label>
+              </div>
+              <label class="field-label">
+                MYSQL_USER
+                <input v-model="form.keys.MYSQL_USER" class="ctrl-input" placeholder="kua_ro" autocomplete="off" data-test="mysql-user" />
+              </label>
+              <label class="field-label">
+                MYSQL_PASSWORD
+                <input v-model="form.keys.MYSQL_PASSWORD" class="ctrl-input" type="password" autocomplete="new-password" :placeholder="isEdit ? t('mysql.form.keepPassword') : ''" data-test="mysql-password" />
+              </label>
+              <template v-if="!isEdit">
+                <div class="auth-mode-tabs" data-test="mysql-tls-modes">
+                  <button v-for="mode in MYSQL_TLS_MODES" :key="mode" type="button" :class="['auth-mode-tab', { active: mysqlTlsMode === mode }]" :data-test="`mysql-tls-${mode}`" @click="mysqlTlsMode = mode">{{ t(`mysql.tls.${mode}`) }}</button>
+                </div>
+                <span class="text-dim" style="font-size:12px">{{ t(`mysql.tls.${mysqlTlsMode}Hint`) }}</span>
+              </template>
+              <label v-if="isEdit || mysqlTlsMode !== 'off'" class="field-label">
+                MYSQL_CA_PEM <small v-if="mysqlTlsMode === 'verify'" class="text-dim">{{ t('mysql.form.optional') }}</small>
+                <textarea v-model="form.keys.MYSQL_CA_PEM" class="ctrl-input code-input" rows="4" placeholder="-----BEGIN CERTIFICATE-----" data-test="mysql-ca" />
+              </label>
+              <label class="field-label">
+                {{ t('mysql.form.environment') }}
+                <select v-model="form.keys.MYSQL_ENVIRONMENT" class="ctrl-select" data-test="mysql-environment">
+                  <option v-if="isEdit" value="">{{ t('mysql.form.unchanged') }}</option>
+                  <option value="development">{{ t('mysql.form.env.development') }}</option>
+                  <option value="staging">{{ t('mysql.form.env.staging') }}</option>
+                  <option value="production">{{ t('mysql.form.env.production') }}</option>
+                </select>
+              </label>
+              <label class="field-label">
+                {{ t('mysql.policy.title') }}
+                <select v-model="form.keys.MYSQL_AI_LEVEL" class="ctrl-select" data-test="mysql-ai-level">
+                  <option v-if="isEdit" value="">{{ t('mysql.form.unchanged') }}</option>
+                  <option v-for="level in ['0', '1', '2', '3']" :key="level" :value="level">{{ level }} · {{ t(`mysql.policy.level.${level}`) }}</option>
+                </select>
+              </label>
+              <span class="text-dim" style="font-size:12px">{{ t('mysql.policy.modelProvider') }}</span>
             </template>
 
             <!-- Vercel fields -->
@@ -758,6 +809,11 @@ function submitGcloud() {
 // Proxmox VE (#195): URL, API token and how the server certificate is verified.
 const PROXMOX_KEYS = () => ({ PROXMOX_URL: '', PROXMOX_TOKEN_ID: '', PROXMOX_TOKEN_SECRET: '', PROXMOX_TLS_FINGERPRINT: '', PROXMOX_CA_PEM: '' })
 const proxmoxTlsMode = ref('pinned')
+// MySQL / MariaDB (#532): host, read-only user, TLS mode, environment and what agents may do.
+// TLS is verified unless the person turns it off; agents start at level 0 (off).
+const MYSQL_TLS_MODES = ['verify', 'verify-ca', 'off']
+const MYSQL_KEYS = () => ({ MYSQL_HOST: '', MYSQL_PORT: '', MYSQL_USER: '', MYSQL_PASSWORD: '', MYSQL_CA_PEM: '', MYSQL_ENVIRONMENT: 'development', MYSQL_AI_LEVEL: '0' })
+const mysqlTlsMode = ref('verify')
 const proxmoxCertificate = ref(null)
 const proxmoxCertificateError = ref('')
 const proxmoxCertificateLoading = ref(false)
@@ -792,6 +848,7 @@ const defaultForm = () => ({
     VERCEL_API_TOKEN: '',
     VERCEL_TEAM_ID: '',
     ...PROXMOX_KEYS(),
+    ...MYSQL_KEYS(),
   },
   genericPairs: [{ key: '', value: '', tags: [], newTag: '' }],
 })
@@ -812,6 +869,7 @@ watch(() => props.show, (v) => {
   gcloudAccounts.value      = []
   awsAuthMode.value         = 'manual'
   proxmoxTlsMode.value      = 'pinned'
+  mysqlTlsMode.value        = 'verify'
   proxmoxCertificate.value  = null
   proxmoxCertificateError.value = ''
   resetSsoState()
@@ -831,6 +889,9 @@ watch(() => props.show, (v) => {
         VERCEL_API_TOKEN: '',
         VERCEL_TEAM_ID: '',
         ...PROXMOX_KEYS(),
+        // Stored values come masked: an edit changes the environment and the agent level only
+        // when the person picks one, never back to the defaults.
+        ...MYSQL_KEYS(), MYSQL_ENVIRONMENT: '', MYSQL_AI_LEVEL: '',
       },
       genericPairs: props.profile.keyNames?.map(k => ({
         key: k, value: '', tags: props.profile.meta?.[k]?.tags?.slice() || [], newTag: '',
@@ -854,6 +915,12 @@ const canSave = computed(() => {
     // A self-signed Proxmox needs its certificate pinned or its CA; never an unverified connection.
     if (proxmoxTlsMode.value === 'pinned' && !keys.PROXMOX_TLS_FINGERPRINT.trim()) return false
     if (proxmoxTlsMode.value === 'ca' && !keys.PROXMOX_CA_PEM.trim()) return false
+  }
+  if (form.value.provider === 'mysql' && !isEdit.value) {
+    const keys = form.value.keys
+    if (!keys.MYSQL_HOST.trim() || !keys.MYSQL_USER.trim()) return false
+    if (keys.MYSQL_PORT.trim() && !/^\d{1,5}$/.test(keys.MYSQL_PORT.trim())) return false
+    if (mysqlTlsMode.value === 'verify-ca' && !keys.MYSQL_CA_PEM.trim()) return false
   }
   return true
 })
@@ -897,6 +964,12 @@ function submit() {
   } else if (provider === 'vercel') {
     if (keys.VERCEL_API_TOKEN)          finalKeys.VERCEL_API_TOKEN = keys.VERCEL_API_TOKEN
     if (keys.VERCEL_TEAM_ID)            finalKeys.VERCEL_TEAM_ID = keys.VERCEL_TEAM_ID
+  } else if (provider === 'mysql') {
+    for (const key of ['MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYSQL_ENVIRONMENT', 'MYSQL_AI_LEVEL']) if (keys[key].trim()) finalKeys[key] = keys[key].trim()
+    // The password is kept as typed: spaces can be part of it.
+    if (keys.MYSQL_PASSWORD) finalKeys.MYSQL_PASSWORD = keys.MYSQL_PASSWORD
+    if (!isEdit.value) finalKeys.MYSQL_TLS = mysqlTlsMode.value
+    if ((isEdit.value || mysqlTlsMode.value !== 'off') && keys.MYSQL_CA_PEM.trim()) finalKeys.MYSQL_CA_PEM = keys.MYSQL_CA_PEM.trim()
   } else if (provider === 'proxmox') {
     for (const key of ['PROXMOX_URL', 'PROXMOX_TOKEN_ID', 'PROXMOX_TOKEN_SECRET']) if (keys[key].trim()) finalKeys[key] = keys[key].trim()
     if (proxmoxTlsMode.value === 'pinned' && keys.PROXMOX_TLS_FINGERPRINT.trim()) finalKeys.PROXMOX_TLS_FINGERPRINT = keys.PROXMOX_TLS_FINGERPRINT.trim()
@@ -957,6 +1030,7 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.mysql-form-row { display: grid; grid-template-columns: 1fr 110px; gap: 8px; }
 /* Auth mode tabs */
 .auth-mode-tabs {
   display: flex;

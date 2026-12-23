@@ -25,6 +25,7 @@ export const useEnvStore = defineStore('envManager', () => {
   const awsProfiles     = computed(() => profiles.value.filter(p => p.provider === 'aws'))
   const vercelProfiles  = computed(() => profiles.value.filter(p => p.provider === 'vercel'))
   const proxmoxProfiles = computed(() => profiles.value.filter(p => p.provider === 'proxmox'))
+  const mysqlProfiles   = computed(() => profiles.value.filter(p => p.provider === 'mysql'))
   const genericProfiles = computed(() => profiles.value.filter(p => p.provider === 'generic'))
 
   function findById(id) {
@@ -148,7 +149,7 @@ export const useEnvStore = defineStore('envManager', () => {
 
   return {
     profiles, loading, error,
-    gcpProfiles, awsProfiles, vercelProfiles, proxmoxProfiles, genericProfiles,
+    gcpProfiles, awsProfiles, vercelProfiles, proxmoxProfiles, mysqlProfiles, genericProfiles,
     findById,
     fetchProfiles, fetchProfile,
     createProfile, updateProfile, deleteProfile, exportProfile, importEnv,
