@@ -11,6 +11,12 @@
  *   GET /connections          MySQL connections with their agent policy, without connecting
  *   POST /explain {sql}       the plan of a SELECT (EXPLAIN)
  *   POST /query {sql, limit}  one read statement with a row and byte limit and masked columns
+ *   POST /changes {sql, reason}   preview a write an agent proposes (level 3) and store it as a plan
+ *   GET /changes, /changes/:id    the plans, newest first (?status=pending)
+ *   POST /changes/:id/reject      close a pending plan without running it
+ *
+ * There is no route that applies a change: a person approves it in the KUA desktop app, which
+ * asks the server through its IPC channel (server.js), out of reach of anything that speaks HTTP.
  *
  * Requests from an AI agent (X-KUA-Actor: mcp, lib/mcp/kuaMcp.mjs) need level 1 of the connection
  * for structure and health (lib/mysql/policy.js); people in the KUA interface read those at any
@@ -20,7 +26,8 @@
  * Profile keys (Env Manager, provider "mysql"): MYSQL_HOST, MYSQL_PORT, MYSQL_USER,
  * MYSQL_PASSWORD, MYSQL_TLS ("verify" by default, "verify-ca" or "off"), MYSQL_CA_PEM, MYSQL_AI_LEVEL (0-3)
  * MYSQL_ENVIRONMENT, MYSQL_AGENT_SCHEMAS (schemas agents may read rows from, comma-separated) and
- * MYSQL_MASK_COLUMNS (more column-name fragments to mask). The password never leaves this module:
+ * MYSQL_MASK_COLUMNS (more column-name fragments to mask), MYSQL_WRITE_USER and MYSQL_WRITE_PASSWORD
+ * (the user approved changes run with) and MYSQL_ALLOW_DDL (DDL on a production connection). The password never leaves this module:
  * not in answers, logs or errors. Only /query reads the rows of a user table.
  */
 
@@ -30,12 +37,13 @@ const { createMysqlClient } = require('../lib/mysql/client');
 const { connectionPolicy, requireLevel } = require('../lib/mysql/policy');
 const { agentSchemas, lexerSafeSqlMode, maskFragments, parseReadStatement, shapeResult } = require('../lib/mysql/readQuery');
 const { readHealth, readOverview, readSchema } = require('../lib/mysql/structure');
+const { safeError } = require('../lib/mysql/safeError');
 
 const STRUCTURE_CACHE_MS = 30 * 1000;
 const HEALTH_CACHE_MS = 10 * 1000;
 const STATUS_BY_KIND = {
   invalid_profile: 400, invalid_schema: 400, not_found: 404, invalid_credentials: 401, forbidden: 403,
-  policy: 403, schema_not_allowed: 403, invalid_query: 400, tls: 502, unreachable: 502, timeout: 504, failed: 502,
+  policy: 403, schema_not_allowed: 403, invalid_query: 400, no_writer: 409, busy: 429, tls: 502, unreachable: 502, timeout: 504, failed: 502,
 };
 
 async function resolveMysqlProfile(profileId, store = getStore()) {
@@ -57,6 +65,9 @@ async function resolveMysqlProfile(profileId, store = getStore()) {
     policy: connectionPolicy(keys),
     agentSchemas: agentSchemas(keys.MYSQL_AGENT_SCHEMAS),
     maskColumns: maskFragments(keys.MYSQL_MASK_COLUMNS),
+    // The write user runs only changes a person approved in KUA (#534); it is never used to read.
+    writer: keys.MYSQL_WRITE_USER ? { user: keys.MYSQL_WRITE_USER, password: keys.MYSQL_WRITE_PASSWORD || '' } : null,
+    allowDdl: ['1', 'true', 'yes'].includes(String(keys.MYSQL_ALLOW_DDL || '').toLowerCase()),
   };
 }
 
@@ -71,21 +82,8 @@ async function listMysqlConnections(store = getStore()) {
 
 const isAgent = req => String(req.get('X-KUA-Actor') || '').toLowerCase() === 'mcp';
 
-// MySQL errors whose message is built from the statement itself (names, syntax) or says nothing
-// of the data. Any other message can carry a value, as in EXTRACTVALUE(1, CONCAT('~', email)):
-// those are answered with their code only, in the response and in the audit log.
-const SAFE_MESSAGE_CODES = new Set([
-  'ER_PARSE_ERROR', 'ER_BAD_FIELD_ERROR', 'ER_NO_SUCH_TABLE', 'ER_BAD_TABLE_ERROR', 'ER_BAD_DB_ERROR', 'ER_NO_DB_ERROR',
-  'ER_NON_UNIQ_ERROR', 'ER_WRONG_FIELD_WITH_GROUP', 'ER_MIX_OF_GROUP_FUNC_AND_FIELDS', 'ER_SP_DOES_NOT_EXIST',
-  'ER_WRONG_NUMBER_OF_COLUMNS_IN_SELECT', 'ER_OPERAND_COLUMNS', 'ER_SUBQUERY_NO_1_ROW', 'ER_NOT_SUPPORTED_YET',
-  'ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION', 'ER_DBACCESS_DENIED_ERROR', 'ER_TABLEACCESS_DENIED_ERROR',
-  'ER_COLUMNACCESS_DENIED_ERROR', 'ER_SPECIFIC_ACCESS_DENIED_ERROR', 'ER_PROCACCESS_DENIED_ERROR', 'ER_WRONG_PARAMCOUNT_TO_NATIVE_FCT',
-  'ER_FUNC_INEXISTENT_NAME_COLLISION', 'ER_ILLEGAL_REFERENCE', 'ER_VIEW_INVALID',
-]);
-function readError(error) {
-  if (!error?.mysqlCode || error.kind !== 'failed' || SAFE_MESSAGE_CODES.has(error.mysqlCode)) return error;
-  return Object.assign(new Error(`MySQL refused the statement (${error.mysqlCode}); its message is not shown because it can carry row values`), { kind: 'failed', mysqlCode: error.mysqlCode });
-}
+// A MySQL message that can carry a value is answered with its code only (lib/mysql/safeError.js).
+const readError = safeError;
 // Only the user, in KUA, changes the level: an agent is told so instead of retrying.
 const POLICY_HINT = 'The user can change it in KUA → MySQL → Overview; do not retry until they do';
 
@@ -93,6 +91,7 @@ function createMysqlRouter({
   resolveProfile = resolveMysqlProfile,
   listConnections = listMysqlConnections,
   audit = require('../lib/auditLog'),
+  changes = null,
   createClient = createMysqlClient,
   overview = readOverview,
   schema = readSchema,
@@ -212,6 +211,50 @@ function createMysqlRouter({
     });
     return { answer, details: { statement: answer.statement, rows: answer.rowCount, truncated: answer.truncated, masked: answer.masked } };
   }));
+
+  if (changes) {
+    // The KUA UI never proposes changes: a request without the MCP header still comes from a
+    // program using the KUA API, and is shown as one (lib/agentPlanGuard.js guards it as an agent).
+    const requesterOf = req => (isAgent(req) ? 'mcp' : 'api');
+    // An agent reads only the plans of connections that still allow it level 3.
+    const agentMayRead = async plan => {
+      try { return (await resolveProfile(plan.profileId)).policy.level >= 3; } catch { return false; }
+    };
+    router.post('/changes', async (req, res) => {
+      try {
+        res.json(await changes.preview({ profileId: req.get('X-Profile-Id') || '', sql: req.body?.sql, reason: req.body?.reason, actor: requesterOf(req) }));
+      } catch (error) {
+        const safe = readError(error);
+        record(req, 'MySQL change refused', { sql: String(req.body?.sql ?? '').slice(0, 4000), reason: safe.kind || 'failed', error: safe.message }, 'warning');
+        fail(res, safe);
+      }
+    });
+    router.get('/changes', async (req, res) => {
+      try {
+        const profileId = req.get('X-Profile-Id');
+        let plans = changes.list({ status: req.query.status || undefined }).filter(plan => !profileId || plan.profileId === profileId);
+        if (isAgent(req)) {
+          const allowed = await Promise.all(plans.map(agentMayRead));
+          plans = plans.filter((_, index) => allowed[index]);
+        }
+        res.json({ changes: plans });
+      } catch (error) { fail(res, error); }
+    });
+    router.get('/changes/:id', async (req, res) => {
+      try {
+        const plan = changes.get(req.params.id);
+        if (isAgent(req) && !(await agentMayRead(plan))) throw Object.assign(new Error(`This connection no longer lets agents request changes. ${POLICY_HINT}`), { kind: 'policy' });
+        res.json(plan);
+      } catch (error) { fail(res, error); }
+    });
+    // Rejecting is the person's decision too: from the KUA UI.
+    router.post('/changes/:id/reject', (req, res) => {
+      try {
+        if (isAgent(req)) throw Object.assign(new Error('Only the user rejects a change, in KUA → MySQL → Requests'), { kind: 'policy' });
+        res.json(changes.reject(req.params.id, { by: 'ui' }));
+      } catch (error) { fail(res, error); }
+    });
+  }
 
   router.get('/overview', cached(() => 'overview', STRUCTURE_CACHE_MS, client => overview(client.session)));
   router.get('/schemas/:schema', cached(req => `schema:${req.params.schema}`, STRUCTURE_CACHE_MS, (client, req) => schema(client.session, req.params.schema)));

@@ -74,6 +74,43 @@ jobs:
           name: kua-vscode
           path: vscode/dist/kuadashboard.vsix
 
+  # MySQL changes (#534) against real servers: rehearsal, approval, abort when rows grew, DDL.
+  mysql-integration:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: kua-it-root
+        ports: ['33084:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pkua-it-root"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: kua-it-root
+        ports: ['33011:3306']
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Run the MySQL integration tests
+        env:
+          KUA_MYSQL_IT: mysql84=127.0.0.1:33084,maria11=127.0.0.1:33011
+          KUA_MYSQL_IT_ROOT_PASSWORD: kua-it-root
+        run: node --test lib/mysql/changes.integration.test.js
+
   docs:
     needs: tests
     runs-on: ubuntu-latest

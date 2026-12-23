@@ -66,6 +66,8 @@ Todas leen, excepto `apply_application_change`, que aplica un cambio de KUApps q
 | `database_health` (nivel 1) | Conexiones, procesos (nunca el texto de sus sentencias), esperas por bloqueos y las sentencias normalizadas más lentas |
 | `explain_query` (nivel 2) | El plan de un SELECT, como la tabla clásica de EXPLAIN |
 | `run_read_query` (nivel 2) | Un SELECT, SHOW, DESCRIBE o EXPLAIN revisado: solo lectura, límites de filas y tamaño, columnas sensibles enmascaradas |
+| `preview_database_change` (nivel 3) | Propone un cambio: KUA lo ensaya, lo deshace y espera a que lo apruebes en la app de escritorio |
+| `get_database_change` | El estado de un cambio propuesto: pendiente, aplicado, abortado, fallido, rechazado, vencido o desconocido |
 
 Las herramientas del Advisor y de logs aceptan `format` (`markdown` por defecto, o `json` para los datos crudos) y `lang` (`en` o `es`). `profile` acepta el id o el nombre de un perfil de KUA, o el nombre de un perfil de la CLI de AWS o de una configuración de gcloud de este equipo (por ejemplo `prod`), así el agente puede trabajar antes de agregar el perfil a KUA. Se puede omitir cuando hay un solo perfil de ese proveedor.
 
@@ -86,7 +88,7 @@ Cada conexión MySQL tiene un nivel para agentes, que se elige en el formulario 
 | 0 · Apagado | Nada |
 | 1 · Estructura | `describe_database`, `database_health`: sin valores |
 | 2 · Lectura | Además `explain_query` y `run_read_query` |
-| 3 · Pedir escrituras | Además proponer escrituras que apruebas en KUA (llega en una versión posterior) |
+| 3 · Pedir escrituras | Además `preview_database_change`: cambios que apruebas en KUA (ver [Proponer cambios en MySQL](#proponer-cambios-en-mysql)) |
 
 Una lectura pasa por varias capas, para que ninguna tenga que ser perfecta:
 
@@ -98,6 +100,24 @@ Una lectura pasa por varias capas, para que ninguna tenga que ser perfecta:
 `explain_query` es nivel 2 y no 1 porque un plan puede revelar valores: una condición sobre una fila puede volverse "Impossible WHERE", un bit a la vez. El nivel se comprueba en cada llamada a `/api/cloud/mysql/query` y `/explain`, también sin la cabecera del servidor MCP.
 
 Enmascarar por nombre no es perfecto: una expresión o un alias pueden llevar un valor con otro nombre. Lo que lee un agente se envía a su proveedor de modelo. Cada lectura y rechazo de un agente queda en el audit log (categoría MySQL, actor MCP) con su sentencia, el número de filas y las columnas enmascaradas, nunca los valores.
+
+### Proponer cambios en MySQL
+
+En el nivel 3, un agente puede proponer un cambio con `preview_database_change`. Solo tú lo aplicas, en la app de escritorio de KUA. Ninguna herramienta ni ruta HTTP aplica un cambio, así que un `confirm: true` de un agente no hace nada, y un agente tampoco puede rechazarlo. El agente lee el resultado con `get_database_change`.
+
+La conexión necesita un segundo usuario de MySQL para escribir (**Cambios aprobados en KUA** en el formulario de conexión). KUA lo usa para ensayar un cambio y aplicar los que apruebes. Dale solo los permisos que necesiten tus cambios, por ejemplo `GRANT SELECT, INSERT, UPDATE, DELETE, TRIGGER ON shop.* TO 'kua_rw'@'%';`. Necesita `SELECT` para bloquear y comparar las filas que toca un cambio. MySQL muestra los triggers de una tabla solo a un usuario con `TRIGGER` sobre ella: concédelo para que KUA los vea. KUA nunca crea un trigger.
+
+1. **La sentencia.** Un `INSERT`, `UPDATE`, `DELETE` o `REPLACE` sobre una tabla escrita con su esquema, o `CREATE TABLE`, `CREATE INDEX`, `ALTER TABLE` o `DROP INDEX`, de como máximo 4.000 caracteres, para que puedas leerla entera. `DROP TABLE`, `TRUNCATE`, `GRANT`, `RENAME`, particiones, `CREATE TABLE … SELECT`, motores distintos de InnoDB, procedimientos, varias tablas o varias sentencias quedan para que los ejecute una persona. `UPDATE` y `DELETE` solo funcionan en tablas InnoDB y tocan como máximo 10.000 filas. `LIMIT` necesita `ORDER BY`.
+2. **El mismo resultado cuando lo apruebas.** Un cambio no puede depender de cuándo o cómo se ejecuta. Se rechazan las funciones de tiempo y azar (`NOW()`, `RAND()`, `UUID()`), las variables (`@x`, `@@x`), las funciones de sesión (`USER()`, `CONNECTION_ID()`), las secuencias y las funciones almacenadas: el agente escribe el valor. También se rechazan los caracteres invisibles o que cambian la dirección del texto.
+3. **Lo que lee.** Antes de ejecutar nada, KUA lee con el usuario de lectura lo que lee el cambio: su `WHERE`, los valores que escribe y cualquier subconsulta. Un cambio no puede leer una tabla, ni mostrar un valor, que el usuario de lectura no podría leer en el nivel 2.
+4. **El ensayo.** KUA cuenta las filas y muestra hasta 5 antes y después, enmascaradas como en las lecturas, y el plan. Ejecuta el cambio en una transacción que deshace, y guarda una huella de las filas que toca, antes y después. El DDL no se ensaya, porque MySQL lo confirma de inmediato. Una tabla con triggers tampoco se ensaya, porque un trigger puede escribir donde un rollback no llega. Las claves foráneas en cascada se listan, y se rechazan si llegan a un esquema que los agentes no pueden usar. Una conexión de producción rechaza el DDL salvo que **DDL en producción** sea Sí.
+5. **El riesgo.** Producción, DDL, sin `WHERE`, más de 1.000 filas, triggers, cascadas o sin ensayo hacen que un cambio sea de riesgo alto o medio.
+6. **Tu aprobación.** La solicitud aparece en **MySQL → Solicitudes**, con un contador en la barra lateral y una notificación del sistema. **Aprobar y aplicar…** abre una confirmación de la app de escritorio con la sentencia completa, el entorno, las filas, las cascadas y los triggers. El motivo del agente va al final, marcado como no revisado. El navegador puede leer y rechazar solicitudes, pero no aprobarlas.
+7. **La aplicación.** KUA vuelve a comprobar el nivel, la sentencia y los esquemas, y aplica solo el SQL que mostró el diálogo. Bloquea las filas en una transacción con un límite de 2 minutos. Si cambiaron desde el ensayo, si cambiaría más filas o si daría otros valores, KUA lo deshace y lo marca como abortado. Si no, lo confirma y guarda la posición del binary log cuando el servidor la entrega.
+
+Lo que KUA no revisa: las filas que cambian por cascadas (se listan, no se cuentan), qué filas agrega un `INSERT` o `REPLACE` (solo cuántas), los triggers y cascadas que los usuarios no ven, y una columna cuyo nombre oculta un valor sensible. Estas protecciones valen frente a un agente que usa KUA por MCP. Un programa que corre como tú en este computador puede hacer lo mismo que tú, incluso cambiar la configuración de la conexión.
+
+Una solicitud espera 24 horas y luego vence; como máximo esperan 20 por conexión. Cada paso queda en el audit log (categoría MySQL): pedido, rechazado por KUA, aplicado, abortado, fallido y rechazado, con quién pidió y quién aprobó, nunca los valores.
 
 ### Cambiar KUApps desde un agente
 

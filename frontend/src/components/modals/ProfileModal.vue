@@ -302,6 +302,29 @@
                 <input v-model="form.keys.MYSQL_MASK_COLUMNS" class="ctrl-input" :placeholder="isEdit ? t('mysql.form.keepStored') : 'salary, diagnosis'" data-test="mysql-mask-columns" />
                 <small class="text-dim">{{ t('mysql.form.maskColumnsHint') }}</small>
               </label>
+              <details class="mysql-writer" data-test="mysql-writer">
+                <summary>{{ t('mysql.form.writer') }}</summary>
+                <span class="text-dim" style="font-size:12px">{{ t('mysql.form.writerHint') }}</span>
+                <div class="mysql-form-row">
+                  <label class="field-label">
+                    MYSQL_WRITE_USER
+                    <input v-model="form.keys.MYSQL_WRITE_USER" class="ctrl-input" autocomplete="off" :placeholder="isEdit ? t('mysql.form.keepStored') : 'kua_rw'" data-test="mysql-write-user" />
+                  </label>
+                  <label class="field-label">
+                    {{ t('mysql.form.allowDdl') }}
+                    <select v-model="form.keys.MYSQL_ALLOW_DDL" class="ctrl-select" data-test="mysql-allow-ddl">
+                      <option v-if="isEdit" value="">{{ t('mysql.form.unchanged') }}</option>
+                      <option value="false">{{ t('mysql.no') }}</option>
+                      <option value="true">{{ t('mysql.yes') }}</option>
+                    </select>
+                  </label>
+                </div>
+                <label class="field-label">
+                  MYSQL_WRITE_PASSWORD
+                  <input v-model="form.keys.MYSQL_WRITE_PASSWORD" class="ctrl-input" type="password" autocomplete="new-password" :placeholder="isEdit ? t('mysql.form.keepPassword') : ''" data-test="mysql-write-password" />
+                </label>
+                <span class="text-dim" style="font-size:12px">{{ t('mysql.form.allowDdlHint') }}</span>
+              </details>
             </template>
 
             <!-- Vercel fields -->
@@ -822,7 +845,7 @@ const proxmoxTlsMode = ref('pinned')
 // MySQL / MariaDB (#532): host, read-only user, TLS mode, environment and what agents may do.
 // TLS is verified unless the person turns it off; agents start at level 0 (off).
 const MYSQL_TLS_MODES = ['verify', 'verify-ca', 'off']
-const MYSQL_KEYS = () => ({ MYSQL_HOST: '', MYSQL_PORT: '', MYSQL_USER: '', MYSQL_PASSWORD: '', MYSQL_CA_PEM: '', MYSQL_ENVIRONMENT: 'development', MYSQL_AI_LEVEL: '0', MYSQL_AGENT_SCHEMAS: '', MYSQL_MASK_COLUMNS: '' })
+const MYSQL_KEYS = () => ({ MYSQL_HOST: '', MYSQL_PORT: '', MYSQL_USER: '', MYSQL_PASSWORD: '', MYSQL_CA_PEM: '', MYSQL_ENVIRONMENT: 'development', MYSQL_AI_LEVEL: '0', MYSQL_AGENT_SCHEMAS: '', MYSQL_MASK_COLUMNS: '', MYSQL_WRITE_USER: '', MYSQL_WRITE_PASSWORD: '', MYSQL_ALLOW_DDL: 'false' })
 const mysqlTlsMode = ref('verify')
 const proxmoxCertificate = ref(null)
 const proxmoxCertificateError = ref('')
@@ -901,7 +924,7 @@ watch(() => props.show, (v) => {
         ...PROXMOX_KEYS(),
         // Stored values come masked: an edit changes the environment and the agent level only
         // when the person picks one, never back to the defaults.
-        ...MYSQL_KEYS(), MYSQL_ENVIRONMENT: '', MYSQL_AI_LEVEL: '',
+        ...MYSQL_KEYS(), MYSQL_ENVIRONMENT: '', MYSQL_AI_LEVEL: '', MYSQL_ALLOW_DDL: '',
       },
       genericPairs: props.profile.keyNames?.map(k => ({
         key: k, value: '', tags: props.profile.meta?.[k]?.tags?.slice() || [], newTag: '',
@@ -975,9 +998,10 @@ function submit() {
     if (keys.VERCEL_API_TOKEN)          finalKeys.VERCEL_API_TOKEN = keys.VERCEL_API_TOKEN
     if (keys.VERCEL_TEAM_ID)            finalKeys.VERCEL_TEAM_ID = keys.VERCEL_TEAM_ID
   } else if (provider === 'mysql') {
-    for (const key of ['MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYSQL_ENVIRONMENT', 'MYSQL_AI_LEVEL', 'MYSQL_AGENT_SCHEMAS', 'MYSQL_MASK_COLUMNS']) if (keys[key].trim()) finalKeys[key] = keys[key].trim()
+    for (const key of ['MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYSQL_ENVIRONMENT', 'MYSQL_AI_LEVEL', 'MYSQL_AGENT_SCHEMAS', 'MYSQL_MASK_COLUMNS', 'MYSQL_WRITE_USER', 'MYSQL_ALLOW_DDL']) if (keys[key].trim()) finalKeys[key] = keys[key].trim()
     // The password is kept as typed: spaces can be part of it.
     if (keys.MYSQL_PASSWORD) finalKeys.MYSQL_PASSWORD = keys.MYSQL_PASSWORD
+    if (keys.MYSQL_WRITE_PASSWORD) finalKeys.MYSQL_WRITE_PASSWORD = keys.MYSQL_WRITE_PASSWORD
     if (!isEdit.value) finalKeys.MYSQL_TLS = mysqlTlsMode.value
     if ((isEdit.value || mysqlTlsMode.value !== 'off') && keys.MYSQL_CA_PEM.trim()) finalKeys.MYSQL_CA_PEM = keys.MYSQL_CA_PEM.trim()
   } else if (provider === 'proxmox') {
@@ -1041,6 +1065,9 @@ onUnmounted(() => {
 
 <style scoped>
 .mysql-form-row { display: grid; grid-template-columns: 1fr 110px; gap: 8px; }
+.mysql-writer { display: grid; gap: 8px; }
+.mysql-writer > summary { cursor: pointer; font-size: 13px; }
+.mysql-writer .mysql-form-row { grid-template-columns: 1fr 140px; }
 /* Auth mode tabs */
 .auth-mode-tabs {
   display: flex;
