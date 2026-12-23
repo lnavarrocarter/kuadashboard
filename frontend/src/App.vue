@@ -27,6 +27,9 @@
           <button v-if="isProviderOn('proxmox')" :class="['provider-tab', { active: activeProvider === 'proxmox' }]" title="Proxmox" aria-label="Proxmox" data-test="provider-tab-proxmox" @click="setProvider('proxmox')">
             <i data-lucide="server"></i> Proxmox
           </button>
+          <button v-if="isProviderOn('mysql')" :class="['provider-tab', { active: activeProvider === 'mysql' }]" title="MySQL" aria-label="MySQL" data-test="provider-tab-mysql" @click="setProvider('mysql')">
+            <i data-lucide="database"></i> MySQL
+          </button>
           <button :class="['provider-tab', { active: activeProvider === 'kuapps' }]" title="KUApps" aria-label="KUApps" @click="setProvider('kuapps')">
             <i data-lucide="boxes"></i> KUApps
           </button>
@@ -88,6 +91,14 @@
             </optgroup>
           </select>
         </template>
+        <template v-else-if="activeProvider === 'mysql'">
+          <select class="ctrl-select" v-model="mysqlProfileId" data-test="mysql-profile-select">
+            <option value="">{{ t('mysql.noProfileOption') }}</option>
+            <optgroup v-if="envStore.mysqlProfiles.length" :label="t('nav.storedProfiles')">
+              <option v-for="p in envStore.mysqlProfiles" :key="p.id" :value="p.id">{{ p.name }}</option>
+            </optgroup>
+          </select>
+        </template>
         <template v-else-if="activeProvider === 'kuapps' && activeApplicationContext">
           <span class="header-application-context">
             <i data-lucide="boxes"></i>
@@ -122,6 +133,10 @@
         <template v-else-if="activeProvider === 'proxmox'">
           <button class="btn btn-icon" :title="t('proxmox.addProfile')" @click="openAddConnection('proxmox')"><i data-lucide="plus-circle"></i></button>
           <button class="btn btn-icon" :title="t('proxmox.deleteProfile')" :disabled="!proxmoxProfileId" @click="deleteConnectionConfirm('proxmox')"><i data-lucide="trash-2"></i></button>
+        </template>
+        <template v-else-if="activeProvider === 'mysql'">
+          <button class="btn btn-icon" :title="t('mysql.addProfile')" @click="openAddConnection('mysql')"><i data-lucide="plus-circle"></i></button>
+          <button class="btn btn-icon" :title="t('mysql.deleteProfile')" :disabled="!mysqlProfileId" @click="deleteConnectionConfirm('mysql')"><i data-lucide="trash-2"></i></button>
         </template>
         <ReadOnlyToggle />
         <button class="btn btn-icon" :class="{ primary: cloudView === 'envs' }" :title="t('nav.envManager')" @click="toggleEnvManager"><i data-lucide="key-round"></i></button>
@@ -286,6 +301,16 @@
           </div>
         </nav>
 
+        <!-- MySQL sidebar (#532) -->
+        <nav class="sidebar" v-if="activeProvider === 'mysql'">
+          <div class="sidebar-section">
+            <div class="sidebar-section-title">MySQL</div>
+            <button type="button" v-for="r in MYSQL_SIDEBAR" :key="r.id"
+               :class="['sidebar-item', { active: mysqlTab === r.id }]"
+               @click="closeGlobalView(); mysqlTab = r.id" :aria-current="(mysqlTab === r.id) ? 'page' : undefined">{{ t(r.labelKey) }}</button>
+          </div>
+        </nav>
+
         <!-- Vercel sidebar -->
         <nav class="sidebar" v-if="activeProvider === 'vercel'">
           <div class="sidebar-section">
@@ -445,6 +470,7 @@
             @filters-change="(tab, filters) => { gcpFiltersByTab[tab] = filters }" @resource-change="(tab, key) => { gcpResourceByTab[tab] = key }" @manage-connections="openEnvManager" />
           <VercelView  ref="vercelViewRef" v-else-if="activeProvider === 'vercel'" :active-service="vercelTab" :application-id="activeApplicationContext?.provider === 'vercel' ? activeApplicationContext.id : ''" :environment="activeApplicationContext?.provider === 'vercel' ? activeApplicationContext.environment : ''" @open-architecture="openApplicationArchitecture" />
           <ProxmoxView v-else-if="activeProvider === 'proxmox'" :profile-id="proxmoxProfileId" :active-service="proxmoxTab" @add-connection="openAddConnection('proxmox')" />
+          <MysqlView v-else-if="activeProvider === 'mysql'" :profile-id="mysqlProfileId" :active-service="mysqlTab" @add-connection="openAddConnection('mysql')" />
           <KUAppsView
             v-else-if="activeProvider === 'kuapps'"
             ref="kuappsViewRef"
@@ -643,6 +669,7 @@ const AwsView              = lazyView(() => import('./components/cloud/AwsView.v
 const GcpView              = lazyView(() => import('./components/cloud/GcpView.vue'))
 const VercelView           = lazyView(() => import('./components/cloud/VercelView.vue'))
 const ProxmoxView          = lazyView(() => import('./components/cloud/ProxmoxView.vue'))
+const MysqlView            = lazyView(() => import('./components/cloud/MysqlView.vue'))
 const ApmObservabilityView = lazyView(() => import('./components/cloud/apm/ApmObservabilityView.vue'))
 const ArchitectureView     = lazyView(() => import('./components/architecture/ArchitectureView.vue'))
 const KUAppsView           = lazyView(() => import('./components/kuapps/KUAppsView.vue'))
@@ -718,6 +745,13 @@ const PROXMOX_SIDEBAR = [
   { id: 'backups', labelKey: 'proxmox.section.backups' },
   { id: 'tasks', labelKey: 'proxmox.section.tasks' },
   { id: 'metrics', labelKey: 'proxmox.section.metrics' },
+]
+
+const MYSQL_SIDEBAR = [
+  { id: 'overview', labelKey: 'sidebar.overview' },
+  { id: 'schemas', labelKey: 'mysql.section.schemas' },
+  { id: 'diagram', labelKey: 'mysql.section.diagram' },
+  { id: 'health', labelKey: 'mysql.section.health' },
 ]
 
 const GCP_SIDEBAR = {
@@ -878,6 +912,8 @@ const gcpProfileId     = ref(LS.get('gcpProfile',    ''))
 const vercelProfileId  = ref(LS.get('vercelProfile', ''))
 const proxmoxProfileId = ref(LS.get('proxmoxProfile', ''))
 const proxmoxTab       = ref('overview')
+const mysqlProfileId   = ref(LS.get('mysqlProfile', ''))
+const mysqlTab         = ref('overview')
 const observabilityProvider = ref(LS.get('observabilityProvider', 'generic'))
 const observabilityFocus = ref(null)
 const observabilitySelections = reactive({
@@ -920,6 +956,7 @@ watch(awsProfileId,     v  => LS.set('awsProfile',     v))
 watch(gcpProfileId,     v  => LS.set('gcpProfile',     v))
 watch(vercelProfileId,  v  => LS.set('vercelProfile',  v))
 watch(proxmoxProfileId, v  => LS.set('proxmoxProfile', v))
+watch(mysqlProfileId,   v  => LS.set('mysqlProfile',   v))
 watch(observabilityProvider, v => LS.set('observabilityProvider', v))
 watch(() => observabilitySelections.aws, v => LS.set('observabilityAwsView', v))
 watch(() => observabilitySelections.gcp, v => LS.set('observabilityGcpView', v))
@@ -938,6 +975,11 @@ watch(() => envStore.profiles, (profiles) => {
   if (!proxmoxProfileId.value) {
     const proxmox = profiles.filter(p => p.provider === 'proxmox')
     if (proxmox.length === 1) proxmoxProfileId.value = proxmox[0].id
+  }
+  if (!exists(mysqlProfileId.value)) mysqlProfileId.value = ''
+  if (!mysqlProfileId.value) {
+    const mysql = profiles.filter(p => p.provider === 'mysql')
+    if (mysql.length === 1) mysqlProfileId.value = mysql[0].id
   }
   if (!awsProfileId.value) {
     const aws = profiles.filter(p => p.provider === 'aws')
@@ -1011,6 +1053,12 @@ function applyProxmoxLink(linked) {
   if (PROXMOX_TABS.has(linked.service)) proxmoxTab.value = linked.service
   if (linked.profile) proxmoxProfileId.value = linked.profile
 }
+const MYSQL_TABS = new Set(MYSQL_SIDEBAR.map(item => item.id))
+// MySQL (#532): its tab and connection from a link or the history. The profile id stays local.
+function applyMysqlLink(linked) {
+  if (MYSQL_TABS.has(linked.service)) mysqlTab.value = linked.service
+  if (linked.profile) mysqlProfileId.value = linked.profile
+}
 const gcpFiltersByTab = reactive({})
 const gcpResourceByTab = reactive({})
 const gcpFiltersSeq = ref(0)
@@ -1024,12 +1072,13 @@ function serviceState() {
   if (activeProvider.value === 'gcp') return { service: gcpTab.value, profile: gcpProfileId.value, filters: { ...(gcpFiltersByTab[gcpTab.value] || {}) }, resource: gcpResourceByTab[gcpTab.value] || '' }
   if (activeProvider.value === 'vercel') return { service: vercelTab.value, profile: vercelProfileId.value, project: vercelStore.selectedProject?.id || '', filters: {} }
   if (activeProvider.value === 'proxmox') return { service: proxmoxTab.value, profile: proxmoxProfileId.value, filters: {} }
+  if (activeProvider.value === 'mysql') return { service: mysqlTab.value, profile: mysqlProfileId.value, filters: {} }
   return { service: '', profile: '', filters: {} }
 }
 const viewUrl = useViewUrl({
   state: () => ({ view: activeProvider.value, ...serviceState() }),
-  navigation: [activeProvider, awsTab, gcpTab, vercelTab, proxmoxTab],
-  context: [awsProfileId, gcpProfileId, vercelProfileId, proxmoxProfileId, () => vercelStore.selectedProject?.id || '', activeApplicationContext, () => JSON.stringify(awsFiltersByTab[awsTab.value] || {}),
+  navigation: [activeProvider, awsTab, gcpTab, vercelTab, proxmoxTab, mysqlTab],
+  context: [awsProfileId, gcpProfileId, vercelProfileId, proxmoxProfileId, mysqlProfileId, () => vercelStore.selectedProject?.id || '', activeApplicationContext, () => JSON.stringify(awsFiltersByTab[awsTab.value] || {}),
     () => JSON.stringify(gcpFiltersByTab[gcpTab.value] || {}), () => gcpResourceByTab[gcpTab.value] || ''],
   onPop: applyViewFromHistory,
 })
@@ -1051,6 +1100,7 @@ function applyLinkedView(linked) {
   if (linked.view === 'vercel' && VERCEL_TABS.has(linked.service)) vercelTab.value = linked.service
   if (linked.view === 'vercel' && linked.profile) linkedVercel = { profile: linked.profile, project: linked.project }
   if (linked.view === 'proxmox') applyProxmoxLink(linked)
+  if (linked.view === 'mysql') applyMysqlLink(linked)
 }
 // Vercel profile and project named by a link, applied once the profiles are known.
 let linkedVercel = null
@@ -1095,6 +1145,7 @@ async function applyViewFromHistory(linked) {
   if (linked.view === 'gcp') return applyGcpFromHistory(linked)
   if (linked.view === 'vercel') return applyVercelFromHistory(linked)
   if (linked.view === 'proxmox') return applyProxmoxLink(linked)
+  if (linked.view === 'mysql') return applyMysqlLink(linked)
   if (linked.view !== 'aws') return
   if (AWS_TABS.has(linked.service)) {
     awsTab.value = linked.service
@@ -1350,6 +1401,7 @@ async function setProvider(p) {
   if (p === 'gcp')    { if (!gcpLocalConfigs.value.length) loadGcpLocalConfigs() }
   if (p === 'vercel') { envStore.fetchProfiles() }
   if (p === 'proxmox') { envStore.fetchProfiles() }
+  if (p === 'mysql') { envStore.fetchProfiles() }
   if (p === 'architecture' && !awsLocalProfiles.value.length) loadAwsLocalProfiles()
   if (p === 'observability') selectObservabilityProvider(observabilityProvider.value)
   nextTick(() => createIcons({ icons }))
@@ -1424,6 +1476,7 @@ async function handleConnectionSave(payload) {
     if (provider === 'gcp')    { gcpProfileId.value    = created.id; gcpStore.setActiveProfile(created.id) }
     if (provider === 'vercel') { vercelProfileId.value = created.id; vercelStore.setActiveProfile(created.id) }
     if (provider === 'proxmox') proxmoxProfileId.value = created.id
+    if (provider === 'mysql') mysqlProfileId.value = created.id
     toast(`Connection "${name}" added`, 'success')
     nextTick(() => createIcons({ icons }))
   }
@@ -1432,6 +1485,7 @@ function deleteConnectionConfirm(provider) {
   const id = provider === 'aws' ? awsProfileId.value
            : provider === 'vercel' ? vercelProfileId.value
            : provider === 'proxmox' ? proxmoxProfileId.value
+           : provider === 'mysql' ? mysqlProfileId.value
            : gcpProfileId.value
   if (!id || id.startsWith('local:')) return
   const profile = envStore.profiles.find(p => p.id === id)

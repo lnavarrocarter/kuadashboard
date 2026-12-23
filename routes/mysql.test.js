@@ -52,6 +52,21 @@ test('the overview is read with the profile, cached 30 s, read again on refresh,
   } finally { await subject.close(); }
 });
 
+test('a cached answer carries the agent level stored now, not the one of the first read', async () => {
+  let level = 1;
+  const subject = await serve({
+    resolveProfile: async () => profileOf({ policy: { level, id: level === 1 ? 'structure' : 'off', production: false, writeApproval: 'kua-ui' } }),
+    createClient: () => ({ session: 's' }),
+    overview: async () => ({ schemas: { available: true, items: [] }, tables: { available: true, items: [] } }),
+  });
+  try {
+    assert.equal((await subject.request('/overview', { 'X-Profile-Id': 'p1' })).body.policy.level, 1);
+    level = 0;
+    const cached = (await subject.request('/overview', { 'X-Profile-Id': 'p1' })).body;
+    assert.deepEqual([cached.cached, cached.policy.level], [true, 0]);
+  } finally { await subject.close(); }
+});
+
 test('schemas are cached each on their own, and errors answer with their kind', async () => {
   const asked = [];
   const subject = await serve({

@@ -69,13 +69,13 @@ function createMysqlRouter({
     const profileId = req.get('X-Profile-Id') || '';
     const cacheKey = `${profileId}\u0000${key(req)}`;
     try {
-      const hit = cache.get(cacheKey);
-      if (hit && req.query.refresh !== '1' && now() - hit.at < ttl) return res.json({ ...hit.body, cached: true });
+      // The profile is read on every request, so a changed agent level shows at once.
       const profile = await resolveProfile(profileId);
-      const client = createClient(profile);
-      const body = { ...(await read(client, req)), policy: profile.policy, readAt: new Date(now()).toISOString() };
+      const hit = cache.get(cacheKey);
+      if (hit && req.query.refresh !== '1' && now() - hit.at < ttl) return res.json({ ...hit.body, policy: profile.policy, cached: true });
+      const body = { ...(await read(createClient(profile), req)), readAt: new Date(now()).toISOString() };
       cache.set(cacheKey, { at: now(), body });
-      res.json(body);
+      res.json({ ...body, policy: profile.policy });
     } catch (error) { fail(res, error); }
   };
 

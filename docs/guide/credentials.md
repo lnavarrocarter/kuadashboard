@@ -1,5 +1,5 @@
 ---
-description: "Set up credentials in KUA: AWS profiles, SSO and temporary credentials, gcloud configurations and service accounts, Vercel tokens and kubeconfigs, encrypted on your computer."
+description: "Set up credentials in KUA: AWS profiles, SSO and temporary credentials, gcloud configurations and service accounts, Vercel tokens, MySQL connections and kubeconfigs, encrypted on your computer."
 ---
 
 # Credential setup
@@ -46,3 +46,25 @@ KuaDashboard reads kubeconfig from `KUBECONFIG`, `~/.kube/config`, imported YAML
 4. Use a dedicated identity with the minimum RBAC permissions needed. Avoid embedding cluster-admin credentials.
 
 Official references: [Organizing cluster access with kubeconfig](https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/) and [RBAC good practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
+## MySQL
+
+The MySQL plugin (MySQL 8 and MariaDB 10.6+) reads the structure and health of a server and never the rows of a table. Turn it on in **Plugins**, then create a MySQL connection.
+
+1. Create a user that can see the structure but not the data:
+
+   ```sql
+   CREATE USER 'kua_ro'@'%' IDENTIFIED BY '…';
+   GRANT PROCESS ON *.* TO 'kua_ro'@'%';
+   GRANT SELECT ON performance_schema.* TO 'kua_ro'@'%';
+   -- One per schema KUA shows: REFERENCES reveals its structure, not its rows.
+   GRANT REFERENCES ON shop.* TO 'kua_ro'@'%';
+   ```
+
+2. Set `MYSQL_HOST`, `MYSQL_PORT` (3306 by default), `MYSQL_USER` and `MYSQL_PASSWORD`. The password is kept in this computer's keychain.
+3. Choose how TLS is checked:
+   - **Verify certificate** checks the certificate and the host name. Paste the server's CA in `MYSQL_CA_PEM` if a CA this computer does not trust issued it, such as MySQL's own generated certificate (`ca.pem` in the data directory).
+   - **Verify CA only** checks the certificate against the CA you paste, but not the host name. Use it for a server reached through a tunnel.
+   - **No TLS** only belongs on a trusted network. MySQL 8 users with `caching_sha2_password` need TLS: KUA does not fetch the server's key over a plain connection.
+4. Choose the environment and what AI agents may do with the connection (off by default). Agents get tools for it in a later version.
+
+Official references: [MySQL privileges](https://dev.mysql.com/doc/refman/8.4/en/privileges-provided.html) and [encrypted connections](https://dev.mysql.com/doc/refman/8.4/en/using-encrypted-connections.html).
