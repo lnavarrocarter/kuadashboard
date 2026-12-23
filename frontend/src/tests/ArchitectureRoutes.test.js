@@ -258,7 +258,8 @@ describe('ArchitectureRoutes without repeated paths (#239)', () => {
   })
 
   it('shows the first routes from where they branch and the rest on demand', async () => {
-    const wrapper = mount(ArchitectureRoutes, { props: { graph: { revision: 1, document } } })
+    // Attached: since jsdom 31 a detached element has no computed style, so isVisible() would miss v-show.
+    const wrapper = mount(ArchitectureRoutes, { props: { graph: { revision: 1, document } }, attachTo: globalThis.document.body })
     const paths = () => wrapper.findAll('.route-path')
     expect(paths()).toHaveLength(5)
     expect(paths()[1].text()).toContain('continues from deploy')
@@ -266,5 +267,6 @@ describe('ArchitectureRoutes without repeated paths (#239)', () => {
     await wrapper.get('[data-test="routes-show-more"]').trigger('click')
     expect(paths()).toHaveLength(7)
     expect(wrapper.find('[data-test="routes-show-more"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 })

@@ -208,7 +208,7 @@ describe('CloudWatchDashboardView', () => {
     await flushPromises()
     const widgets = wrapper.findAll('.cwv-widget')
     expect(widgets.map(w => w.find('.cwv-widget-title').exists() ? w.find('.cwv-widget-title').text() : '')).toEqual(['Logs', 'Invocations', ''])
-    expect(widgets[1].attributes('style')).toContain('grid-column: 13 / span 12')
+    expect(widgets[1].element.style.gridColumn).toBe('13 / span 12')
     expect(widgets[2].text()).toContain('"gauge" widgets are shown in the AWS console.')
   })
 

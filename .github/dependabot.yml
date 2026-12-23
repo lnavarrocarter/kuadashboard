@@ -21,12 +21,16 @@ updates:
     open-pull-requests-limit: 5
     ignore:
       - dependency-name: "@opentelemetry/*"
+    # Group names of their own: a group named like the root's (npm-compatible) is merged with it into
+    # one pull request "across 2 directories", where this ignore no longer applies (#510, #518).
     groups:
-      npm-security:
+      frontend-security:
         applies-to: security-updates
         patterns: ["*"]
-      npm-compatible:
+        exclude-patterns: ["@opentelemetry/*"]
+      frontend-compatible:
         update-types: [minor, patch]
+        exclude-patterns: ["@opentelemetry/*"]
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
