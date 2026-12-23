@@ -11,9 +11,21 @@ export function localized(value, lang = 'en') {
   return value[lang] || value.en || ''
 }
 
-export const CHANGELOG_VERSION = '2.1.1'
+export const CHANGELOG_VERSION = '2.1.2'
 
 export const CHANGELOG = [
+  {
+    version: '2.1.2',
+    date: { en: 'December 2026', es: 'Diciembre 2026' },
+    items: [
+      { type: 'new', text: { en: 'KUApps cache the logs of the resources you attach — a checkbox shows the log groups, the first load and its cost before attaching; KUA finds where Lambda, ECS, Step Functions, API Gateway, EventBridge, RDS, EKS, EC2, GCE and GKE write their logs, and the Logs tab reads them from the local cache', es: 'KUApps cachea los logs de los recursos que adjuntas — una casilla muestra los grupos de logs, la primera carga y su costo antes de adjuntar; KUA encuentra dónde escriben sus logs Lambda, ECS, Step Functions, API Gateway, EventBridge, RDS, EKS, EC2, GCE y GKE, y la pestaña Logs los lee desde la caché local' } },
+      { type: 'new', text: { en: 'GitHub tab in KUApps — deploys by environment, workflows, pull requests, code scanning alerts and test coverage for the last week, or up to 30 days, kept in a local history', es: 'Pestaña GitHub en KUApps — deploys por ambiente, workflows, pull requests, alertas de code scanning y cobertura de tests de la última semana, o hasta 30 días, guardados en un historial local' } },
+      { type: 'new', text: { en: 'Cloud Run health — the 5xx rate and p95 latency of Cloud Run services are checked against two new application thresholds and shown in Signals', es: 'Salud de Cloud Run — la tasa 5xx y la latencia p95 de los servicios Cloud Run se comparan con dos umbrales nuevos de la aplicación y se muestran en Señales' } },
+      { type: 'better', text: { en: 'Lighter on the network — the AWS Advisor reads 4 sources at a time instead of up to ~260 requests at once, and the AWS and Google Cloud views load each tab and its billed activity metrics once', es: 'Más liviano para la red — el AWS Advisor lee 4 fuentes a la vez en vez de hasta ~260 peticiones juntas, y las vistas de AWS y Google Cloud cargan cada pestaña y sus métricas de actividad cobradas una sola vez' } },
+      { type: 'better', text: { en: 'Less work while idle — a refused application sync waits longer each time, up to an hour, and the sync window shows the error; a gcloud that does not answer is not started again for 2 minutes', es: 'Menos trabajo en reposo — una sincronización de aplicación rechazada espera cada vez más, hasta una hora, y la ventana de sincronización muestra el error; un gcloud que no responde no se vuelve a lanzar durante 2 minutos' } },
+      { type: 'fix', text: { en: 'Agents attach resources by the names they commonly use — CloudFormation types, elbv2/alb/nlb or just an ARN; ECR repositories, ACM certificates and WAFv2 web ACLs can be attached too', es: 'Los agentes adjuntan recursos con los nombres que suelen usar — tipos de CloudFormation, elbv2/alb/nlb o solo un ARN; también se pueden adjuntar repositorios ECR, certificados ACM y web ACLs de WAFv2' } },
+    ],
+  },
   {
     version: '2.1.1',
     date: { en: 'December 2026', es: 'Diciembre 2026' },

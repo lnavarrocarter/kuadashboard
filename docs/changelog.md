@@ -9,6 +9,27 @@ description: "What changed in each KUA release: new features, fixes and upgrade 
 
 <!-- @unreleased -->
 
+## v2.1.2 (2026-12-23)
+
+### Added
+
+- **GitHub tab in KUApps:** an application that syncs with GitHub shows its deploys by environment, workflows with their success rate and duration, open and merged pull requests with checks and reviews, code scanning alerts, test coverage and who took part, for the last week, or up to 30 days chosen in the application's settings. GitHub is read one week at a time and everything read is kept in a local history (`github-history.sqlite3`), which is never deleted, synced or exported. Coverage is read from what Codecov, Coveralls or a coverage check publishes; what a repository does not publish is shown as missing, never as zero.
+- **KUApps cache the logs of attached resources (#356):** attaching resources from the resource finder, or from an agent's `resources.attach`, can start caching their logs: Lambda, GCP Cloud Run and Functions, Vercel and Kubernetes workloads. A checkbox, on by default, shows how many log groups, the first load (last 24 hours) and the cost before attaching. Pro and Team also refresh them at the plan's minimum interval; Free loads them once. The first load runs as a task in the task manager, with its cost. Detaching the resource or deleting the application stops the refresh, unless another application uses the same group. Nothing starts when the cache is full. The new-application form remembers whether the application caches logs. The per-resource log cache of an application now covers CloudWatch and Kubernetes too.
+- **KUApps know where more resources log (#357):** when caching starts, KUA reads where each AWS resource writes its logs from its configuration, with free control-plane reads. Lambda (its own log group), ECS (the `awslogs` group of the task definition, Container Insights for clusters), Step Functions, API Gateway (access and execution logs), EventBridge (rules that send to CloudWatch Logs), RDS (exported logs), EKS (control plane) and EC2 (groups named after the instance) are covered. GCE instances and GKE clusters are read from Cloud Logging. What is read is kept on the resource; a resource without logs says "logging not enabled", and one KUA cannot read is "not evaluated" without affecting the rest. The CloudWatch Logs view links groups to applications with scopes too.
+- **The Logs tab shows the cache state of each resource and reads from the cache (#358):** every resource with logs says whether it is cached (events, window, last update and last error), why it has none (logging not enabled, no log group, not evaluated), or offers to find where an AWS resource logs, with free control-plane reads. With cached logs the tab reads them from the local cache and makes no cloud call; Step Functions, API Gateway, RDS, EKS, EC2, GCE and GKE logs are read from the cache. The "logs not cached" finding caches the logs of its resources from where it is shown, after the estimate and its cost.
+- **Cloud Run health:** KUApps evaluates the 5xx rate and p95 latency of Cloud Run services against two new application thresholds (5% and 1,000 ms by default) and shows their requests, 5xx errors and latency in Signals. Periods with requests and no 5xx are now stored as zero errors, so a service needs one collection after updating before it can be reported healthy. Breaches appear in the application's issues; a service without traffic stays unknown.
+
+### Changed
+
+- **AWS Advisor scans without network bursts:** an analysis reads 4 sources at a time, and each source reads its details 5 at a time, instead of sending everything at once (up to ~260 requests together). A scan can take a few seconds longer; the checks and their results are the same.
+- **Frontend tests on jsdom 31:** the interface tests run on jsdom 31, and the frontend's OpenTelemetry stays on 2.x in Dependabot's updates, which were bundling it with the backend's 3.x and failing to install.
+
+### Fixed
+
+- **KUApps from AI agents (#441):** `resources.attach` accepts the names KUA itself returns and agents commonly use: CloudFormation types (`AWS::Lambda::Function`), `elbv2`, `alb` or `nlb` for load balancers, and any case. An AWS resource given only by its ARN takes its type from the ARN. ECR repositories, ACM certificates and WAFv2 web ACLs can be attached to an application. They join only when attached explicitly: linking a view that shows them does not import them. `get_architecture_graph` returns the account of AWS nodes that the view did not store, taken from the registry or the ARN.
+- **The AWS view reads each tab once when it opens:** opening a service loaded its list and its 24-hour activity twice, so billed CloudWatch metrics (GetMetricData) were also read twice. A tab or activity already loading is now shared by whoever asks for it meanwhile. The Google Cloud view does the same.
+- **Less work while KUA is idle:** a KUA Application the account service refuses to sync is no longer sent again every 2 minutes. It waits 2, 4, 8 minutes and so on, up to an hour, and the sync window shows the error and when it will try again. A gcloud that does not answer is no longer started again on every Google Cloud read: its failure is remembered for 2 minutes, and Refresh tries again at once. The team sync runs a minute after the application sync instead of at the same time.
+
 ## v2.1.1 (2026-12-09)
 
 ### Fixed

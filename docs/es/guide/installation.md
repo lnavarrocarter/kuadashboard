@@ -62,7 +62,7 @@ Descarga el instalador más reciente para tu plataforma desde la página de [Des
 
 ### Modelo de confianza en Windows y macOS
 
-Los builds de escritorio admiten firma de código (Windows y macOS) y notarización (macOS), pero los releases compilados sin las credenciales necesarias no están firmados. El release macOS 2.1.1 no está firmado ni notarizado, por lo que Gatekeeper puede bloquear la primera apertura.
+Los builds de escritorio admiten firma de código (Windows y macOS) y notarización (macOS), pero los releases compilados sin las credenciales necesarias no están firmados. El release macOS 2.1.2 no está firmado ni notarizado, por lo que Gatekeeper puede bloquear la primera apertura.
 
 Para ver el proceso completo de generacion/exportacion de certificados y configuracion de secrets en CI, revisa [Firma de Codigo y Notarizacion](/es/guide/code-signing).
 
@@ -77,7 +77,7 @@ Descarga únicamente desde los [releases oficiales](https://github.com/lnavarroc
 1. Descarga el DMG para tu Mac: `KuaDashboard-<version>-arm64.dmg` para Apple Silicon, o `KuaDashboard-<version>.dmg` para Intel. Verifica su checksum en Terminal, reemplazando el nombre de ejemplo por el archivo descargado:
 
    ```bash
-   shasum -a 256 "$HOME/Downloads/KuaDashboard-2.1.1-arm64.dmg"
+   shasum -a 256 "$HOME/Downloads/KuaDashboard-2.1.2-arm64.dmg"
    ```
 
    Compara el hash con la entrada de ese archivo en `SHA256SUMS.txt`.
