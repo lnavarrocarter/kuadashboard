@@ -107,9 +107,10 @@ sudo apt-get install -f
 
 #### Arch Linux (.pacman)
 
-Available from version 2.1.1, for Arch Linux and distributions based on it:
+Available from version 2.1.1, for Arch Linux and distributions based on it. Download `kuadashboard-x.x.x.pacman` and, next to it, `kuadashboard-x.x.x.pacman.sha256` to check it before installing:
 
 ```bash
+sha256sum -c kuadashboard-x.x.x.pacman.sha256
 sudo pacman -U ./kuadashboard-x.x.x.pacman
 ```
 

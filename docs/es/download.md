@@ -99,9 +99,10 @@ chmod +x KuaDashboard-x.x.x.AppImage
 
 ### Arch Linux (.pacman)
 
-Disponible desde la versión 2.1.1, para Arch Linux y distribuciones basadas en ella:
+Disponible desde la versión 2.1.1, para Arch Linux y distribuciones basadas en ella. Descarga `kuadashboard-x.x.x.pacman` y, junto a él, `kuadashboard-x.x.x.pacman.sha256` para verificarlo antes de instalar:
 
 ```bash
+sha256sum -c kuadashboard-x.x.x.pacman.sha256
 sudo pacman -U ./kuadashboard-x.x.x.pacman
 ```
 
