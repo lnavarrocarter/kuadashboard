@@ -61,6 +61,11 @@ All tools read, except `apply_application_change`, which applies a KUApps change
 | `apply_application_change` | Applies an approved plan (needs Allow agents to change KUApps) |
 | `get_application_change` | The outcome of a plan, for a lost response |
 | `get_architecture_graph` | One architecture view of the application (default the first): nodes, hidden nodes, relationships with status, confidence, human decision and evidence kinds. It is the stored view at its revision, not a live read |
+| `list_database_connections` | MySQL and MariaDB connections (id, name) with the level you allow agents, whether they are production, and the schemas agents may read rows from. No server is contacted |
+| `describe_database` (level 1) | Schemas and tables with sizes; with `schema`, its columns, indexes and foreign keys (`table` keeps one table). Never rows |
+| `database_health` (level 1) | Connections, processes (never their statement text), lock waits and the slowest normalized statements |
+| `explain_query` (level 2) | The plan of one SELECT, as the classic EXPLAIN table |
+| `run_read_query` (level 2) | One checked SELECT, SHOW, DESCRIBE or EXPLAIN: read-only, row and size limits, sensitive columns masked |
 
 Advisor and log tools accept `format` (`markdown` by default, or `json` for the raw data) and `lang` (`en` or `es`). `profile` takes a KUA profile id or name, or the name of an AWS CLI profile or gcloud configuration of this computer (for example `prod`), so the agent can work before the profile is added to KUA. It can be omitted when there is only one profile of that provider.
 
@@ -70,7 +75,29 @@ Advisor and log tools accept `format` (`markdown` by default, or `json` for the 
 
 ### Plugins that are off
 
-The tools of a provider whose plugin is off in **Plugins/Connections** (Vercel today) are not offered to agents: `vercel_advisor` leaves the tool list and `vercel` leaves the provider choices of `list_profiles` and `cloud_resource_inventory`. Calling them anyway answers `PLUGIN_DISABLED` with where to turn the plugin on. If KUA cannot say which plugins are on, the whole list is offered, as before.
+The tools of a provider whose plugin is off in **Plugins/Connections** (Vercel and MySQL today) are not offered to agents: `vercel_advisor` and the MySQL tools leave the tool list and `vercel` leaves the provider choices of `list_profiles` and `cloud_resource_inventory`. Calling them anyway answers `PLUGIN_DISABLED` with where to turn the plugin on. If KUA cannot say which plugins are on, the whole list is offered, as before.
+
+### Reading MySQL from an agent
+
+Each MySQL connection has a level for agents, chosen in the connection form or in **MySQL → Overview**, and off (0) by default. Only you change it; an agent that needs more is refused with the level it needs, and told not to retry until you raise it.
+
+| Level | The agent may |
+| --- | --- |
+| 0 · Off | Nothing |
+| 1 · Structure | `describe_database`, `database_health`: no values |
+| 2 · Read | Also `explain_query` and `run_read_query` |
+| 3 · Request writes | Also propose writes you approve in KUA (coming in a later version) |
+
+A read goes through several layers, so none of them has to be perfect:
+
+1. **The MySQL user.** Its grants are the hard limit. For level 1 it needs `REFERENCES` on a schema; for level 2, `SELECT` on what agents may read. Do not grant `EXECUTE` on functions that run as a more powerful definer: a read-only transaction does not stop `SET GLOBAL` or temporary tables.
+2. **The session.** KUA opens a `READ ONLY` transaction with a 10-second limit and closes it after each call, so a function that writes fails. The driver refuses several statements.
+3. **The statement.** KUA accepts only `SELECT`, `WITH … SELECT`, `SHOW`, `DESCRIBE` and `EXPLAIN`, one per call. It refuses block comments (MySQL runs `/*! … */` and `/*+ … */` as code), `INTO`, `LOAD_FILE`, `SLEEP`, `BENCHMARK`, `GET_LOCK`, `FOR UPDATE`/`FOR SHARE`, sequences, writes, the statements of other sessions (`PROCESSLIST`, `SHOW ENGINE`, `SHOW PROFILE`) and the `performance_schema`, `sys` and `mysql` schemas. The session's `sql_mode` is set so MySQL reads quotes and backslashes as KUA's checker does.
+4. **The answer.** At most 500 rows (100 by default; KUA writes the `LIMIT` the server applies) and about 256 KiB. Columns whose name looks sensitive (email, password, token, rut, card, phone, address, birth date…) come as `[masked]`, plus the name parts you add in **More columns to mask**. With **Schemas agents may read rows from**, a statement that names another schema is refused (every table is written with its schema, since none is selected). A server error that could carry a value, such as an `EXTRACTVALUE` error, comes back as its code only.
+
+`explain_query` is level 2 and not 1 because a plan can reveal values: a condition on one row can turn into "Impossible WHERE", one bit at a time. The level is checked on every call to `/api/cloud/mysql/query` and `/explain`, also without the MCP server's header.
+
+Masking by name is not perfect: an expression or an alias can carry a value under another name. What an agent reads is sent to its model provider. Every agent read and refusal is in the audit log (category MySQL, actor MCP) with its statement, row count and masked columns, never the values.
 
 ### Changing KUApps from an agent
 

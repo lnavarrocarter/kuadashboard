@@ -61,6 +61,11 @@ Todas leen, excepto `apply_application_change`, que aplica un cambio de KUApps q
 | `apply_application_change` | Aplica un plan aprobado (requiere Permitir que agentes cambien KUApps) |
 | `get_application_change` | El resultado de un plan, si se perdió la respuesta |
 | `get_architecture_graph` | Una vista de arquitectura de la aplicación (por defecto la primera): nodos, nodos ocultos, relaciones con estado, confianza, decisión humana y tipos de evidencia. Es la vista guardada en su revisión, no una lectura en vivo |
+| `list_database_connections` | Conexiones MySQL y MariaDB (id, nombre) con el nivel que permites a los agentes, si son de producción y los esquemas de los que pueden leer filas. No contacta ningún servidor |
+| `describe_database` (nivel 1) | Esquemas y tablas con sus tamaños; con `schema`, sus columnas, índices y claves foráneas (`table` deja una tabla). Nunca filas |
+| `database_health` (nivel 1) | Conexiones, procesos (nunca el texto de sus sentencias), esperas por bloqueos y las sentencias normalizadas más lentas |
+| `explain_query` (nivel 2) | El plan de un SELECT, como la tabla clásica de EXPLAIN |
+| `run_read_query` (nivel 2) | Un SELECT, SHOW, DESCRIBE o EXPLAIN revisado: solo lectura, límites de filas y tamaño, columnas sensibles enmascaradas |
 
 Las herramientas del Advisor y de logs aceptan `format` (`markdown` por defecto, o `json` para los datos crudos) y `lang` (`en` o `es`). `profile` acepta el id o el nombre de un perfil de KUA, o el nombre de un perfil de la CLI de AWS o de una configuración de gcloud de este equipo (por ejemplo `prod`), así el agente puede trabajar antes de agregar el perfil a KUA. Se puede omitir cuando hay un solo perfil de ese proveedor.
 
@@ -70,7 +75,29 @@ Las herramientas del Advisor y de logs aceptan `format` (`markdown` por defecto,
 
 ### Plugins desactivados
 
-Las herramientas de un proveedor cuyo plugin está desactivado en **Plugins/Conexiones** (hoy Vercel) no se ofrecen a los agentes: `vercel_advisor` sale de la lista de herramientas y `vercel` sale de las opciones de proveedor de `list_profiles` y `cloud_resource_inventory`. Llamarlas de todos modos responde `PLUGIN_DISABLED` con dónde activar el plugin. Si KUA no puede decir qué plugins están activos, se ofrece la lista completa, como antes.
+Las herramientas de un proveedor cuyo plugin está desactivado en **Plugins/Conexiones** (hoy Vercel y MySQL) no se ofrecen a los agentes: `vercel_advisor` y las herramientas MySQL salen de la lista de herramientas y `vercel` sale de las opciones de proveedor de `list_profiles` y `cloud_resource_inventory`. Llamarlas de todos modos responde `PLUGIN_DISABLED` con dónde activar el plugin. Si KUA no puede decir qué plugins están activos, se ofrece la lista completa, como antes.
+
+### Leer MySQL desde un agente
+
+Cada conexión MySQL tiene un nivel para agentes, que se elige en el formulario de la conexión o en **MySQL → Resumen**, y viene apagado (0). Solo tú lo cambias; a un agente que necesita más se le rechaza con el nivel que le falta y se le pide no reintentar hasta que lo subas.
+
+| Nivel | El agente puede |
+| --- | --- |
+| 0 · Apagado | Nada |
+| 1 · Estructura | `describe_database`, `database_health`: sin valores |
+| 2 · Lectura | Además `explain_query` y `run_read_query` |
+| 3 · Pedir escrituras | Además proponer escrituras que apruebas en KUA (llega en una versión posterior) |
+
+Una lectura pasa por varias capas, para que ninguna tenga que ser perfecta:
+
+1. **El usuario de MySQL.** Sus permisos son el límite real. Para el nivel 1 necesita `REFERENCES` sobre un esquema; para el nivel 2, `SELECT` sobre lo que pueden leer los agentes. No concedas `EXECUTE` sobre funciones que corren como un definer con más permisos: una transacción de solo lectura no frena `SET GLOBAL` ni las tablas temporales.
+2. **La sesión.** KUA abre una transacción `READ ONLY` con un límite de 10 segundos y la cierra después de cada llamada, así que una función que escribe falla. El driver rechaza varias sentencias.
+3. **La sentencia.** KUA acepta solo `SELECT`, `WITH … SELECT`, `SHOW`, `DESCRIBE` y `EXPLAIN`, una por llamada. Rechaza los comentarios de bloque (MySQL ejecuta `/*! … */` y `/*+ … */` como código), `INTO`, `LOAD_FILE`, `SLEEP`, `BENCHMARK`, `GET_LOCK`, `FOR UPDATE`/`FOR SHARE`, secuencias, escrituras, las sentencias de otras sesiones (`PROCESSLIST`, `SHOW ENGINE`, `SHOW PROFILE`) y los esquemas `performance_schema`, `sys` y `mysql`. El `sql_mode` de la sesión se fija para que MySQL lea comillas y barras invertidas igual que el revisor de KUA.
+4. **La respuesta.** Como máximo 500 filas (100 por defecto; KUA escribe el `LIMIT` que aplica el servidor) y unos 256 KiB. Las columnas cuyo nombre parece sensible (email, password, token, rut, tarjeta, teléfono, dirección, fecha de nacimiento…) llegan como `[masked]`, más las partes de nombre que agregues en **Más columnas a enmascarar**. Con **Esquemas de los que los agentes pueden leer filas**, se rechaza una sentencia que nombra otro esquema (cada tabla se escribe con su esquema, porque no hay uno seleccionado). Un error del servidor que podría llevar un valor, como un error de `EXTRACTVALUE`, vuelve solo con su código.
+
+`explain_query` es nivel 2 y no 1 porque un plan puede revelar valores: una condición sobre una fila puede volverse "Impossible WHERE", un bit a la vez. El nivel se comprueba en cada llamada a `/api/cloud/mysql/query` y `/explain`, también sin la cabecera del servidor MCP.
+
+Enmascarar por nombre no es perfecto: una expresión o un alias pueden llevar un valor con otro nombre. Lo que lee un agente se envía a su proveedor de modelo. Cada lectura y rechazo de un agente queda en el audit log (categoría MySQL, actor MCP) con su sentencia, el número de filas y las columnas enmascaradas, nunca los valores.
 
 ### Cambiar KUApps desde un agente
 

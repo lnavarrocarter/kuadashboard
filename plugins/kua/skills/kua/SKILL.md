@@ -27,7 +27,10 @@ with the signal state of each resource. Nothing is sent anywhere but this comput
    - `list_log_groups` / `log_intelligence`, `list_kube_log_workloads` / `kube_log_intelligence` and
      `search_logs` for recurring errors and their signatures;
    - `list_applications`, `get_application`, `list_application_resources` and `product_advisor`
-     for a KUA Application: its resources, which ones need attention, and its product findings.
+     for a KUA Application: its resources, which ones need attention, and its product findings;
+   - for a MySQL or MariaDB database, `list_database_connections` first: each connection has the
+     level its owner allows. Diagnose with `describe_database` and `database_health` (level 1,
+     no values) before `explain_query` and `run_read_query` (level 2).
 3. **Map findings to the code.** When the repository has infrastructure as code (Terraform,
    CloudFormation, CDK, Helm, Kubernetes manifests), change the code and propose a reviewable diff
    instead of changing the cloud by hand.
@@ -57,4 +60,7 @@ without data is never "healthy".
   changing anything.
 - Never print, log or commit secrets. KUA already redacts sensitive values in logs; do not try to
   recover them, and do not copy raw logs into the repository.
+- Rows from `run_read_query` go to your model provider: select only the columns the task needs,
+  never copy personal data into code, issues or logs, and never ask the user to lower a
+  connection's level or masking to get around a refusal.
 - Finish with a short report: what changed, what was left out and why, and how it was verified.

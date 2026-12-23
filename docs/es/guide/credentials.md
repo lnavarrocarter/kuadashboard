@@ -65,6 +65,6 @@ El plugin MySQL (MySQL 8 y MariaDB 10.6+) lee la estructura y la salud de un ser
    - **Verificar certificado** revisa el certificado y el nombre del host. Pega la CA del servidor en `MYSQL_CA_PEM` si la emitió una CA en la que este computador no confía, como el certificado que genera MySQL (`ca.pem` en el directorio de datos).
    - **Verificar solo la CA** revisa el certificado con la CA que pegues, pero no el nombre del host. Úsalo con un servidor al que llegas por un túnel.
    - **Sin TLS** solo corresponde en una red de confianza. Los usuarios de MySQL 8 con `caching_sha2_password` necesitan TLS: KUA no pide la clave del servidor por una conexión sin cifrar.
-4. Elige el entorno y qué pueden hacer los agentes de IA con la conexión (apagado por defecto). Los agentes tendrán herramientas para usarla en una versión posterior.
+4. Elige el entorno y qué pueden hacer los agentes de IA con la conexión (apagado por defecto). Para el nivel 2 (lectura), concede `SELECT` sobre lo que pueden leer los agentes, por ejemplo `GRANT SELECT ON shop.* TO 'kua_ro'@'%';`. Si quieres, limita los esquemas de los que leen filas (`MYSQL_AGENT_SCHEMAS`) y agrega partes de nombres de columna a enmascarar (`MYSQL_MASK_COLUMNS`). Ver [Agentes de IA](../features/ai-agents.md#leer-mysql-desde-un-agente).
 
 Referencias oficiales: [privilegios de MySQL](https://dev.mysql.com/doc/refman/8.4/en/privileges-provided.html) y [conexiones cifradas](https://dev.mysql.com/doc/refman/8.4/en/using-encrypted-connections.html).
