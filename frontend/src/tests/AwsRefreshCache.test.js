@@ -32,6 +32,18 @@ describe('AWS store: cached activity and overview for auto-refresh', () => {
     expect(calls('/lambda/activity')).toBe(3)
   })
 
+  it('two callers at the same time share one request (the view asks twice as it opens)', async () => {
+    const [first, second] = await Promise.all([store.fetchLambdaActivity(), store.fetchLambdaActivity()])
+    expect(calls('/lambda/activity')).toBe(1)
+    expect(second).toBe(first)
+    store.sqsQueues = [{ name: 'q1', dlqFor: [], dlqArn: null }]
+    await Promise.all([store.fetchSqsActivity(), store.fetchSqsActivity()])
+    expect(calls('/sqs/activity')).toBe(1)
+    // Once it finished, a forced read goes to AWS again.
+    await store.fetchLambdaActivity({ force: true })
+    expect(calls('/lambda/activity')).toBe(2)
+  })
+
   it('reloads activity when the set of functions changes', async () => {
     await store.fetchLambdaActivity()
     store.lambdas = [...store.lambdas, { name: 'fn-b' }]

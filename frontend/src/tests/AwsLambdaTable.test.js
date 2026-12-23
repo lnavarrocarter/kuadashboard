@@ -39,4 +39,19 @@ describe('AwsView Lambda table (A05)', () => {
     expect(tags.unknown.text()).toBe('Not read')
     expect(tags.unknown.find('span').attributes('title')).toContain('tag:GetResources')
   })
+
+  it('opening the view reads the functions and their activity once, not twice', async () => {
+    const fetchMock = vi.fn(async url => {
+      const body = String(url).endsWith('/api/cloud/aws/lambda') ? [fn('orders', {})] : {}
+      return { ok: true, headers: { get: () => 'application/json' }, json: async () => body }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const store = useAwsStore()
+    store.activeProfileId = 'prof-1'
+    mount(AwsView, { props: { activeService: 'lambda' }, global: { stubs: { Teleport: true } } })
+    await flushPromises()
+    const calls = path => fetchMock.mock.calls.filter(([url]) => String(url).split('?')[0].endsWith(path)).length
+    expect(calls('/api/cloud/aws/lambda')).toBe(1)
+    expect(calls('/api/cloud/aws/lambda/activity')).toBe(1)
+  })
 })

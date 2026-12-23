@@ -2345,12 +2345,22 @@ const fetchMap = {
 // the refresh button and tab switches always load.
 const refreshGate = createRefreshGate()
 
-async function loadTab(id, options = {}) {
-  if (loaded[id]) return
-  const load = () => fetchMap[id]?.()
-  refreshGate.mark(`${selectedProfileId.value}|${id}`)
-  await (options.background ? gcpStore.runInBackground(load) : load())
-  loaded[id] = true
+// A tab being loaded is not loaded again by a second caller (as in AwsView): it shares the load.
+const tabLoads = new Map()
+function loadTab(id, options = {}) {
+  if (loaded[id]) return Promise.resolve()
+  const key = `${selectedProfileId.value}|${id}`
+  if (tabLoads.has(key)) return tabLoads.get(key)
+  const run = (async () => {
+    try {
+      const load = () => fetchMap[id]?.()
+      refreshGate.mark(key)
+      await (options.background ? gcpStore.runInBackground(load) : load())
+      loaded[id] = true
+    } finally { tabLoads.delete(key) }
+  })()
+  tabLoads.set(key, run)
+  return run
 }
 
 async function reloadActiveTab(options = {}) {
