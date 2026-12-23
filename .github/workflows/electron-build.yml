@@ -289,6 +289,12 @@ jobs:
           find . -type f \( -name "*.exe" -o -name "*.dmg" -o -name "*.zip" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.pacman" -o -name "*.tar.gz" -o -name "*.vsix" -o -name "latest*.yml" -o -name "rc*.yml" \) -print0 \
             | sort -z \
             | xargs -0 sha256sum > SHA256SUMS.txt
+          # A checksum file next to the pacman package, as "<hash>  <file name>", for
+          # `sha256sum -c` after downloading only the package (docs/download.md).
+          shopt -s nullglob
+          for pkg in linux/*.pacman; do
+            (cd linux && sha256sum "$(basename "$pkg")" > "$(basename "$pkg").sha256")
+          done
 
       - name: Attest release artifacts
         uses: actions/attest-build-provenance@v4
@@ -318,6 +324,7 @@ jobs:
             artifacts/linux/*.AppImage
             artifacts/linux/*.deb
             artifacts/linux/*.pacman
+            artifacts/linux/*.pacman.sha256
             artifacts/linux/latest-linux.yml
             artifacts/win/rc.yml
             artifacts/mac/rc-mac.yml
