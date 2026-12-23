@@ -8,24 +8,34 @@
  *   GET /overview             schemas and tables with sizes, 30 s cache, ?refresh=1 reads again
  *   GET /schemas/:schema      columns, indexes and foreign keys of one schema, 30 s cache
  *   GET /health               status, processes, lock waits and slowest digests, 10 s cache
+ *   GET /connections          MySQL connections with their agent policy, without connecting
+ *   POST /explain {sql}       the plan of a SELECT (EXPLAIN)
+ *   POST /query {sql, limit}  one read statement with a row and byte limit and masked columns
+ *
+ * Requests from an AI agent (X-KUA-Actor: mcp, lib/mcp/kuaMcp.mjs) need level 1 of the connection
+ * for structure and health (lib/mysql/policy.js); people in the KUA interface read those at any
+ * level. /explain and /query need level 2 from every caller, whatever its headers, and each call
+ * and refusal goes to the audit log with the statement but never the values.
  *
  * Profile keys (Env Manager, provider "mysql"): MYSQL_HOST, MYSQL_PORT, MYSQL_USER,
  * MYSQL_PASSWORD, MYSQL_TLS ("verify" by default, "verify-ca" or "off"), MYSQL_CA_PEM, MYSQL_AI_LEVEL (0-3)
- * and MYSQL_ENVIRONMENT. The password never leaves this module: not in answers, logs or errors.
- * None of these routes reads the rows of a user table.
+ * MYSQL_ENVIRONMENT, MYSQL_AGENT_SCHEMAS (schemas agents may read rows from, comma-separated) and
+ * MYSQL_MASK_COLUMNS (more column-name fragments to mask). The password never leaves this module:
+ * not in answers, logs or errors. Only /query reads the rows of a user table.
  */
 
 const express = require('express');
 const { getStore } = require('../lib/credentialStore');
 const { createMysqlClient } = require('../lib/mysql/client');
-const { connectionPolicy } = require('../lib/mysql/policy');
+const { connectionPolicy, requireLevel } = require('../lib/mysql/policy');
+const { agentSchemas, lexerSafeSqlMode, maskFragments, parseReadStatement, shapeResult } = require('../lib/mysql/readQuery');
 const { readHealth, readOverview, readSchema } = require('../lib/mysql/structure');
 
 const STRUCTURE_CACHE_MS = 30 * 1000;
 const HEALTH_CACHE_MS = 10 * 1000;
 const STATUS_BY_KIND = {
   invalid_profile: 400, invalid_schema: 400, not_found: 404, invalid_credentials: 401, forbidden: 403,
-  policy: 403, tls: 502, unreachable: 502, timeout: 504, failed: 502,
+  policy: 403, schema_not_allowed: 403, invalid_query: 400, tls: 502, unreachable: 502, timeout: 504, failed: 502,
 };
 
 async function resolveMysqlProfile(profileId, store = getStore()) {
@@ -45,11 +55,44 @@ async function resolveMysqlProfile(profileId, store = getStore()) {
     tls,
     ca: keys.MYSQL_CA_PEM || null,
     policy: connectionPolicy(keys),
+    agentSchemas: agentSchemas(keys.MYSQL_AGENT_SCHEMAS),
+    maskColumns: maskFragments(keys.MYSQL_MASK_COLUMNS),
   };
 }
 
+/** The MySQL profiles and their agent policy, read from the store: no server is contacted. */
+async function listMysqlConnections(store = getStore()) {
+  const profiles = (await store.listProfiles()).filter(profile => profile.provider === 'mysql');
+  return Promise.all(profiles.map(async profile => {
+    const keys = (await store.getRawKeys(profile.id)) || {};
+    return { id: profile.id, name: profile.name, policy: connectionPolicy(keys), ...(keys.MYSQL_AGENT_SCHEMAS ? { agentSchemas: agentSchemas(keys.MYSQL_AGENT_SCHEMAS) } : {}) };
+  }));
+}
+
+const isAgent = req => String(req.get('X-KUA-Actor') || '').toLowerCase() === 'mcp';
+
+// MySQL errors whose message is built from the statement itself (names, syntax) or says nothing
+// of the data. Any other message can carry a value, as in EXTRACTVALUE(1, CONCAT('~', email)):
+// those are answered with their code only, in the response and in the audit log.
+const SAFE_MESSAGE_CODES = new Set([
+  'ER_PARSE_ERROR', 'ER_BAD_FIELD_ERROR', 'ER_NO_SUCH_TABLE', 'ER_BAD_TABLE_ERROR', 'ER_BAD_DB_ERROR', 'ER_NO_DB_ERROR',
+  'ER_NON_UNIQ_ERROR', 'ER_WRONG_FIELD_WITH_GROUP', 'ER_MIX_OF_GROUP_FUNC_AND_FIELDS', 'ER_SP_DOES_NOT_EXIST',
+  'ER_WRONG_NUMBER_OF_COLUMNS_IN_SELECT', 'ER_OPERAND_COLUMNS', 'ER_SUBQUERY_NO_1_ROW', 'ER_NOT_SUPPORTED_YET',
+  'ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION', 'ER_DBACCESS_DENIED_ERROR', 'ER_TABLEACCESS_DENIED_ERROR',
+  'ER_COLUMNACCESS_DENIED_ERROR', 'ER_SPECIFIC_ACCESS_DENIED_ERROR', 'ER_PROCACCESS_DENIED_ERROR', 'ER_WRONG_PARAMCOUNT_TO_NATIVE_FCT',
+  'ER_FUNC_INEXISTENT_NAME_COLLISION', 'ER_ILLEGAL_REFERENCE', 'ER_VIEW_INVALID',
+]);
+function readError(error) {
+  if (!error?.mysqlCode || error.kind !== 'failed' || SAFE_MESSAGE_CODES.has(error.mysqlCode)) return error;
+  return Object.assign(new Error(`MySQL refused the statement (${error.mysqlCode}); its message is not shown because it can carry row values`), { kind: 'failed', mysqlCode: error.mysqlCode });
+}
+// Only the user, in KUA, changes the level: an agent is told so instead of retrying.
+const POLICY_HINT = 'The user can change it in KUA → MySQL → Overview; do not retry until they do';
+
 function createMysqlRouter({
   resolveProfile = resolveMysqlProfile,
+  listConnections = listMysqlConnections,
+  audit = require('../lib/auditLog'),
   createClient = createMysqlClient,
   overview = readOverview,
   schema = readSchema,
@@ -60,9 +103,23 @@ function createMysqlRouter({
   const cache = new Map();
 
   const fail = (res, error) => res.status(STATUS_BY_KIND[error.kind] || 500).json({
-    error: error.message || 'MySQL request failed',
+    error: error.kind === 'policy' ? `${error.message}. ${POLICY_HINT}` : (error.message || 'MySQL request failed'),
     ...(error.kind ? { code: error.kind } : {}),
+    ...(error.needed !== undefined ? { needed: error.needed, level: error.level } : {}),
   });
+
+  /** The profile, checked against the agent level when an agent asks. */
+  async function profileFor(req, needed) {
+    const profile = await resolveProfile(req.get('X-Profile-Id') || '');
+    if (isAgent(req)) requireLevel(profile.policy, needed);
+    return profile;
+  }
+
+  function record(req, action, details, level = 'info') {
+    try {
+      audit?.log({ category: 'mysql', action, resource: req.get('X-Profile-Id') || '', context: 'mysql', level, details });
+    } catch { /* the audit log never breaks a read */ }
+  }
 
   // One cached read per profile and key; ?refresh=1 reads again.
   const cached = (key, ttl, read) => async (req, res) => {
@@ -70,7 +127,7 @@ function createMysqlRouter({
     const cacheKey = `${profileId}\u0000${key(req)}`;
     try {
       // The profile is read on every request, so a changed agent level shows at once.
-      const profile = await resolveProfile(profileId);
+      const profile = await profileFor(req, 1);
       const hit = cache.get(cacheKey);
       if (hit && req.query.refresh !== '1' && now() - hit.at < ttl) return res.json({ ...hit.body, policy: profile.policy, cached: true });
       const body = { ...(await read(createClient(profile), req)), readAt: new Date(now()).toISOString() };
@@ -81,10 +138,80 @@ function createMysqlRouter({
 
   router.get('/test', async (req, res) => {
     try {
-      const profile = await resolveProfile(req.get('X-Profile-Id') || '');
+      const profile = await profileFor(req, 1);
       res.json({ ...(await createClient(profile).testConnection()), tls: profile.tls, policy: profile.policy });
     } catch (error) { fail(res, error); }
   });
+
+  router.get('/connections', async (_req, res) => {
+    try { res.json({ connections: await listConnections() }); } catch (error) { fail(res, error); }
+  });
+
+  // Reads of rows and plans run with an sql_mode the statement checker reads the same way as the
+  // server, and only after the schema qualifiers of the statement pass the connection's list.
+  async function safeSession(profile, parsed, fn) {
+    return createClient(profile).session(async (query, server) => {
+      const [{ mode = '' } = {}] = await query('SELECT @@SESSION.sql_mode AS mode');
+      await query('SET SESSION sql_mode = ?', [lexerSafeSqlMode(mode)]);
+      if (profile.agentSchemas && parsed.schemas.length) {
+        // No schema is selected, so every table is written with its schema: a qualifier that
+        // names a visible schema outside the list means the statement reads it.
+        const visible = (await query('SELECT SCHEMA_NAME AS name FROM information_schema.SCHEMATA')).map(row => String(row.name).toLowerCase());
+        const outside = parsed.schemas.filter(name => visible.includes(name) && !profile.agentSchemas.includes(name));
+        if (outside.length) {
+          throw Object.assign(new Error(`The query reads schema ${outside.join(', ')}, outside the schemas this connection lets agents read (${profile.agentSchemas.join(', ')})`), { kind: 'schema_not_allowed' });
+        }
+      }
+      return fn(query, server);
+    });
+  }
+
+  /**
+   * /explain and /query hold every caller to the connection's level, whatever headers it sends:
+   * the UI does not use them, and an agent with a shell could call the API without the MCP server.
+   */
+  const readRoute = (action, read) => async (req, res) => {
+    const sql = req.body?.sql;
+    const statement = String(sql ?? '').slice(0, 2000);
+    let profile;
+    try {
+      profile = await resolveProfile(req.get('X-Profile-Id') || '');
+      requireLevel(profile.policy, 2);
+      const { answer, details } = await read(profile, req);
+      record(req, action, { sql: statement, ...details });
+      res.json({ ...answer, policy: profile.policy });
+    } catch (error) {
+      const safe = readError(error);
+      record(req, 'MySQL query refused', { sql: statement, reason: safe.kind || 'failed', ...(safe.mysqlCode ? { mysqlCode: safe.mysqlCode } : {}), error: safe.message }, 'warning');
+      fail(res, safe);
+    }
+  };
+
+  router.post('/explain', readRoute('MySQL query explained', async (profile, req) => {
+    const parsed = parseReadStatement(req.body?.sql, { mode: 'explain' });
+    const answer = await safeSession(profile, parsed, async (query, server) => {
+      // MariaDB has no FORMAT=TRADITIONAL.
+      const prefix = server.engine === 'mariadb' ? 'EXPLAIN ' : 'EXPLAIN FORMAT=TRADITIONAL ';
+      return { engine: server.engine, version: server.version, plan: await query(`${prefix}${parsed.sql}`, [], { dateStrings: true }) };
+    });
+    return { answer, details: { steps: answer.plan.length } };
+  }));
+
+  router.post('/query', readRoute('MySQL rows read', async (profile, req) => {
+    const parsed = parseReadStatement(req.body?.sql, { mode: 'read', limit: req.body?.limit });
+    const answer = await safeSession(profile, parsed, async (query, server) => {
+      const result = await query(parsed.sql, [], {
+        withFields: true, rowsAsArray: true, dateStrings: true, supportBigNumbers: true, bigNumberStrings: true,
+      });
+      return {
+        engine: server.engine,
+        statement: parsed.statement,
+        limit: parsed.limit,
+        ...shapeResult(result, { limit: parsed.limit, extraMask: profile.maskColumns, allowedSchemas: profile.agentSchemas }),
+      };
+    });
+    return { answer, details: { statement: answer.statement, rows: answer.rowCount, truncated: answer.truncated, masked: answer.masked } };
+  }));
 
   router.get('/overview', cached(() => 'overview', STRUCTURE_CACHE_MS, client => overview(client.session)));
   router.get('/schemas/:schema', cached(req => `schema:${req.params.schema}`, STRUCTURE_CACHE_MS, (client, req) => schema(client.session, req.params.schema)));
@@ -93,4 +220,4 @@ function createMysqlRouter({
   return router;
 }
 
-module.exports = { createMysqlRouter, resolveMysqlProfile };
+module.exports = { createMysqlRouter, listMysqlConnections, resolveMysqlProfile };

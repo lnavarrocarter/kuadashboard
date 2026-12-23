@@ -177,6 +177,13 @@ describe('MySQL connection profile (#532)', () => {
       keys: { MYSQL_HOST: 'db.lan', MYSQL_PORT: '3307', MYSQL_USER: 'kua_ro', MYSQL_PASSWORD: ' pass with spaces ', MYSQL_TLS: 'verify', MYSQL_ENVIRONMENT: 'development', MYSQL_AI_LEVEL: '0' },
     })
     expect(wrapper.emitted('save')[0][0].keys.MYSQL_CA_PEM).toBeUndefined()
+    expect(wrapper.emitted('save')[0][0].keys.MYSQL_AGENT_SCHEMAS, 'no schema list means any schema').toBeUndefined()
+
+    await type(wrapper, '[data-test="mysql-agent-schemas"]', ' shop, crm ')
+    await type(wrapper, '[data-test="mysql-mask-columns"]', 'salary')
+    saveButton().click()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('save')[1][0].keys).toMatchObject({ MYSQL_AGENT_SCHEMAS: 'shop, crm', MYSQL_MASK_COLUMNS: 'salary' })
     wrapper.unmount()
   })
 

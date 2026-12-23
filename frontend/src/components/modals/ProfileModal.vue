@@ -292,6 +292,16 @@
                 </select>
               </label>
               <span class="text-dim" style="font-size:12px">{{ t('mysql.policy.modelProvider') }}</span>
+              <label class="field-label">
+                {{ t('mysql.form.agentSchemas') }} <small class="text-dim">{{ t('mysql.form.optional') }}</small>
+                <input v-model="form.keys.MYSQL_AGENT_SCHEMAS" class="ctrl-input" :placeholder="isEdit ? t('mysql.form.keepStored') : 'shop, crm'" data-test="mysql-agent-schemas" />
+                <small class="text-dim">{{ t('mysql.form.agentSchemasHint') }}</small>
+              </label>
+              <label class="field-label">
+                {{ t('mysql.form.maskColumns') }} <small class="text-dim">{{ t('mysql.form.optional') }}</small>
+                <input v-model="form.keys.MYSQL_MASK_COLUMNS" class="ctrl-input" :placeholder="isEdit ? t('mysql.form.keepStored') : 'salary, diagnosis'" data-test="mysql-mask-columns" />
+                <small class="text-dim">{{ t('mysql.form.maskColumnsHint') }}</small>
+              </label>
             </template>
 
             <!-- Vercel fields -->
@@ -812,7 +822,7 @@ const proxmoxTlsMode = ref('pinned')
 // MySQL / MariaDB (#532): host, read-only user, TLS mode, environment and what agents may do.
 // TLS is verified unless the person turns it off; agents start at level 0 (off).
 const MYSQL_TLS_MODES = ['verify', 'verify-ca', 'off']
-const MYSQL_KEYS = () => ({ MYSQL_HOST: '', MYSQL_PORT: '', MYSQL_USER: '', MYSQL_PASSWORD: '', MYSQL_CA_PEM: '', MYSQL_ENVIRONMENT: 'development', MYSQL_AI_LEVEL: '0' })
+const MYSQL_KEYS = () => ({ MYSQL_HOST: '', MYSQL_PORT: '', MYSQL_USER: '', MYSQL_PASSWORD: '', MYSQL_CA_PEM: '', MYSQL_ENVIRONMENT: 'development', MYSQL_AI_LEVEL: '0', MYSQL_AGENT_SCHEMAS: '', MYSQL_MASK_COLUMNS: '' })
 const mysqlTlsMode = ref('verify')
 const proxmoxCertificate = ref(null)
 const proxmoxCertificateError = ref('')
@@ -965,7 +975,7 @@ function submit() {
     if (keys.VERCEL_API_TOKEN)          finalKeys.VERCEL_API_TOKEN = keys.VERCEL_API_TOKEN
     if (keys.VERCEL_TEAM_ID)            finalKeys.VERCEL_TEAM_ID = keys.VERCEL_TEAM_ID
   } else if (provider === 'mysql') {
-    for (const key of ['MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYSQL_ENVIRONMENT', 'MYSQL_AI_LEVEL']) if (keys[key].trim()) finalKeys[key] = keys[key].trim()
+    for (const key of ['MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYSQL_ENVIRONMENT', 'MYSQL_AI_LEVEL', 'MYSQL_AGENT_SCHEMAS', 'MYSQL_MASK_COLUMNS']) if (keys[key].trim()) finalKeys[key] = keys[key].trim()
     // The password is kept as typed: spaces can be part of it.
     if (keys.MYSQL_PASSWORD) finalKeys.MYSQL_PASSWORD = keys.MYSQL_PASSWORD
     if (!isEdit.value) finalKeys.MYSQL_TLS = mysqlTlsMode.value

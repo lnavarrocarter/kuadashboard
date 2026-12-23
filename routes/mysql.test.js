@@ -3,14 +3,17 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
-const { createMysqlRouter, resolveMysqlProfile } = require('./mysql');
+const { createMysqlRouter, listMysqlConnections, resolveMysqlProfile } = require('./mysql');
 
 async function serve(options) {
   const app = express();
-  app.use('/api/cloud/mysql', createMysqlRouter(options));
+  app.use(express.json());
+  app.use('/api/cloud/mysql', createMysqlRouter({ audit: null, ...options }));
   const server = await new Promise(resolve => { const instance = app.listen(0, () => resolve(instance)); });
-  const request = async (path, headers = {}) => {
-    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/cloud/mysql${path}`, { headers });
+  const request = async (path, headers = {}, body) => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/cloud/mysql${path}`, body === undefined ? { headers } : {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
+    });
     return { status: response.status, body: await response.json() };
   };
   return { request, close: () => new Promise(resolve => server.close(resolve)) };
@@ -25,7 +28,12 @@ test('profiles need a host and a user, keep TLS on by default and carry the agen
   await assert.rejects(resolveMysqlProfile('p1', store({ MYSQL_HOST: 'db' })), /MYSQL_USER/);
   await assert.rejects(resolveMysqlProfile('p1', store({ MYSQL_HOST: 'db', MYSQL_USER: 'u', MYSQL_TLS: 'insecure' })), { kind: 'invalid_profile' });
   const profile = await resolveMysqlProfile('p1', store({ MYSQL_HOST: 'db', MYSQL_PORT: '3307', MYSQL_USER: 'kua_ro', MYSQL_PASSWORD: 'pw', MYSQL_AI_LEVEL: '1' }));
-  assert.deepEqual(profile, { host: 'db', port: 3307, user: 'kua_ro', password: 'pw', tls: 'verify', ca: null, policy: { level: 1, id: 'structure', production: false, writeApproval: 'kua-ui' } });
+  assert.deepEqual(profile, {
+    host: 'db', port: 3307, user: 'kua_ro', password: 'pw', tls: 'verify', ca: null,
+    policy: { level: 1, id: 'structure', production: false, writeApproval: 'kua-ui' }, agentSchemas: null, maskColumns: [],
+  });
+  const limited = await resolveMysqlProfile('p1', store({ MYSQL_HOST: 'db', MYSQL_USER: 'u', MYSQL_AGENT_SCHEMAS: 'Shop, crm', MYSQL_MASK_COLUMNS: 'salario' }));
+  assert.deepEqual([limited.agentSchemas, limited.maskColumns], [['shop', 'crm'], ['salario']]);
 });
 
 test('the overview is read with the profile, cached 30 s, read again on refresh, and never shows the password', async () => {
@@ -106,5 +114,149 @@ test('testing a connection answers its version, or why it failed', async () => {
     const ok = await subject.request('/test', { 'X-Profile-Id': 'p1' });
     assert.deepEqual([ok.status, ok.body.engine, ok.body.tls, ok.body.policy.id], [200, 'mariadb', 'verify', 'structure']);
     assert.deepEqual([(await subject.request('/test', { 'X-Profile-Id': 'bad' })).status, (await subject.request('/test', { 'X-Profile-Id': 'far' })).status, (await subject.request('/test')).status], [401, 502, 400]);
+  } finally { await subject.close(); }
+});
+
+const policyOf = level => ({ level, id: ['off', 'structure', 'read', 'request-writes'][level], production: false, writeApproval: 'kua-ui' });
+const AGENT = { 'X-Profile-Id': 'p1', 'X-KUA-Actor': 'mcp' };
+
+// A session that records each statement and answers like mysql2 would.
+function fakeSession(answer = () => []) {
+  const statements = [];
+  const session = async fn => fn(async (sql, params, options = {}) => {
+    statements.push({ sql, params, options });
+    if (sql.startsWith('SELECT @@SESSION.sql_mode')) return [{ mode: 'NO_BACKSLASH_ESCAPES,STRICT_TRANS_TABLES' }];
+    const rows = answer(sql);
+    return rows;
+  }, { version: '8.4.13', engine: 'mysql' });
+  return { statements, session };
+}
+
+test('agents need the level of the connection; people in KUA do not', async () => {
+  let level = 0;
+  const subject = await serve({
+    resolveProfile: async () => profileOf({ policy: policyOf(level) }),
+    createClient: () => ({ session: 's', testConnection: async () => ({ version: '8.4', engine: 'mysql' }) }),
+    overview: async () => ({ schemas: { available: true, items: [] } }),
+    health: async () => ({}),
+  });
+  try {
+    assert.equal((await subject.request('/overview', { 'X-Profile-Id': 'p1' })).status, 200, 'the UI reads at level 0');
+    const off = await subject.request('/overview', AGENT);
+    assert.equal(off.status, 403);
+    assert.equal(off.body.code, 'policy');
+    assert.equal(off.body.needed, 1);
+    assert.match(off.body.error, /level 0 \(off\); this needs level 1 \(structure\).*KUA → MySQL → Overview; do not retry/);
+    assert.equal((await subject.request('/test', AGENT)).status, 403);
+    level = 1;
+    assert.equal((await subject.request('/health', AGENT)).status, 200);
+    const query = await subject.request('/query', AGENT, { sql: 'SELECT 1' });
+    assert.equal(query.status, 403, 'a connection at level 1 refuses run_read_query');
+    assert.match(query.body.error, /needs level 2 \(read\)/);
+  } finally { await subject.close(); }
+});
+
+test('EXPLAIN: a checked SELECT, explained as a table of steps, with a lexer-safe sql_mode', async () => {
+  const fake = fakeSession(sql => (sql.startsWith('EXPLAIN') ? [{ id: 1, table: 'orders', type: 'ref', key: 'customer_id', rows: 3 }] : []));
+  const logged = [];
+  const subject = await serve({
+    resolveProfile: async () => profileOf({ policy: policyOf(2) }),
+    createClient: () => ({ session: fake.session }),
+    audit: { log: entry => logged.push(entry) },
+  });
+  try {
+    const answer = await subject.request('/explain', AGENT, { sql: 'SELECT * FROM shop.orders WHERE customer_id = 3' });
+    assert.equal(answer.status, 200);
+    assert.deepEqual(answer.body.plan, [{ id: 1, table: 'orders', type: 'ref', key: 'customer_id', rows: 3 }]);
+    assert.equal(answer.body.policy.level, 2);
+    assert.deepEqual(fake.statements.map(item => [item.sql, item.params]), [
+      ['SELECT @@SESSION.sql_mode AS mode', undefined],
+      ['SET SESSION sql_mode = ?', ['STRICT_TRANS_TABLES']],
+      ['EXPLAIN FORMAT=TRADITIONAL SELECT * FROM shop.orders WHERE customer_id = 3', []],
+    ]);
+    assert.equal(logged[0].action, 'MySQL query explained');
+
+    const refused = await subject.request('/explain', AGENT, { sql: 'SELECT SLEEP(5)' });
+    assert.equal(refused.status, 400);
+    assert.equal(refused.body.code, 'invalid_query');
+    assert.equal(fake.statements.length, 3, 'a refused query never reaches MySQL');
+    assert.deepEqual([logged[1].action, logged[1].level, logged[1].details.reason], ['MySQL query refused', 'warning', 'invalid_query']);
+  } finally { await subject.close(); }
+});
+
+test('read query: level 2, a server-side row limit, masked columns and an audit entry', async () => {
+  const fields = [{ name: 'id', orgName: 'id', orgTable: 'customers', db: 'shop' }, { name: 'email', orgName: 'email', orgTable: 'customers', db: 'shop' }];
+  const fake = fakeSession(() => ({ rows: [[1, 'a@b.cl'], [2, 'c@d.cl'], [3, 'e@f.cl']], fields }));
+  const logged = [];
+  const subject = await serve({
+    resolveProfile: async () => profileOf({ policy: policyOf(2), agentSchemas: null, maskColumns: [] }),
+    createClient: () => ({ session: fake.session }),
+    audit: { log: entry => logged.push(entry) },
+  });
+  try {
+    const answer = await subject.request('/query', AGENT, { sql: 'SELECT id, email FROM shop.customers', limit: 2 });
+    assert.equal(answer.status, 200);
+    assert.deepEqual(answer.body.rows, [[1, '[masked]'], [2, '[masked]']]);
+    assert.equal(answer.body.truncated, 'rows');
+    assert.deepEqual(answer.body.masked, ['email']);
+    assert.equal(answer.body.policy.level, 2);
+    const run = fake.statements[2];
+    assert.equal(run.sql, 'SELECT id, email FROM shop.customers\nLIMIT 3');
+    assert.deepEqual(run.params, []);
+    assert.equal(run.options.rowsAsArray, true);
+    assert.deepEqual(logged[0].details, { sql: 'SELECT id, email FROM shop.customers', statement: 'select', rows: 2, truncated: 'rows', masked: ['email'] });
+    assert.ok(!JSON.stringify(logged).includes('a@b.cl'), 'values never reach the audit log');
+  } finally { await subject.close(); }
+});
+
+test('connections are listed with their policy and without contacting a server', async () => {
+  const store = {
+    listProfiles: async () => [{ id: 'm1', name: 'shop', provider: 'mysql' }, { id: 'a1', name: 'aws', provider: 'aws' }, { id: 'm2', name: 'crm', provider: 'mysql' }],
+    getRawKeys: async id => ({ m1: { MYSQL_AI_LEVEL: '2', MYSQL_ENVIRONMENT: 'production', MYSQL_PASSWORD: 'never-shown', MYSQL_AGENT_SCHEMAS: 'shop' }, m2: {} }[id]),
+  };
+  const list = await listMysqlConnections(store);
+  assert.deepEqual(list, [
+    { id: 'm1', name: 'shop', policy: { level: 2, id: 'read', production: true, writeApproval: 'kua-ui' }, agentSchemas: ['shop'] },
+    { id: 'm2', name: 'crm', policy: policyOf(0) },
+  ]);
+  assert.ok(!JSON.stringify(list).includes('never-shown'));
+});
+
+test('security review (#533): no header skips the level, and no server message carries a value', async () => {
+  let level = 1;
+  const failing = { message: "MySQL request failed: XPATH syntax error: '~b@example.com'" };
+  const subject = await serve({
+    resolveProfile: async () => profileOf({ policy: policyOf(level), agentSchemas: ['shop'], maskColumns: [] }),
+    createClient: () => ({
+      session: async fn => fn(async (sql) => {
+        if (sql.startsWith('SELECT @@SESSION')) return [{ mode: '' }];
+        if (sql.startsWith('SET SESSION')) return [];
+        if (sql.includes('SCHEMATA')) return [{ name: 'shop' }, { name: 'crm' }, { name: 'information_schema' }];
+        if (sql.includes('EXTRACTVALUE')) throw Object.assign(new Error(failing.message), { kind: 'failed', mysqlCode: 'ER_UNKNOWN_ERROR' });
+        if (sql.includes('nope')) throw Object.assign(new Error("MySQL request failed: Unknown column 'nope' in 'field list'"), { kind: 'failed', mysqlCode: 'ER_BAD_FIELD_ERROR' });
+        return { rows: [[1]], fields: [{ name: 'n' }] };
+      }, { version: '8.4', engine: 'mysql' }),
+    }),
+    audit: { log: entry => logged.push(entry) },
+  });
+  const logged = [];
+  try {
+    for (const path of ['/query', '/explain']) {
+      const plain = await subject.request(path, { 'X-Profile-Id': 'p1' }, { sql: 'SELECT 1' });
+      assert.equal(plain.status, 403, `${path} without the agent header is held to the level`);
+    }
+    level = 2;
+    const leak = await subject.request('/query', { 'X-Profile-Id': 'p1' }, { sql: "SELECT EXTRACTVALUE(1, CONCAT(0x7e, (SELECT email FROM shop.customers LIMIT 1)))" });
+    assert.equal(leak.status, 502);
+    assert.match(leak.body.error, /ER_UNKNOWN_ERROR.*not shown/);
+    assert.ok(!JSON.stringify(leak.body).includes('b@example.com'));
+    assert.ok(!JSON.stringify(logged).includes('b@example.com'), 'nor in the audit log');
+    assert.match((await subject.request('/query', {}, { sql: 'SELECT nope FROM shop.t' })).body.error, /Unknown column 'nope'/, 'messages made of the statement stay');
+
+    const other = await subject.request('/query', {}, { sql: 'SELECT (SELECT email FROM crm.people LIMIT 1) AS x' });
+    assert.equal(other.status, 403);
+    assert.equal(other.body.code, 'schema_not_allowed');
+    assert.match(other.body.error, /schema crm/);
+    assert.equal((await subject.request('/query', {}, { sql: 'SELECT COUNT(*) AS n FROM shop.orders o WHERE o.id > 1' })).status, 200, 'aliases are not schemas');
   } finally { await subject.close(); }
 });

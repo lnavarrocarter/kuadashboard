@@ -65,6 +65,6 @@ The MySQL plugin (MySQL 8 and MariaDB 10.6+) reads the structure and health of a
    - **Verify certificate** checks the certificate and the host name. Paste the server's CA in `MYSQL_CA_PEM` if a CA this computer does not trust issued it, such as MySQL's own generated certificate (`ca.pem` in the data directory).
    - **Verify CA only** checks the certificate against the CA you paste, but not the host name. Use it for a server reached through a tunnel.
    - **No TLS** only belongs on a trusted network. MySQL 8 users with `caching_sha2_password` need TLS: KUA does not fetch the server's key over a plain connection.
-4. Choose the environment and what AI agents may do with the connection (off by default). Agents get tools for it in a later version.
+4. Choose the environment and what AI agents may do with the connection (off by default). For level 2 (read), grant `SELECT` on what agents may read, for example `GRANT SELECT ON shop.* TO 'kua_ro'@'%';`. Optionally limit the schemas agents read rows from (`MYSQL_AGENT_SCHEMAS`) and add column-name parts to mask (`MYSQL_MASK_COLUMNS`). See [AI agents](../features/ai-agents.md#reading-mysql-from-an-agent).
 
 Official references: [MySQL privileges](https://dev.mysql.com/doc/refman/8.4/en/privileges-provided.html) and [encrypted connections](https://dev.mysql.com/doc/refman/8.4/en/using-encrypted-connections.html).

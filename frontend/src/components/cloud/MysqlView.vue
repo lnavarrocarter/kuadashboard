@@ -243,7 +243,9 @@ const GRANT_SQL = `CREATE USER 'kua_ro'@'%' IDENTIFIED BY '…';
 GRANT PROCESS ON *.* TO 'kua_ro'@'%';
 GRANT SELECT ON performance_schema.* TO 'kua_ro'@'%';
 -- One per schema KUA shows: its structure, not its rows.
-GRANT REFERENCES ON shop.* TO 'kua_ro'@'%';`
+GRANT REFERENCES ON shop.* TO 'kua_ro'@'%';
+-- Only for agents at level 2 (read rows) and EXPLAIN: what they may read.
+-- GRANT SELECT ON shop.* TO 'kua_ro'@'%';`
 
 const overview = ref(null)
 const health = ref(null)
