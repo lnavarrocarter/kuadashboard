@@ -5420,6 +5420,7 @@ export default {
   'cloudSync.enabled': '{name} now syncs between your computers',
   'cloudSync.synced': 'Synced: version {version}, {when}',
   'cloudSync.pending': 'Changed here since version {version}: it will be saved on the next sync',
+  'cloudSync.failed': 'The last sync failed: {error}. It will be tried again at {when}, or now with Sync now.',
   'cloudSync.now': 'Sync now',
   'cloudSync.stopHere': 'Stop on this computer',
   'cloudSync.stopEverywhere': 'Stop everywhere',
