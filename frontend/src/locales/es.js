@@ -5419,6 +5419,7 @@ export default {
   'cloudSync.enabled': '{name} ahora se sincroniza entre tus equipos',
   'cloudSync.synced': 'Sincronizada: versión {version}, {when}',
   'cloudSync.pending': 'Cambió aquí desde la versión {version}: se guardará en la próxima sincronización',
+  'cloudSync.failed': 'La última sincronización falló: {error}. Se volverá a intentar a las {when}, o ahora con Sincronizar ahora.',
   'cloudSync.now': 'Sincronizar ahora',
   'cloudSync.stopHere': 'Dejar de sincronizar en este equipo',
   'cloudSync.stopEverywhere': 'Dejar de sincronizar en todos',

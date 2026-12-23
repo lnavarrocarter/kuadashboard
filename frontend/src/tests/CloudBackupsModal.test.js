@@ -115,4 +115,21 @@ describe('CloudBackupsModal', () => {
     expect(resolve.method).toBe('POST')
     expect(JSON.parse(resolve.body)).toEqual({ choice: 'mine' })
   })
+
+  it('shows why the last sync failed and when it is tried again', async () => {
+    const SYNC = {
+      enabled: true,
+      applications: [{ applicationId: 'app-1', syncId: 's1', version: 2, changedHere: true, conflict: null, error: { message: 'The pro plan stores up to 5 MB in the cloud', code: 'QUOTA_EXCEEDED', attempts: 3, retryAt: '2026-12-23T12:14:00.000Z' } }],
+      available: [],
+    }
+    vi.stubGlobal('fetch', vi.fn(async url => {
+      let body = {}
+      if (url === '/api/account/backups') body = { enabled: true, plan: 'pro', usage: { count: 0, bytes: 0 }, limits: { count: 100, bytes: 1 }, items: [] }
+      else if (url === '/api/kua-apps/sync/status') body = SYNC
+      return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => body }
+    }))
+    const wrapper = await mountModal()
+    expect(wrapper.get('[data-test="cloud-sync-state"]').exists()).toBe(true)
+    expect(wrapper.get('[data-test="cloud-sync-error"]').text()).toContain('The last sync failed: The pro plan stores up to 5 MB in the cloud')
+  })
 })

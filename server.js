@@ -518,7 +518,9 @@ app.use('/api/kua-apps', createKuaAppsRouter({
 // Sync passes every 2 minutes; the cloud is only asked when something changed.
 syncEngine.start({ task: applicationSyncTask });
 // The team's shared space: publishing this computer's applications and updating imported ones.
-teamEngine.start(undefined, { task: teamSyncTask });
+// A minute after the application sync, so the two passes never go to the account service together.
+const teamSyncOffset = setTimeout(() => teamEngine.start(undefined, { task: teamSyncTask }), 60 * 1000);
+teamSyncOffset.unref();
 app.use('/api/cloud/vercel',  providerGuard('vercel'), vercelRoutes);
 // Proxmox VE (#195): read-only, local network, behind its plugin.
 app.use('/api/cloud/proxmox', providerGuard('proxmox'), require('./routes/proxmox').createProxmoxRouter());
@@ -3672,6 +3674,7 @@ function shutdown(signal) {
   logCacheBudgetWatcher.stop();
   require('./lib/account/account').getAccount().stopAutoRefresh();
   syncEngine.stop();
+  clearTimeout(teamSyncOffset);
   teamEngine.stop();
   gcpRoutes.stopStatePoller();
   advisorScheduler.stop();

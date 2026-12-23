@@ -31,6 +31,7 @@
                 <button class="btn sm danger" :disabled="busy" @click="stopSync(true)">{{ t('cloudSync.stopEverywhere') }}</button>
               </span>
             </div>
+            <p v-if="!current?.conflict && current?.error" class="acp-warn cbk-note" data-test="cloud-sync-error">{{ t('cloudSync.failed', { error: current.error.message, when: when(current.error.retryAt) }) }}</p>
             <div v-else-if="data.enabled" class="cbk-usage">
               <span class="text-dim">{{ t('cloudSync.offHint') }}</span>
               <button class="btn sm primary" :disabled="busy" data-test="cloud-sync-enable" @click="enableSync">{{ t('cloudSync.enable', { name: applicationName }) }}</button>
