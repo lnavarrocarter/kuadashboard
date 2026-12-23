@@ -28,7 +28,7 @@
             <i data-lucide="server"></i> Proxmox
           </button>
           <button v-if="isProviderOn('mysql')" :class="['provider-tab', { active: activeProvider === 'mysql' }]" title="MySQL" aria-label="MySQL" data-test="provider-tab-mysql" @click="setProvider('mysql')">
-            <i data-lucide="database"></i> MySQL
+            <i data-lucide="database"></i> MySQL<span v-if="mysqlChanges.state.pending.length" class="badge-count" :title="t('mysql.changes.waiting')">{{ mysqlChanges.state.pending.length }}</span>
           </button>
           <button :class="['provider-tab', { active: activeProvider === 'kuapps' }]" title="KUApps" aria-label="KUApps" @click="setProvider('kuapps')">
             <i data-lucide="boxes"></i> KUApps
@@ -307,7 +307,7 @@
             <div class="sidebar-section-title">MySQL</div>
             <button type="button" v-for="r in MYSQL_SIDEBAR" :key="r.id"
                :class="['sidebar-item', { active: mysqlTab === r.id }]"
-               @click="closeGlobalView(); mysqlTab = r.id" :aria-current="(mysqlTab === r.id) ? 'page' : undefined">{{ t(r.labelKey) }}</button>
+               @click="closeGlobalView(); mysqlTab = r.id" :aria-current="(mysqlTab === r.id) ? 'page' : undefined">{{ t(r.labelKey) }}<span v-if="r.id === 'changes' && mysqlChanges.state.pending.length" class="badge-count" data-test="mysql-changes-badge">{{ mysqlChanges.state.pending.length }}</span></button>
           </div>
         </nav>
 
@@ -600,6 +600,7 @@ import { syncServerCacheSettings } from './composables/serverCacheSettings'
 import { useI18n } from './composables/useI18n'
 import { applicationContextFromView, useArchitectureContext } from './composables/useArchitectureContext'
 import { useAdvisorAlerts } from './composables/useAdvisorAlerts'
+import { useMysqlChanges } from './composables/useMysqlChanges'
 import { usePlan } from './composables/usePlan'
 import { parseScope } from './lib/advisorAlerts'
 
@@ -752,6 +753,7 @@ const MYSQL_SIDEBAR = [
   { id: 'schemas', labelKey: 'mysql.section.schemas' },
   { id: 'diagram', labelKey: 'mysql.section.diagram' },
   { id: 'health', labelKey: 'mysql.section.health' },
+  { id: 'changes', labelKey: 'mysql.section.changes' },
 ]
 
 const GCP_SIDEBAR = {
@@ -1256,6 +1258,18 @@ async function openAdvisorAlert(alert) {
     await setProvider('kuapps')
   }
 }
+
+// MySQL changes agents propose (#534): a badge and a system notification wait for a person.
+const mysqlChanges = useMysqlChanges()
+async function openMysqlChange(plan) {
+  mysqlProfileId.value = plan.profileId
+  mysqlTab.value = 'changes'
+  await setProvider('mysql')
+}
+watch(() => isProviderOn('mysql'), on => {
+  if (on) mysqlChanges.start({ t, onOpen: openMysqlChange })
+  else mysqlChanges.stop()
+}, { immediate: true })
 
 // Alerts need the Advisor (Pro and Team); polling starts again when the plan changes.
 watch(() => currentPlan.value?.features?.advisor, enabled => {

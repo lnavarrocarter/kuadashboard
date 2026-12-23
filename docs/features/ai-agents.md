@@ -66,6 +66,8 @@ All tools read, except `apply_application_change`, which applies a KUApps change
 | `database_health` (level 1) | Connections, processes (never their statement text), lock waits and the slowest normalized statements |
 | `explain_query` (level 2) | The plan of one SELECT, as the classic EXPLAIN table |
 | `run_read_query` (level 2) | One checked SELECT, SHOW, DESCRIBE or EXPLAIN: read-only, row and size limits, sensitive columns masked |
+| `preview_database_change` (level 3) | Proposes one change: KUA rehearses it, rolls it back, and waits for you to approve it in the desktop app |
+| `get_database_change` | The state of a proposed change: pending, applied, aborted, failed, rejected, expired or unknown |
 
 Advisor and log tools accept `format` (`markdown` by default, or `json` for the raw data) and `lang` (`en` or `es`). `profile` takes a KUA profile id or name, or the name of an AWS CLI profile or gcloud configuration of this computer (for example `prod`), so the agent can work before the profile is added to KUA. It can be omitted when there is only one profile of that provider.
 
@@ -86,7 +88,7 @@ Each MySQL connection has a level for agents, chosen in the connection form or i
 | 0 · Off | Nothing |
 | 1 · Structure | `describe_database`, `database_health`: no values |
 | 2 · Read | Also `explain_query` and `run_read_query` |
-| 3 · Request writes | Also propose writes you approve in KUA (coming in a later version) |
+| 3 · Request writes | Also `preview_database_change`: changes you approve in KUA (see [Proposing MySQL changes](#proposing-mysql-changes)) |
 
 A read goes through several layers, so none of them has to be perfect:
 
@@ -98,6 +100,24 @@ A read goes through several layers, so none of them has to be perfect:
 `explain_query` is level 2 and not 1 because a plan can reveal values: a condition on one row can turn into "Impossible WHERE", one bit at a time. The level is checked on every call to `/api/cloud/mysql/query` and `/explain`, also without the MCP server's header.
 
 Masking by name is not perfect: an expression or an alias can carry a value under another name. What an agent reads is sent to its model provider. Every agent read and refusal is in the audit log (category MySQL, actor MCP) with its statement, row count and masked columns, never the values.
+
+### Proposing MySQL changes
+
+At level 3, an agent can propose a change with `preview_database_change`. Only you apply it, in the KUA desktop app. No tool or HTTP route applies a change, so `confirm: true` from an agent does nothing, and an agent cannot reject one either. The agent reads the outcome with `get_database_change`.
+
+The connection needs a second MySQL user for writes (**Changes approved in KUA** in the connection form). KUA uses it to rehearse a change and to apply the ones you approve. Give it only the grants your changes need, for example `GRANT SELECT, INSERT, UPDATE, DELETE, TRIGGER ON shop.* TO 'kua_rw'@'%';`. It needs `SELECT` to lock and compare the rows a change touches. MySQL lists a table's triggers only to a user with `TRIGGER` on it: grant it so KUA sees them. KUA never creates a trigger.
+
+1. **The statement.** One `INSERT`, `UPDATE`, `DELETE` or `REPLACE` on one table written with its schema, or `CREATE TABLE`, `CREATE INDEX`, `ALTER TABLE` or `DROP INDEX`, at most 4,000 characters, so you can read all of it. `DROP TABLE`, `TRUNCATE`, `GRANT`, `RENAME`, partitions, `CREATE TABLE … SELECT`, engines other than InnoDB, procedures, several tables or several statements are for a person to run. `UPDATE` and `DELETE` work only on InnoDB tables and touch at most 10,000 rows. `LIMIT` needs `ORDER BY`.
+2. **Same result when you approve it.** A change cannot depend on when or how it runs. Time and random functions (`NOW()`, `RAND()`, `UUID()`), variables (`@x`, `@@x`), session functions (`USER()`, `CONNECTION_ID()`), sequences and stored functions are refused: the agent writes the value itself. Invisible and direction-changing characters are refused too.
+3. **What it reads.** Before anything runs, KUA reads what the change reads with the read user: its `WHERE`, the values it writes and any subquery. A change cannot read a table, or show a value, that the read user could not read at level 2.
+4. **The rehearsal.** KUA counts the rows and shows up to 5 of them before and after, masked as for reads, and the plan. It runs the change in a transaction it rolls back, and keeps a fingerprint of the rows it touches, before and after. DDL is not rehearsed, because MySQL commits it at once. A table with triggers is not rehearsed either, because a trigger can write where a rollback does not reach. Foreign keys that cascade are listed, and refused when they reach a schema agents may not use. A production connection refuses DDL unless **DDL in production** is Yes.
+5. **The risk.** Production, DDL, no `WHERE`, more than 1,000 rows, triggers, cascades or no rehearsal make a change high or medium risk.
+6. **Your approval.** The request appears in **MySQL → Requests**, with a count on the sidebar and a system notification. **Approve and apply…** opens a confirmation from the desktop app with the whole statement, the environment, the rows, cascades and triggers. The agent's reason comes last, marked as not checked. The browser can read and reject requests, but it cannot approve them.
+7. **The apply.** KUA checks the level, the statement and the schemas again, and applies only the SQL the dialog showed. It locks the rows in a transaction with a 2-minute limit. If they changed since the rehearsal, if it would change more rows, or if it would give other values, KUA rolls it back and marks it aborted. Otherwise it commits and keeps the binary log position when the server gives it.
+
+What KUA does not check: rows changed through cascades (they are listed, not counted), which rows an `INSERT` or `REPLACE` adds (only how many), triggers and cascades the users cannot see, and a column whose name hides a sensitive value. These protections hold against an agent that uses KUA through MCP. A program that runs as you on this computer can do what you can, including changing the connection's settings.
+
+A request waits 24 hours, then expires; at most 20 wait per connection. Each step is in the audit log (category MySQL): requested, refused, applied, aborted, failed and rejected, with who asked and who approved, never the values.
 
 ### Changing KUApps from an agent
 

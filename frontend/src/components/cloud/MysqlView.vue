@@ -214,6 +214,10 @@
           <p class="text-dim my-hint">{{ t('mysql.health.digestHint') }}</p>
         </template>
       </div>
+
+      <div v-if="activeService === 'changes'" class="tab-panel" data-test="mysql-changes-panel">
+        <MysqlChanges :profile-id="profileId" />
+      </div>
     </template>
   </div>
 </template>
@@ -225,6 +229,7 @@ import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
 import { useEnvStore } from '../../stores/useEnvStore'
 import MysqlErDiagram from './MysqlErDiagram.vue'
+import MysqlChanges from './MysqlChanges.vue'
 
 // MySQL / MariaDB (#532): structure and health of the selected connection, read-only. The rows
 // of a table are never read here. Sections the user may not read say so.

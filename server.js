@@ -525,7 +525,32 @@ teamSyncOffset.unref();
 app.use('/api/cloud/vercel',  providerGuard('vercel'), vercelRoutes);
 // Proxmox VE (#195): read-only, local network, behind its plugin.
 app.use('/api/cloud/proxmox', providerGuard('proxmox'), require('./routes/proxmox').createProxmoxRouter());
-app.use('/api/cloud/mysql',   providerGuard('mysql'), require('./routes/mysql').createMysqlRouter());
+// MySQL changes agents propose (#534): previewed over HTTP, applied only through the IPC channel below.
+const mysqlChanges = (() => {
+  const { createMysqlChanges, createFileStore } = require('./lib/mysql/changes');
+  const { resolveMysqlProfile } = require('./routes/mysql');
+  const { createMysqlClient } = require('./lib/mysql/client');
+  return createMysqlChanges({
+    resolveProfile: id => resolveMysqlProfile(id),
+    createClient: profile => createMysqlClient(profile),
+    store: createFileStore(require('path').join(require('./lib/account/account').resolveDataDir(), 'mysql-changes.json')),
+    audit: auditLog,
+  });
+})();
+app.use('/api/cloud/mysql',   providerGuard('mysql'), require('./routes/mysql').createMysqlRouter({ changes: mysqlChanges }));
+// The KUA desktop app (electron/main.js) forks this server and sends here the changes a person
+// approved in its native dialog. Nothing reachable over HTTP can send on this channel.
+if (typeof process.send === 'function') {
+  process.on('message', message => {
+    if (!['mysql:get-change', 'mysql:apply-change'].includes(message?.type) || typeof message.planId !== 'string') return;
+    const reply = body => { try { process.send({ type: `${message.type}:result`, requestId: message.requestId, ...body }); } catch { /* the app closed */ } };
+    if (!providerActive('mysql')) return reply({ error: 'The MySQL plugin is turned off', code: 'PLUGIN_DISABLED' });
+    const run = message.type === 'mysql:get-change'
+      ? async () => mysqlChanges.get(message.planId)
+      : () => require('./lib/auditContext').runAs('ui', () => mysqlChanges.apply(message.planId, { approvedBy: 'desktop', sqlHash: String(message.sqlHash || '') }));
+    run().then(plan => reply({ plan }), error => reply({ error: error.message, code: error.kind || 'failed' }));
+  });
+}
 // Kubernetes workload logs on the shared log cache (lib/kubeLogs).
 app.use('/api/kube-logs', require('./lib/kubeLogs/routes').createKubeLogsRouter({
   k8s,

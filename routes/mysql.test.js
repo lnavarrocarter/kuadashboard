@@ -14,7 +14,10 @@ async function serve(options) {
     const response = await fetch(`http://127.0.0.1:${server.address().port}/api/cloud/mysql${path}`, body === undefined ? { headers } : {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
     });
-    return { status: response.status, body: await response.json() };
+    const text = await response.text();
+    let answer = null;
+    try { answer = JSON.parse(text); } catch { answer = text; }
+    return { status: response.status, body: answer };
   };
   return { request, close: () => new Promise(resolve => server.close(resolve)) };
 }
@@ -30,8 +33,10 @@ test('profiles need a host and a user, keep TLS on by default and carry the agen
   const profile = await resolveMysqlProfile('p1', store({ MYSQL_HOST: 'db', MYSQL_PORT: '3307', MYSQL_USER: 'kua_ro', MYSQL_PASSWORD: 'pw', MYSQL_AI_LEVEL: '1' }));
   assert.deepEqual(profile, {
     host: 'db', port: 3307, user: 'kua_ro', password: 'pw', tls: 'verify', ca: null,
-    policy: { level: 1, id: 'structure', production: false, writeApproval: 'kua-ui' }, agentSchemas: null, maskColumns: [],
+    policy: { level: 1, id: 'structure', production: false, writeApproval: 'kua-ui' }, agentSchemas: null, maskColumns: [], writer: null, allowDdl: false,
   });
+  const writable = await resolveMysqlProfile('p1', store({ MYSQL_HOST: 'db', MYSQL_USER: 'u', MYSQL_WRITE_USER: 'kua_rw', MYSQL_WRITE_PASSWORD: 'wp', MYSQL_ALLOW_DDL: 'true' }));
+  assert.deepEqual([writable.writer, writable.allowDdl], [{ user: 'kua_rw', password: 'wp' }, true]);
   const limited = await resolveMysqlProfile('p1', store({ MYSQL_HOST: 'db', MYSQL_USER: 'u', MYSQL_AGENT_SCHEMAS: 'Shop, crm', MYSQL_MASK_COLUMNS: 'salario' }));
   assert.deepEqual([limited.agentSchemas, limited.maskColumns], [['shop', 'crm'], ['salario']]);
 });
@@ -258,5 +263,47 @@ test('security review (#533): no header skips the level, and no server message c
     assert.equal(other.body.code, 'schema_not_allowed');
     assert.match(other.body.error, /schema crm/);
     assert.equal((await subject.request('/query', {}, { sql: 'SELECT COUNT(*) AS n FROM shop.orders o WHERE o.id > 1' })).status, 200, 'aliases are not schemas');
+  } finally { await subject.close(); }
+});
+
+test('changes: previewed over HTTP, rejected only by the user, never applied over HTTP (#534)', async () => {
+  const levels = { p1: 3, p2: 2 };
+  const plans = new Map();
+  const calls = [];
+  const changes = {
+    preview: async ({ profileId, sql, actor }) => {
+      calls.push(['preview', actor]);
+      if (sql.startsWith('INSERT')) throw Object.assign(new Error("MySQL request failed: Duplicate entry 'ana@example.cl' for key 'by_email'"), { kind: 'failed', mysqlCode: 'ER_DUP_ENTRY' });
+      const plan = { id: `c${plans.size + 1}`, profileId, status: 'pending', requestedBy: actor, sql };
+      plans.set(plan.id, plan);
+      return plan;
+    },
+    list: () => [...plans.values()],
+    get: id => { if (!plans.has(id)) throw Object.assign(new Error('No MySQL change'), { kind: 'not_found' }); return plans.get(id); },
+    reject: (id, { by }) => Object.assign(plans.get(id), { status: 'rejected', rejectedBy: by }),
+    apply: () => { throw new Error('never over HTTP'); },
+  };
+  const subject = await serve({ resolveProfile: async id => profileOf({ policy: policyOf(levels[id] ?? 0) }), changes });
+  try {
+    const sql = 'UPDATE shop.orders SET total = 0 WHERE id = 1';
+    const plan = (await subject.request('/changes', AGENT, { sql, reason: 'fix' })).body;
+    assert.deepEqual([plan.status, plan.requestedBy], ['pending', 'mcp']);
+    const unmarked = (await subject.request('/changes', { 'X-Profile-Id': 'p2' }, { sql })).body;
+    assert.equal(unmarked.requestedBy, 'api', 'without the MCP header it is still a program, never "KUA"');
+
+    for (const path of [`/changes/${plan.id}/apply`, `/changes/${plan.id}/approve`, `/changes/${plan.id}`]) {
+      assert.equal((await subject.request(path, AGENT, { confirm: true })).status, 404, `${path} does not exist`);
+    }
+    assert.equal(plans.get(plan.id).status, 'pending', 'confirm: true from an agent applies nothing');
+    assert.equal((await subject.request(`/changes/${plan.id}/reject`, AGENT, {})).status, 403, 'an agent cannot reject either');
+
+    const leak = await subject.request('/changes', AGENT, { sql: "INSERT INTO shop.customers (email) VALUES ('x')" });
+    assert.equal(leak.status, 502);
+    assert.ok(!JSON.stringify(leak.body).includes('ana@example.cl'), 'a duplicate key message names a value: only its code is shown');
+
+    assert.deepEqual((await subject.request('/changes', AGENT)).body.changes.map(item => item.id), [plan.id], 'an agent lists only plans of connections at level 3');
+    assert.equal((await subject.request(`/changes/${unmarked.id}`, AGENT)).status, 403);
+    assert.equal((await subject.request('/changes?status=pending', { 'X-Profile-Id': 'p1' })).body.changes.length, 1);
+    assert.equal((await subject.request(`/changes/${plan.id}/reject`, { 'X-Profile-Id': 'p1' }, {})).body.rejectedBy, 'ui');
   } finally { await subject.close(); }
 });

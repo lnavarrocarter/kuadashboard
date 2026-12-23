@@ -37,6 +37,14 @@ contextBridge.exposeInMainWorld('kuaElectron', {
     }
   },
 
+  /**
+   * Ask to apply a MySQL change an agent proposed (#534). The main process shows a native
+   * confirmation dialog; only a person confirming it runs the change.
+   */
+  approveMysqlChange(planId) {
+    return ipcRenderer.invoke('mysql:approve-change', String(planId));
+  },
+
   /** Current OS platform */
   platform() {
     return process.platform;

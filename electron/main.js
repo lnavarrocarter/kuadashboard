@@ -29,6 +29,7 @@ const { createDesktopLifecycle } = require('./desktopLifecycle');
 const { summarizeTaskProgress } = require('./taskbarProgress');
 const { buildTrayStatus, parseTrayAction, panelPosition } = require('./trayStatus');
 const { openLinkTarget } = require('./openLink');
+const { approveMysqlChange } = require('./mysqlApproval');
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
@@ -145,6 +146,7 @@ async function forkBackend() {
       env,
       silent: true,   // capture stdout/stderr so we can detect readiness
     });
+    listenToBackend(backendProcess);
 
     backendProcess.stdout.on('data', chunk => {
       const text = chunk.toString();
@@ -706,6 +708,34 @@ ipcMain.on('app:version', event => {
   event.returnValue = app.getVersion();
 });
 
+// ─── MySQL changes (#534) ─────────────────────────────────────────────────────
+// A change an AI agent proposed runs only after a person confirms this native dialog. The
+// approval goes to the server through the fork() IPC channel, which no HTTP client can reach;
+// the server checks the plan, the connection's level and the row count again before running it.
+const backendRequests = new Map();
+function askBackend(type, planId, extra = {}, timeoutMs = 150000) {
+  if (!backendProcess?.connected) return Promise.resolve({ error: 'KUA server is not running', code: 'unavailable' });
+  const requestId = require('crypto').randomUUID();
+  return new Promise(resolve => {
+    const timer = setTimeout(() => { backendRequests.delete(requestId); resolve({ error: 'KUA server did not answer', code: 'timeout' }); }, timeoutMs);
+    backendRequests.set(requestId, body => { clearTimeout(timer); resolve(body); });
+    backendProcess.send({ ...extra, type, planId, requestId });
+  });
+}
+function listenToBackend(child) {
+  child.on('message', message => {
+    if (!/^mysql:(get|apply)-change:result$/.test(message?.type || '')) return;
+    const done = backendRequests.get(message.requestId);
+    backendRequests.delete(message.requestId);
+    done?.(message);
+  });
+}
+
+ipcMain.handle('mysql:approve-change', (event, planId) => {
+  const { dialog } = require('electron');
+  return approveMysqlChange({ sender: event.sender, senderUrl: event.senderFrame?.url, backendUrl: BACKEND_URL, window: mainWindow, planId, askBackend, showMessageBox: dialog.showMessageBox });
+});
+
 ipcMain.handle('dialog:openFile', async (event, opts = {}) => {
   const { dialog } = require('electron');
   const result = await dialog.showOpenDialog(mainWindow, {
@@ -988,7 +1018,10 @@ app.on('second-instance', (_event, argv) => {
 // Prevent navigation to arbitrary URLs (security hardening)
 app.on('web-contents-created', (_event, contents) => {
   contents.on('will-navigate', (event, url) => {
-    if (!url.startsWith(BACKEND_URL)) {
+    // Same origin, not the same prefix: http://localhost:7190@elsewhere/ starts like it too.
+    let sameOrigin = false;
+    try { sameOrigin = new URL(url).origin === new URL(BACKEND_URL).origin; } catch { /* not a URL */ }
+    if (!sameOrigin) {
       event.preventDefault();
     }
   });
