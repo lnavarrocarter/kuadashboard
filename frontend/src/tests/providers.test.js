@@ -8,7 +8,7 @@ describe('providers catalog (#193)', () => {
 
   it('lists the providers by flag from the catalog shared with the backend', async () => {
     const { providerIds } = await import('../lib/providers')
-    expect(providerIds('cloudApi')).toEqual(['aws', 'gcp', 'vercel', 'proxmox'])
+    expect(providerIds('cloudApi')).toEqual(['aws', 'gcp', 'vercel', 'proxmox', 'mysql'])
     expect(providerIds('view')).toEqual(['kubernetes', 'aws', 'gcp', 'vercel', 'proxmox'])
     expect(providerIds('observability')).toEqual(['aws', 'gcp', 'vercel', 'generic'])
     const { VIEWS } = await import('../composables/useViewUrl')

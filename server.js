@@ -93,6 +93,7 @@ const pluginRegistry = require('./lib/plugins/pluginRegistry').createPluginRegis
     require('./lib/plugins/builtinPlugins').githubCicdPlugin(githubCicd),
     require('./lib/plugins/builtinPlugins').vercelPlugin({ listProfiles: () => require('./lib/credentialStore').getStore().listProfiles() }),
     require('./lib/plugins/builtinPlugins').proxmoxPlugin({ listProfiles: () => require('./lib/credentialStore').getStore().listProfiles() }),
+    require('./lib/plugins/builtinPlugins').mysqlPlugin({ listProfiles: () => require('./lib/credentialStore').getStore().listProfiles() }),
   ],
 });
 // Whether a provider is on: always for the base clouds, else its plugin (lib/providers.js).
@@ -524,6 +525,7 @@ teamSyncOffset.unref();
 app.use('/api/cloud/vercel',  providerGuard('vercel'), vercelRoutes);
 // Proxmox VE (#195): read-only, local network, behind its plugin.
 app.use('/api/cloud/proxmox', providerGuard('proxmox'), require('./routes/proxmox').createProxmoxRouter());
+app.use('/api/cloud/mysql',   providerGuard('mysql'), require('./routes/mysql').createMysqlRouter());
 // Kubernetes workload logs on the shared log cache (lib/kubeLogs).
 app.use('/api/kube-logs', require('./lib/kubeLogs/routes').createKubeLogsRouter({
   k8s,
