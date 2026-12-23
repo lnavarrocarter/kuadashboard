@@ -4435,17 +4435,27 @@ function agoText(ts) {
   return minutes < 60 ? t('overview.agoMinutes', { n: minutes }) : t('awsFresh.agoHours', { n: Math.round(minutes / 60) })
 }
 
-async function loadTab(id, options = {}) {
-  if (loaded[id]) return
-  if (!options.background) tabLoading.value = true
-  try {
-    const load = () => fetchMap[id]?.(options)
-    await (options.background ? awsStore.runInBackground(load) : load())
-    loaded[id] = true
-    readAt[id] = Date.now()
-  } finally {
-    if (!options.background) tabLoading.value = false
-  }
+// A tab being loaded is not loaded again: opening the view asks twice (the activeService watcher
+// and onMounted), and each load read the list and its billed CloudWatch activity once more.
+const tabLoads = new Map()
+function loadTab(id, options = {}) {
+  if (loaded[id]) return Promise.resolve()
+  const key = `${selectedProfileId.value}|${id}`
+  if (tabLoads.has(key)) return tabLoads.get(key)
+  const run = (async () => {
+    if (!options.background) tabLoading.value = true
+    try {
+      const load = () => fetchMap[id]?.(options)
+      await (options.background ? awsStore.runInBackground(load) : load())
+      loaded[id] = true
+      readAt[id] = Date.now()
+    } finally {
+      if (!options.background) tabLoading.value = false
+      tabLoads.delete(key)
+    }
+  })()
+  tabLoads.set(key, run)
+  return run
 }
 
 // Auto-refresh reloads a table at most every `awsListRefreshSec` (Options):

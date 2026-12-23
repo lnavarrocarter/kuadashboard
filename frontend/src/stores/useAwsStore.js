@@ -1067,6 +1067,16 @@ export const useAwsStore = defineStore('aws', () => {
     return apiFetch(`/api/cloud/aws/cloudwatch/logs-query/${encodeURIComponent(queryId)}?region=${encodeURIComponent(region)}`, { headers: headers() })
   }
 
+  // One request per activity and resource list at a time: a second caller while it is in flight
+  // (the view asking twice as it opens) shares it instead of reading the metrics again.
+  const activityInFlight = new Map()
+  function shareInFlight(key, load) {
+    if (activityInFlight.has(key)) return activityInFlight.get(key)
+    const run = load().finally(() => activityInFlight.delete(key))
+    activityInFlight.set(key, run)
+    return run
+  }
+
   // 24h activity and log state for the Lambda / Step Functions tables. Loaded
   // after the table, never blocking it; failures stay inside the result.
   async function fetchLambdaActivity({ force = false } = {}) {
@@ -1074,7 +1084,7 @@ export const useAwsStore = defineStore('aws', () => {
     const profile = activeProfileId.value
     const key = `${profile}|${lambdas.value.map(fn => fn.name).join(',')}`
     if (!force && lambdaActivity.value && !lambdaActivity.value.failed && isFresh('lambda', ttlMs(settings.awsActivityCacheMin, ACTIVITY_TTL_MS), key)) return lambdaActivity.value
-    try {
+    return shareInFlight(`lambda|${key}`, async () => { try {
       const data = await apiFetch('/api/cloud/aws/lambda/activity', {
         method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' },
         body: JSON.stringify({ functions: lambdas.value.map(fn => ({ name: fn.name, logGroup: fn.logGroup })) }),
@@ -1087,7 +1097,7 @@ export const useAwsStore = defineStore('aws', () => {
     } catch (e) {
       if (profile === activeProfileId.value) lambdaActivity.value = { failed: e.message, access: e.details?.access || null }
       return null
-    }
+    } })
   }
 
   async function fetchStepFnActivity({ force = false } = {}) {
@@ -1095,7 +1105,7 @@ export const useAwsStore = defineStore('aws', () => {
     const profile = activeProfileId.value
     const key = `${profile}|${stepFunctions.value.map(sm => sm.arn).join(',')}`
     if (!force && stepFnActivity.value && !stepFnActivity.value.failed && isFresh('stepfn', ttlMs(settings.awsActivityCacheMin, ACTIVITY_TTL_MS), key)) return stepFnActivity.value
-    try {
+    return shareInFlight(`stepfn|${key}`, async () => { try {
       const data = await apiFetch('/api/cloud/aws/stepfunctions/activity', {
         method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' },
         body: JSON.stringify({ stateMachines: stepFunctions.value.map(sm => ({ arn: sm.arn })) }),
@@ -1108,7 +1118,7 @@ export const useAwsStore = defineStore('aws', () => {
     } catch (e) {
       if (profile === activeProfileId.value) stepFnActivity.value = { failed: e.message, access: e.details?.access || null }
       return null
-    }
+    } })
   }
 
   // ── SQS / SNS / SES ─────────────────────────────────────────────────────
@@ -1165,17 +1175,19 @@ export const useAwsStore = defineStore('aws', () => {
     const profile = activeProfileId.value
     const fullKey = `${profile}|${key}`
     if (!force && target.value && !target.value.failed && isFresh(kind, ttlMs(settings.awsActivityCacheMin, ACTIVITY_TTL_MS), fullKey)) return target.value
-    try {
-      const data = await load()
-      if (profile === activeProfileId.value) {
-        target.value = data
-        markFetched(kind, fullKey)
+    return shareInFlight(`${kind}|${fullKey}`, async () => {
+      try {
+        const data = await load()
+        if (profile === activeProfileId.value) {
+          target.value = data
+          markFetched(kind, fullKey)
+        }
+        return data
+      } catch (e) {
+        if (profile === activeProfileId.value) target.value = { failed: e.message, access: e.details?.access || null }
+        return null
       }
-      return data
-    } catch (e) {
-      if (profile === activeProfileId.value) target.value = { failed: e.message, access: e.details?.access || null }
-      return null
-    }
+    })
   }
 
   // Activity sends what health needs besides metrics (DLQ links, backlog, subscriptions).
