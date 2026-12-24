@@ -162,7 +162,7 @@
 
       <!-- Data viewer (#557): rows for the person, from the desktop app -->
       <div v-if="activeService === 'data'" class="tab-panel" data-test="mysql-data">
-        <MysqlDataViewer :profile-id="profileId" :schemas="overview?.schemas?.items || []" :tables="overview?.tables?.items || []" />
+        <MysqlDataViewer :profile-id="profileId" :engine="overview?.server?.engine || 'mysql'" :schemas="overview?.schemas?.items || []" :tables="overview?.tables?.items || []" />
       </div>
 
       <!-- Health -->

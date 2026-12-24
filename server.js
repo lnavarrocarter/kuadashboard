@@ -525,6 +525,9 @@ teamSyncOffset.unref();
 app.use('/api/cloud/vercel',  providerGuard('vercel'), vercelRoutes);
 // Proxmox VE (#195): read-only, local network, behind its plugin.
 app.use('/api/cloud/proxmox', providerGuard('proxmox'), require('./routes/proxmox').createProxmoxRouter());
+// The undo of applied database changes, sealed (#539): agents' approved changes and the person's
+// edits from the data viewer (#557) share it, since both carry the rows as they were.
+const mysqlUndo = require('./lib/mysql/undoStore').createUndoStore({ directory: require('path').join(require('./lib/account/account').resolveDataDir(), 'mysql-undo') });
 // MySQL changes agents propose (#534): previewed over HTTP, applied only through the IPC channel below.
 const mysqlChanges = (() => {
   const { createMysqlChanges, createFileStore } = require('./lib/mysql/changes');
@@ -534,8 +537,7 @@ const mysqlChanges = (() => {
     resolveProfile: id => resolveMysqlProfile(id),
     createClient: profile => createMysqlClient(profile),
     store: createFileStore(require('path').join(require('./lib/account/account').resolveDataDir(), 'mysql-changes.json')),
-    // The undo of applied changes, sealed (#539): it carries the rows as they were.
-    undo: require('./lib/mysql/undoStore').createUndoStore({ directory: require('path').join(require('./lib/account/account').resolveDataDir(), 'mysql-undo') }),
+    undo: mysqlUndo,
     audit: auditLog,
   });
 })();
@@ -561,7 +563,7 @@ const mysqlWorkload = (() => {
     return null;
   }
 })();
-app.use('/api/cloud/mysql',   providerGuard('mysql'), require('./routes/mysql').createMysqlRouter({ changes: mysqlChanges, workload: mysqlWorkload }));
+app.use('/api/cloud/mysql',   providerGuard('mysql'), require('./routes/mysql').createMysqlRouter({ changes: mysqlChanges, workload: mysqlWorkload, undo: mysqlUndo }));
 // The KUA desktop app (electron/main.js) forks this server and sends here the changes a person
 // approved in its native dialog. Nothing reachable over HTTP can send on this channel.
 if (typeof process.send === 'function') {

@@ -542,3 +542,56 @@ test('data viewer (#557): rows are read as the write user when there is one, and
     assert.match(refused.body.error, /read user of this connection cannot read the rows of shop\.t, by design\. Add a write user/);
   } finally { await subject.close(); }
 });
+
+test('data viewer edits (#557): desktop and person only, production confirmed by table name, undo sealed and scoped', async () => {
+  const TOKEN = 'route-test-desktop-token-0123456789abcdef';
+  require('../lib/desktopGate').desktopGate.setToken(TOKEN);
+  const audit = [];
+  const writes = [];
+  const rows = { 1: { id: 1, email: 'ana@example.com' } };
+  const writeSession = fn => fn(async (sql, params) => {
+    writes.push(sql);
+    if (sql.startsWith('SELECT *')) return rows[params[0]] ? [{ ...rows[params[0]] }] : [];
+    if (sql.startsWith('UPDATE')) { rows[params[1]].email = params[0]; return { affectedRows: 1 }; }
+    return [];
+  });
+  const subject = await serve({
+    audit: { log: entry => audit.push(entry) },
+    resolveProfile: async id => profileOf({ id, writer: id === 'ro' ? null : { user: 'kua_rw', password: 'pw' }, policy: { level: 0, id: 'off', production: id === 'prod', writeApproval: 'kua-ui' } }),
+    createClient: () => ({ engine: 'mysql', session: fn => fn(async () => []), writeSession }),
+    schema: async (_session, name) => ({ schema: name, columns: { available: true, items: [{ table: 'customers', name: 'id', position: 1, type: 'int' }, { table: 'customers', name: 'email', position: 2, type: 'varchar(255)' }] }, indexes: { available: true, items: [{ table: 'customers', name: 'PRIMARY', primary: true, unique: true, columns: ['id'] }] }, foreignKeys: { available: true, items: [] } }),
+  });
+  try {
+    const headers = id => ({ 'X-Profile-Id': id, 'X-KUA-Desktop-Token': TOKEN });
+    const body = { schema: 'shop', table: 'customers', edits: [{ op: 'update', key: { id: '1' }, set: { email: 'bea@example.com' }, original: { email: 'ana@example.com' } }] };
+
+    assert.equal((await subject.request('/data/edits/apply', { 'X-Profile-Id': 'p1' }, body)).status, 403);
+    assert.equal((await subject.request('/data/edits/apply', { ...headers('p1'), 'X-KUA-Actor': 'mcp' }, body)).status, 403);
+    assert.equal(writes.length, 0);
+
+    const preview = await subject.request('/data/edits/preview', headers('p1'), body);
+    assert.equal(preview.body.statements[0].sql, 'UPDATE `shop`.`customers` SET `email` = ? WHERE `id` = ? AND `email` <=> ?');
+    assert.equal(writes.length, 0);
+
+    assert.deepEqual((await subject.request('/data/edits/apply', headers('ro'), body)).body.code, 'no_writer');
+    const unconfirmed = await subject.request('/data/edits/apply', headers('prod'), body);
+    assert.deepEqual([unconfirmed.status, unconfirmed.body.code], [428, 'confirm_required']);
+    assert.match(unconfirmed.body.error, /type the table name \(customers\)/);
+
+    const applied = await subject.request('/data/edits/apply', headers('prod'), { ...body, confirm: 'customers' });
+    assert.equal(applied.status, 200);
+    assert.deepEqual(applied.body.counts, { update: 1, insert: 0, delete: 0 });
+    assert.equal(rows[1].email, 'bea@example.com');
+    // The audit log has counts, never values.
+    const entry = audit.find(item => item.action === 'Database rows edited');
+    assert.deepEqual({ ...entry.details, undo: Boolean(entry.details.undo) }, { schema: 'shop', table: 'customers', update: 1, insert: 0, delete: 0, undo: true });
+    assert.ok(!JSON.stringify(audit).includes('example.com'));
+
+    // The undo belongs to its connection; from another one it does not exist.
+    assert.equal((await subject.request('/data/edits/undo', headers('p1'), { undoId: applied.body.undoId })).status, 404);
+    const undone = await subject.request('/data/edits/undo', headers('prod'), { undoId: applied.body.undoId, confirm: 'customers' });
+    assert.equal(undone.status, 200);
+    assert.equal(rows[1].email, 'ana@example.com');
+    assert.ok(audit.some(item => item.action === 'Database edits undone' && item.details.revertOf === applied.body.undoId));
+  } finally { await subject.close(); }
+});

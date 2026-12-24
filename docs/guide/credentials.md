@@ -102,3 +102,16 @@ Official references: [predefined roles](https://www.postgresql.org/docs/current/
 - KUA reads the rows as the connection's write user when it has one, otherwise as its read user, always in a read-only transaction. The read user recommended above cannot read rows, by design. Add a write user in the **AI agents** tab, or grant the read user `SELECT` on the tables you want to see.
 - The audit log records which table you viewed and how many rows, never their values.
 - A table without a primary or unique key can be read, but the order of its rows between pages is not guaranteed.
+
+### Editing rows
+
+When the connection has a write user and the table has a primary or unique key, the grid can be edited. Nothing is written until you apply.
+
+- **Double-click** a cell, or select it and press **Enter**, to edit it in place. **Tab** moves to the next cell, **Esc** cancels. Long text, values with several lines and JSON open in the editor below the grid; JSON is checked before it is kept. **NULL** sets the selected cell to NULL. **Form** shows the selected row as fields.
+- **+ Row** adds a row; the columns you leave empty take their default, and auto-increment and identity columns are filled by the server. **Delete** marks the selected rows (click the row number, Ctrl to add more). **Revert** takes back the selected cell or rows, **Ctrl+Z** the last change.
+- Edited cells are yellow, new rows green, deleted rows red and struck through. The bar at the bottom counts the rows with pending changes; paging, sorting and filtering wait until you apply or discard them.
+- **Review and apply** (or **Ctrl+S**) shows the exact statements with their values. KUA runs them in one transaction as the write user. Each update and delete checks that the row still holds what you saw (text, numbers, dates and JSON, compared exactly); if someone changed it in between, nothing is applied and you can discard and reload.
+- On a connection marked as production, you type the table name to apply.
+- **Undo** in the confirmation puts the rows back as they were, deleted rows included, whole. The undo is kept encrypted on your computer for 30 days.
+- A long value is loaded whole before you edit it, so a cut value is never written back. Binary and generated columns, and tables without a key, stay read-only.
+- Editing is for you in the desktop app only: AI agents never write rows through the viewer. The audit log records the table and how many rows were updated, added and deleted, never their values. A refusal from the database (a foreign key, a duplicate value) is shown to you with the database's own message.
