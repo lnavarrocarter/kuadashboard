@@ -55,6 +55,14 @@ function start(options = {}) {
   return refresh()
 }
 
+/** How many requests of a connection are waiting, read now: deleting it cancels them (#556). */
+async function pendingFor(profileId) {
+  try {
+    const data = await api('GET', '/api/cloud/mysql/changes?status=pending')
+    return (data.changes || []).filter(plan => plan.profileId === profileId).length
+  } catch { return 0 }
+}
+
 export function useMysqlChanges() {
-  return { state, start, stop, refresh }
+  return { state, start, stop, refresh, pendingFor }
 }

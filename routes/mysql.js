@@ -370,6 +370,8 @@ function createMysqlRouter({
     router.get('/changes', async (req, res) => {
       try {
         const profileId = req.get('X-Profile-Id');
+        // Plans of a connection deleted before #556 stop counting as pending.
+        try { changes.cancelOrphans((await listConnections()).map(connection => connection.id)); } catch { /* the list still answers */ }
         let plans = changes.list({ status: req.query.status || undefined }).filter(plan => !profileId || plan.profileId === profileId);
         if (isAgent(req)) {
           const allowed = await Promise.all(plans.map(agentMayRead));
@@ -674,6 +676,21 @@ function createMysqlRouter({
       res.json({ forgotten: true });
     } catch (error) { fail(res, readError(error)); }
   });
+
+  /**
+   * A deleted connection (#556): its pending requests are cancelled, and its workload history, the
+   * undo of its viewer edits and of its changes, and its cached structure are forgotten.
+   */
+  router.forgetConnection = profileId => {
+    const id = String(profileId || '');
+    const result = { cancelled: 0 };
+    if (!id) return result;
+    try { Object.assign(result, changes?.forgetConnection(id) || {}); } catch (error) { console.warn('[mysql] could not cancel the requests of a deleted connection:', error.message); }
+    try { undo.removeWhere?.(record => record?.kind === 'viewer-edits' && record.profileId === id); } catch { /* best effort */ }
+    try { workload?.store?.forget(id); } catch { /* best effort */ }
+    for (const key of cache.keys()) if (key.startsWith(`${id}\u0000`)) cache.delete(key);
+    return result;
+  };
 
   return router;
 }

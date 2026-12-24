@@ -1540,7 +1540,7 @@ async function handleConnectionSave(payload) {
     nextTick(() => createIcons({ icons }))
   }
 }
-function deleteConnectionConfirm(provider) {
+async function deleteConnectionConfirm(provider) {
   const id = provider === 'aws' ? awsProfileId.value
            : provider === 'vercel' ? vercelProfileId.value
            : provider === 'proxmox' ? proxmoxProfileId.value
@@ -1551,6 +1551,9 @@ function deleteConnectionConfirm(provider) {
   if (!profile) return
   modalData.deleteConnectionId   = id
   modalData.deleteMsg            = `Delete profile "${profile.name}"? All stored keys will be permanently removed.`
+  // A database connection's waiting requests are cancelled with it (#556).
+  const waiting = profile.provider === 'mysql' ? await mysqlChanges.pendingFor(id) : 0
+  if (waiting) modalData.deleteMsg += ` ${t('databases.delete.pendingRequests', { count: waiting })}`
   modals.delete                  = true
 }
 function toggleEnvManager() {
@@ -1726,7 +1729,9 @@ function openPfManual()              { Object.assign(modalData, { pfNamespace: s
 async function confirmDelete() {
   const id = modalData.deleteConnectionId
   modals.delete = false
+  const deleted = envStore.profiles.find(p => p.id === id)
   const ok = await envStore.deleteProfile(id)
+  if (ok && deleted?.provider === 'mysql') mysqlChanges.refresh()
   if (ok) {
     if (awsProfileId.value === id) { awsProfileId.value = ''; awsStore.setActiveProfile(null) }
     if (gcpProfileId.value === id) { gcpProfileId.value = ''; gcpStore.setActiveProfile(null) }

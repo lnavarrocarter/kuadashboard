@@ -92,6 +92,7 @@
           </div>
           <div class="modal-body">
             {{ t('env.deleteConfirm', { name: deleteTarget.name }) }}
+            <template v-if="deleteWaiting"> {{ t('databases.delete.pendingRequests', { count: deleteWaiting }) }}</template>
           </div>
           <div class="modal-footer">
             <button class="btn" @click="deleteTarget = null">{{ t('env.cancelBtn') }}</button>
@@ -104,6 +105,7 @@
 </template>
 
 <script setup>
+import { useMysqlChanges } from '../../composables/useMysqlChanges'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useEnvStore }    from '../../stores/useEnvStore'
 import ProfileModal       from '../modals/ProfileModal.vue'
@@ -138,9 +140,17 @@ function onImported() {
   showImport.value = false
 }
 
-function confirmDelete(p) { deleteTarget.value = p }
+// A database connection's waiting requests are cancelled with it (#556).
+const deleteWaiting = ref(0)
+const mysqlChanges = useMysqlChanges()
+async function confirmDelete(p) {
+  deleteWaiting.value = p.provider === 'mysql' ? await mysqlChanges.pendingFor(p.id) : 0
+  deleteTarget.value = p
+}
 async function doDelete() {
-  await envStore.deleteProfile(deleteTarget.value.id)
+  const target = deleteTarget.value
+  const ok = await envStore.deleteProfile(target.id)
+  if (ok && target.provider === 'mysql') mysqlChanges.refresh()
   deleteTarget.value = null
 }
 

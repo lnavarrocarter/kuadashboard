@@ -69,7 +69,7 @@ All tools read, except `apply_application_change`, which applies a KUApps change
 | `explain_query` (level 2) | The plan of one SELECT, as the classic EXPLAIN table |
 | `run_read_query` (level 2) | One checked SELECT, SHOW, DESCRIBE or EXPLAIN: read-only, row and size limits, sensitive columns masked |
 | `preview_database_change` (level 3) | Proposes one change: KUA rehearses it, rolls it back, and waits for you to approve it in the desktop app |
-| `get_database_change` | The state of a proposed change: pending, applied, aborted, failed, rejected, expired or unknown |
+| `get_database_change` | The state of a proposed change: pending, applied, aborted, failed, rejected, expired, cancelled (its connection was deleted) or unknown |
 
 Advisor and log tools accept `format` (`markdown` by default, or `json` for the raw data) and `lang` (`en` or `es`). `profile` takes a KUA profile id or name, or the name of an AWS CLI profile or gcloud configuration of this computer (for example `prod`), so the agent can work before the profile is added to KUA. It can be omitted when there is only one profile of that provider.
 
@@ -137,7 +137,7 @@ The connection needs a second MySQL user for writes (**Changes approved in KUA**
 
 What KUA does not check: rows changed through cascades (they are listed, not counted), which rows an `INSERT` or `REPLACE` adds (only how many), triggers and cascades the users cannot see, and a column whose name hides a sensitive value. These protections hold against an agent that uses KUA through MCP. A program that runs as you on this computer cannot raise the connection's settings or approve a change without the desktop app (see [What only the desktop app does](#what-only-the-desktop-app-does)), but it can read your files as you can.
 
-A request waits 24 hours, then expires; at most 20 wait per connection. Each step is in the audit log (category MySQL): requested, refused, applied, aborted, failed and rejected, with who asked and who approved, never the values.
+A request waits 24 hours, then expires; at most 20 wait per connection. Deleting a connection cancels its waiting requests (the confirmation says how many) and forgets its workload history and the undo of its changes and viewer edits; nothing can approve a request whose connection is gone. Each step is in the audit log (category MySQL): requested, refused, applied, aborted, failed, rejected and cancelled, with who asked and who approved, never the values.
 
 ### Changing KUApps from an agent
 
