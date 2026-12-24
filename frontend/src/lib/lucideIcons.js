@@ -8,6 +8,7 @@
  * lucideIcons test scans the sources and names any icon that is missing.
  */
 import {
+  Loader, PlugZap, Leaf, Flame, Shuffle,
   Activity, AlertTriangle, Archive, ArrowDown, ArrowDownLeft, ArrowDownToLine, ArrowLeft,
   ArrowRight, ArrowUpNarrowWide, ArrowUpRight, Badge, BadgeCheck, Bell, BellRing, BookmarkCheck,
   BookmarkPlus, Bot, Box, Boxes, Braces, BrainCircuit, Bug, Bus, Cable, CalendarClock, Camera, Cat,
@@ -36,6 +37,7 @@ import {
 export { createIcons } from 'lucide-source'
 
 export const icons = {
+  Loader, PlugZap, Leaf, Flame, Shuffle,
   Activity, AlertTriangle, Archive, ArrowDown, ArrowDownLeft, ArrowDownToLine, ArrowLeft,
   ArrowRight, ArrowUpNarrowWide, ArrowUpRight, Badge, BadgeCheck, Bell, BellRing, BookmarkCheck,
   BookmarkPlus, Bot, Box, Boxes, Braces, BrainCircuit, Bug, Bus, Cable, CalendarClock, Camera, Cat,

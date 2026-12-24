@@ -48,7 +48,7 @@ KuaDashboard lee kubeconfig desde `KUBECONFIG`, `~/.kube/config`, YAML importado
 Referencias oficiales: [Organizar acceso con kubeconfig](https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/) y [Buenas prácticas de RBAC](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
 ## MySQL
 
-El plugin MySQL (MySQL 8 y MariaDB 10.6+) lee la estructura y la salud de un servidor y nunca las filas de una tabla. Actívalo en **Plugins** y crea una conexión MySQL.
+El plugin MySQL (MySQL 8 y MariaDB 10.6+) lee la estructura y la salud de un servidor y nunca las filas de una tabla. Actívalo en **Plugins**, abre la pestaña **Databases** y pulsa **+** para abrir **Conectar al servidor**. Dale un nombre a la conexión y, si quieres, un grupo como `Prod/EU`: la lista de conexiones se ordena por grupo. **Probar** revisa la conexión sin guardarla y muestra la versión del servidor, la latencia, si `performance_schema` está activo y los permisos del usuario. **Conectar** prueba, guarda y abre la conexión, y no guarda nada si la prueba falla. El botón del lápiz edita la conexión elegida; una contraseña guardada se conserva si dejas su campo vacío.
 
 1. Crea un usuario que vea la estructura pero no los datos:
 
@@ -60,12 +60,12 @@ El plugin MySQL (MySQL 8 y MariaDB 10.6+) lee la estructura y la salud de un ser
    GRANT REFERENCES ON shop.* TO 'kua_ro'@'%';
    ```
 
-2. Completa `MYSQL_HOST`, `MYSQL_PORT` (3306 por defecto), `MYSQL_USER` y `MYSQL_PASSWORD`. La contraseña queda en el llavero de este computador.
+2. En la pestaña **Principal**, completa el host, el puerto (3306 por defecto), el usuario y la contraseña, o activa **Usar cadena de conexión** y pega una URL como `mysql://kua_ro@db.example.lan:3306/shop?ssl-mode=VERIFY_IDENTITY` (también `mariadb://`). La URL rellena los campos. Una **ruta de socket** como `/var/run/mysqld/mysqld.sock` reemplaza el host y el puerto y conecta sin TLS. La contraseña queda en el llavero de este computador.
 3. Elige cómo se verifica TLS:
    - **Verificar certificado** revisa el certificado y el nombre del host. Pega la CA del servidor en `MYSQL_CA_PEM` si la emitió una CA en la que este computador no confía, como el certificado que genera MySQL (`ca.pem` en el directorio de datos).
    - **Verificar solo la CA** revisa el certificado con la CA que pegues, pero no el nombre del host. Úsalo con un servidor al que llegas por un túnel.
    - **Sin TLS** solo corresponde en una red de confianza. Los usuarios de MySQL 8 con `caching_sha2_password` necesitan TLS: KUA no pide la clave del servidor por una conexión sin cifrar.
-4. Elige el entorno y qué pueden hacer los agentes de IA con la conexión (apagado por defecto). Para el nivel 2 (lectura), concede `SELECT` sobre lo que pueden leer los agentes, por ejemplo `GRANT SELECT ON shop.* TO 'kua_ro'@'%';`. Si quieres, limita los esquemas de los que leen filas (`MYSQL_AGENT_SCHEMAS`) y agrega partes de nombres de columna a enmascarar (`MYSQL_MASK_COLUMNS`). Ver [Agentes de IA](../features/ai-agents.md#leer-mysql-desde-un-agente).
+4. En la pestaña **Agentes de IA**, elige el entorno y qué pueden hacer los agentes de IA con la conexión (apagado por defecto; subirlo solo funciona desde la app de escritorio). Para el nivel 2 (lectura), concede `SELECT` sobre lo que pueden leer los agentes, por ejemplo `GRANT SELECT ON shop.* TO 'kua_ro'@'%';`. Si quieres, limita los esquemas de los que leen filas (`MYSQL_AGENT_SCHEMAS`) y agrega partes de nombres de columna a enmascarar (`MYSQL_MASK_COLUMNS`). Ver [Agentes de IA](../features/ai-agents.md#leer-mysql-desde-un-agente).
 5. Para el nivel 3 (cambios que apruebas), agrega un segundo usuario en **Cambios aprobados en KUA** (`MYSQL_WRITE_USER`, `MYSQL_WRITE_PASSWORD`, guardada en el llavero) solo con los permisos de escritura que necesiten tus cambios, por ejemplo `GRANT SELECT, INSERT, UPDATE, DELETE, TRIGGER ON shop.* TO 'kua_rw'@'%';` (`TRIGGER` permite a KUA ver los triggers de las tablas). Solo lee para comparar las filas que toca un cambio: lo que lee un cambio se revisa con el usuario de lectura. Ver [Proponer cambios en MySQL](../features/ai-agents.md#proponer-cambios-en-mysql).
 
 Referencias oficiales: [privilegios de MySQL](https://dev.mysql.com/doc/refman/8.4/en/privileges-provided.html) y [conexiones cifradas](https://dev.mysql.com/doc/refman/8.4/en/using-encrypted-connections.html).

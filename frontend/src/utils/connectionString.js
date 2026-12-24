@@ -1,0 +1,55 @@
+// Connection strings of the connect dialog (#544): a URL splits into the dialog's fields and the
+// fields make a URL again. MySQL and MariaDB for now; each engine of epic #552 adds its scheme.
+
+const MYSQL_SCHEMES = new Set(['mysql:', 'mariadb:', 'mysqlx:'])
+
+// ssl-mode (MySQL clients), sslmode (libpq style) and ssl=false/true, as KUA's three TLS modes.
+function tlsFrom(params) {
+  const mode = String(params.get('ssl-mode') || params.get('sslmode') || params.get('ssl_mode') || '').toUpperCase().replace(/-/g, '_')
+  if (['DISABLED', 'DISABLE', 'OFF', 'FALSE'].includes(mode)) return 'off'
+  if (mode === 'VERIFY_CA') return 'verify-ca'
+  if (mode) return 'verify'
+  const ssl = params.get('ssl')
+  if (ssl !== null) return ['0', 'false', 'off'].includes(ssl.toLowerCase()) ? 'off' : 'verify'
+  return null
+}
+
+const SSL_MODE = { off: 'DISABLED', 'verify-ca': 'VERIFY_CA', verify: 'VERIFY_IDENTITY' }
+
+/**
+ * The fields of a MySQL/MariaDB URL: { engine, host, port, user, password, database, socket, tls }.
+ * Throws an Error with a message for the dialog when the text is not such a URL.
+ */
+export function parseConnectionString(text) {
+  const raw = String(text || '').trim()
+  if (!raw) throw new Error('empty')
+  let url
+  try { url = new URL(raw) } catch { throw new Error('invalid') }
+  if (!MYSQL_SCHEMES.has(url.protocol)) throw new Error('scheme')
+  const params = url.searchParams
+  const socket = params.get('socket') || params.get('socketPath') || ''
+  const fields = {
+    engine: url.protocol === 'mariadb:' ? 'mariadb' : 'mysql',
+    host: decodeURIComponent(url.hostname || '').replace(/^\[(.*)\]$/, '$1'),
+    port: url.port || '',
+    user: decodeURIComponent(url.username || ''),
+    password: decodeURIComponent(url.password || ''),
+    database: decodeURIComponent((url.pathname || '').replace(/^\//, '').split('/')[0] || ''),
+    socket,
+    tls: tlsFrom(params),
+  }
+  if (!fields.host && !fields.socket) throw new Error('host')
+  return fields
+}
+
+/** A URL from the dialog's fields; the password only when withPassword is true. */
+export function buildConnectionString({ engine = 'mysql', host = '', port = '', user = '', password = '', database = '', socket = '', tls = '' } = {}, { withPassword = false } = {}) {
+  const scheme = engine === 'mariadb' ? 'mariadb' : 'mysql'
+  const auth = user ? `${encodeURIComponent(user)}${withPassword && password ? `:${encodeURIComponent(password)}` : ''}@` : ''
+  const hostPart = host.includes(':') ? `[${host}]` : host
+  const params = new URLSearchParams()
+  if (socket) params.set('socket', socket)
+  if (tls && SSL_MODE[tls]) params.set('ssl-mode', SSL_MODE[tls])
+  const query = params.toString()
+  return `${scheme}://${auth}${hostPart || (socket ? 'localhost' : '')}${port ? `:${port}` : ''}/${database ? encodeURIComponent(database) : ''}${query ? `?${query}` : ''}`
+}

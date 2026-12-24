@@ -65,7 +65,7 @@ Los hallazgos altos nuevos y las aceptaciones vencidas también generan una **no
 
 ## Advisor MySQL
 
-**MySQL → Advisor** revisa una conexión MySQL o MariaDB con revisiones deterministas, cada una con su evidencia:
+**Databases → Advisor** revisa una conexión MySQL o MariaDB con revisiones deterministas, cada una con su evidencia:
 
 | Categoría | Revisiones |
 | --- | --- |

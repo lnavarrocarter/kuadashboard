@@ -48,7 +48,7 @@ KuaDashboard reads kubeconfig from `KUBECONFIG`, `~/.kube/config`, imported YAML
 Official references: [Organizing cluster access with kubeconfig](https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/) and [RBAC good practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
 ## MySQL
 
-The MySQL plugin (MySQL 8 and MariaDB 10.6+) reads the structure and health of a server and never the rows of a table. Turn it on in **Plugins**, then create a MySQL connection.
+The MySQL plugin (MySQL 8 and MariaDB 10.6+) reads the structure and health of a server and never the rows of a table. Turn it on in **Plugins**, then open the **Databases** tab and click **+** to open **Connect to a server**. Give the connection a name and, optionally, a group such as `Prod/EU`: the connection list is ordered by group. **Test** checks the connection without saving it and shows the server's version, the latency, whether `performance_schema` is on and the user's grants. **Connect** tests, saves and opens the connection, and saves nothing if the test fails. The pencil button edits the selected connection; a stored password stays when its field is left blank.
 
 1. Create a user that can see the structure but not the data:
 
@@ -60,12 +60,12 @@ The MySQL plugin (MySQL 8 and MariaDB 10.6+) reads the structure and health of a
    GRANT REFERENCES ON shop.* TO 'kua_ro'@'%';
    ```
 
-2. Set `MYSQL_HOST`, `MYSQL_PORT` (3306 by default), `MYSQL_USER` and `MYSQL_PASSWORD`. The password is kept in this computer's keychain.
+2. In the **Main** tab, fill in the host, the port (3306 by default), the user and the password, or turn on **Use a connection string** and paste a URL such as `mysql://kua_ro@db.example.lan:3306/shop?ssl-mode=VERIFY_IDENTITY` (`mariadb://` too). The URL fills the fields. A **socket path** such as `/var/run/mysqld/mysqld.sock` replaces the host and port and connects without TLS. The password is kept in this computer's keychain.
 3. Choose how TLS is checked:
    - **Verify certificate** checks the certificate and the host name. Paste the server's CA in `MYSQL_CA_PEM` if a CA this computer does not trust issued it, such as MySQL's own generated certificate (`ca.pem` in the data directory).
    - **Verify CA only** checks the certificate against the CA you paste, but not the host name. Use it for a server reached through a tunnel.
    - **No TLS** only belongs on a trusted network. MySQL 8 users with `caching_sha2_password` need TLS: KUA does not fetch the server's key over a plain connection.
-4. Choose the environment and what AI agents may do with the connection (off by default). For level 2 (read), grant `SELECT` on what agents may read, for example `GRANT SELECT ON shop.* TO 'kua_ro'@'%';`. Optionally limit the schemas agents read rows from (`MYSQL_AGENT_SCHEMAS`) and add column-name parts to mask (`MYSQL_MASK_COLUMNS`). See [AI agents](../features/ai-agents.md#reading-mysql-from-an-agent).
+4. In the **AI agents** tab, choose the environment and what AI agents may do with the connection (off by default; raising it only works from the desktop app). For level 2 (read), grant `SELECT` on what agents may read, for example `GRANT SELECT ON shop.* TO 'kua_ro'@'%';`. Optionally limit the schemas agents read rows from (`MYSQL_AGENT_SCHEMAS`) and add column-name parts to mask (`MYSQL_MASK_COLUMNS`). See [AI agents](../features/ai-agents.md#reading-mysql-from-an-agent).
 5. For level 3 (changes you approve), add a second user under **Changes approved in KUA** (`MYSQL_WRITE_USER`, `MYSQL_WRITE_PASSWORD`, kept in the keychain) with only the write grants your changes need, for example `GRANT SELECT, INSERT, UPDATE, DELETE, TRIGGER ON shop.* TO 'kua_rw'@'%';` (`TRIGGER` lets KUA see the tables' triggers). It reads only to compare the rows a change touches: what a change reads is checked with the read user. See [Proposing MySQL changes](../features/ai-agents.md#proposing-mysql-changes).
 
 Official references: [MySQL privileges](https://dev.mysql.com/doc/refman/8.4/en/privileges-provided.html) and [encrypted connections](https://dev.mysql.com/doc/refman/8.4/en/using-encrypted-connections.html).

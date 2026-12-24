@@ -65,7 +65,7 @@ New high findings and expired acceptances also raise a **system notification** (
 
 ## MySQL advisor
 
-**MySQL → Advisor** reviews a MySQL or MariaDB connection with deterministic checks, each with its evidence:
+**Databases → Advisor** reviews a MySQL or MariaDB connection with deterministic checks, each with its evidence:
 
 | Category | Checks |
 | --- | --- |

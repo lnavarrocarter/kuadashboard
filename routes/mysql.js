@@ -57,13 +57,20 @@ async function resolveMysqlProfile(profileId, store = getStore()) {
   if (!profileId) throw Object.assign(new Error('X-Profile-Id header is required'), { kind: 'invalid_profile' });
   const keys = await store.getRawKeys(profileId);
   if (!keys) throw Object.assign(new Error('Credential profile not found'), { kind: 'not_found' });
-  if (!keys.MYSQL_HOST || !keys.MYSQL_USER) {
-    throw Object.assign(new Error('The profile needs MYSQL_HOST and MYSQL_USER'), { kind: 'invalid_profile' });
+  return profileFromKeys(keys);
+}
+
+/** A connection from its keys, stored or typed in the connect dialog and not yet saved (#544). */
+function profileFromKeys(keys) {
+  if ((!keys.MYSQL_HOST && !keys.MYSQL_SOCKET) || !keys.MYSQL_USER) {
+    throw Object.assign(new Error('The profile needs MYSQL_HOST (or MYSQL_SOCKET) and MYSQL_USER'), { kind: 'invalid_profile' });
   }
   const tls = String(keys.MYSQL_TLS || 'verify').toLowerCase();
   if (!['verify', 'verify-ca', 'off'].includes(tls)) throw Object.assign(new Error('MYSQL_TLS must be "verify", "verify-ca" or "off"'), { kind: 'invalid_profile' });
   return {
-    host: keys.MYSQL_HOST,
+    host: keys.MYSQL_HOST || 'localhost',
+    socket: keys.MYSQL_SOCKET || null,
+    database: keys.MYSQL_DATABASE || null,
     port: keys.MYSQL_PORT ? Number(keys.MYSQL_PORT) : undefined,
     user: keys.MYSQL_USER,
     password: keys.MYSQL_PASSWORD || '',
@@ -86,7 +93,7 @@ async function listWorkloadTargets(store = getStore()) {
   const targets = [];
   for (const profile of profiles) {
     const keys = (await store.getRawKeys(profile.id)) || {};
-    if (['1', 'true', 'yes', 'on'].includes(String(keys.MYSQL_WORKLOAD || '').toLowerCase()) && keys.MYSQL_HOST && keys.MYSQL_USER) targets.push(profile.id);
+    if (['1', 'true', 'yes', 'on'].includes(String(keys.MYSQL_WORKLOAD || '').toLowerCase()) && (keys.MYSQL_HOST || keys.MYSQL_SOCKET) && keys.MYSQL_USER) targets.push(profile.id);
   }
   return targets;
 }
@@ -107,7 +114,13 @@ const readError = safeError;
 // Only the user, in KUA, changes the level: an agent is told so instead of retrying.
 const POLICY_HINT = 'The user can change it in KUA → MySQL → Overview; do not retry until they do';
 
+// What the connect dialog shows to edit a connection (#544): every setting but the passwords.
+const DIALOG_KEYS = ['DB_ENGINE', 'MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYSQL_SOCKET', 'MYSQL_DATABASE', 'MYSQL_TLS', 'MYSQL_CA_PEM', 'MYSQL_ENVIRONMENT',
+  'MYSQL_AI_LEVEL', 'MYSQL_AGENT_SCHEMAS', 'MYSQL_MASK_COLUMNS', 'MYSQL_WRITE_USER', 'MYSQL_ALLOW_DDL', 'MYSQL_WORKLOAD'];
+const DIALOG_SECRETS = ['MYSQL_PASSWORD', 'MYSQL_WRITE_PASSWORD'];
+
 function createMysqlRouter({
+  readKeys = profileId => getStore().getRawKeys(profileId),
   resolveProfile = resolveMysqlProfile,
   listConnections = listMysqlConnections,
   audit = require('../lib/auditLog'),
@@ -162,6 +175,58 @@ function createMysqlRouter({
       const profile = await profileFor(req, 1);
       res.json({ ...(await createClient(profile).testConnection()), tls: profile.tls, policy: profile.policy });
     } catch (error) { fail(res, error); }
+  });
+
+  // ── Connect dialog (#544): only the person, never an agent ────────────────────
+  const personOnly = (req, res) => {
+    if (!isAgent(req)) return true;
+    res.status(403).json({ error: 'Only the person configures connections in KUA', code: 'forbidden' });
+    return false;
+  };
+
+  /** The settings of a stored connection without its passwords, to edit it. */
+  router.get('/connection', async (req, res) => {
+    if (!personOnly(req, res)) return;
+    try {
+      const keys = await readKeys(req.get('X-Profile-Id') || '');
+      if (!keys) return res.status(404).json({ error: 'Credential profile not found', code: 'not_found' });
+      const settings = Object.fromEntries(DIALOG_KEYS.filter(key => keys[key] !== undefined).map(key => [key, String(keys[key])]));
+      res.json({ settings, stored: Object.fromEntries(DIALOG_SECRETS.map(key => [key, Boolean(keys[key])])) });
+    } catch (error) { fail(res, error); }
+  });
+
+  /**
+   * Tests the keys typed in the dialog without saving them. With profileId, a blank password keeps
+   * the stored one. Answers the version, the latency, the user's grants and whether
+   * performance_schema is on; nothing is written and no key reaches the audit log.
+   */
+  router.post('/test', async (req, res) => {
+    if (!personOnly(req, res)) return;
+    const typed = Object.fromEntries(Object.entries(req.body?.keys || {}).filter(([key, value]) => /^MYSQL_[A-Z_]+$/.test(key) && typeof value === 'string'));
+    try {
+      let keys = typed;
+      if (req.body?.profileId) {
+        const stored = await readKeys(String(req.body.profileId));
+        if (!stored) return res.status(404).json({ error: 'Credential profile not found', code: 'not_found' });
+        keys = { ...stored, ...Object.fromEntries(Object.entries(typed).filter(([key, value]) => !(DIALOG_SECRETS.includes(key) && value === ''))) };
+      }
+      const profile = profileFromKeys(keys);
+      const started = now();
+      const result = await createClient(profile).session(async (query, server) => {
+        const latencyMs = now() - started;
+        const grants = (await query('SHOW GRANTS').catch(() => [])).map(row => String(Object.values(row)[0] || ''));
+        const [{ ps = null } = {}] = await query('SELECT @@performance_schema AS ps').catch(() => [{}]);
+        return { version: server.version, engine: server.engine, latencyMs, grants, performanceSchema: ps === null ? null : Number(ps) === 1 };
+      });
+      let writer = null;
+      if (profile.writer?.user) {
+        writer = await createClient(profile).writeSession(async (query, server) => ({ ok: true, version: server.version }))
+          .catch(error => ({ ok: false, error: error.message, code: error.kind || 'failed' }));
+      }
+      res.json({ ok: true, ...result, tls: profile.tls, writer });
+    } catch (error) {
+      res.status(200).json({ ok: false, error: error.message || 'Connection failed', code: error.kind || 'failed' });
+    }
   });
 
   router.get('/connections', async (_req, res) => {
@@ -369,4 +434,4 @@ function createMysqlRouter({
   return router;
 }
 
-module.exports = { createMysqlRouter, listMysqlConnections, listWorkloadTargets, resolveMysqlProfile };
+module.exports = { createMysqlRouter, listMysqlConnections, listWorkloadTargets, profileFromKeys, resolveMysqlProfile };
