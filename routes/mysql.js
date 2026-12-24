@@ -43,6 +43,17 @@ const { safeError } = require('../lib/mysql/safeError');
 const { evaluateAdvisor, readAdvisorFacts } = require('../lib/mysql/advisor');
 const { summarizeWorkload } = require('../lib/mysql/workload');
 const { transportFromKeys } = require('../lib/databases/transport');
+const { createPostgresClient } = require('../lib/postgres/client');
+const postgresReads = require('../lib/postgres/structure');
+
+// The engine of a connection (#546): MySQL and MariaDB share one client; PostgreSQL has its own.
+const engineOf = keys => (String(keys.DB_ENGINE || '').toLowerCase() === 'postgres' ? 'postgres' : 'mysql');
+const createDatabaseClient = (profile, options) => (profile.engine === 'postgres' ? createPostgresClient(profile, options) : createMysqlClient(profile, options));
+
+/** What PostgreSQL does not do yet in KUA: reading rows, EXPLAIN, changes and the advisor (#546). */
+function requireMysqlFamily(profile, what) {
+  if (profile.engine === 'postgres') throw Object.assign(new Error(`${what} is not available for PostgreSQL connections yet (#546)`), { kind: 'unsupported_engine' });
+}
 
 const ADVISOR_CACHE_MS = 60 * 1000;
 const MAX_WINDOW_HOURS = 30 * 24;
@@ -52,6 +63,7 @@ const HEALTH_CACHE_MS = 10 * 1000;
 const STATUS_BY_KIND = {
   invalid_profile: 400, invalid_schema: 400, not_found: 404, invalid_credentials: 401, forbidden: 403,
   // The tunnel or proxy in front of the server (#545).
+  unsupported_engine: 400,
   ssh_auth: 401, proxy_auth: 401, host_key_unknown: 409, host_key_changed: 502, ssh_failed: 502, proxy_failed: 502,
   policy: 403, schema_not_allowed: 403, invalid_query: 400, no_writer: 409, busy: 429, tls: 502, unreachable: 502, timeout: 504, failed: 502,
 };
@@ -71,6 +83,7 @@ function profileFromKeys(keys) {
   const tls = String(keys.MYSQL_TLS || 'verify').toLowerCase();
   if (!['verify', 'verify-ca', 'off'].includes(tls)) throw Object.assign(new Error('MYSQL_TLS must be "verify", "verify-ca" or "off"'), { kind: 'invalid_profile' });
   return {
+    engine: engineOf(keys),
     host: keys.MYSQL_HOST || 'localhost',
     socket: keys.MYSQL_SOCKET || null,
     // An SSH tunnel or a proxy in front of the server (#545); null connects directly.
@@ -98,7 +111,8 @@ async function listWorkloadTargets(store = getStore()) {
   const targets = [];
   for (const profile of profiles) {
     const keys = (await store.getRawKeys(profile.id)) || {};
-    if (['1', 'true', 'yes', 'on'].includes(String(keys.MYSQL_WORKLOAD || '').toLowerCase()) && (keys.MYSQL_HOST || keys.MYSQL_SOCKET) && keys.MYSQL_USER) targets.push(profile.id);
+    // Workload sampling reads MySQL counters; PostgreSQL has its own sampler to come (#546).
+    if (engineOf(keys) === 'mysql' && ['1', 'true', 'yes', 'on'].includes(String(keys.MYSQL_WORKLOAD || '').toLowerCase()) && (keys.MYSQL_HOST || keys.MYSQL_SOCKET) && keys.MYSQL_USER) targets.push(profile.id);
   }
   return targets;
 }
@@ -108,7 +122,7 @@ async function listMysqlConnections(store = getStore()) {
   const profiles = (await store.listProfiles()).filter(profile => profile.provider === 'mysql');
   return Promise.all(profiles.map(async profile => {
     const keys = (await store.getRawKeys(profile.id)) || {};
-    return { id: profile.id, name: profile.name, policy: connectionPolicy(keys), ...(keys.MYSQL_AGENT_SCHEMAS ? { agentSchemas: agentSchemas(keys.MYSQL_AGENT_SCHEMAS) } : {}) };
+    return { id: profile.id, name: profile.name, engine: engineOf(keys), policy: connectionPolicy(keys), ...(keys.MYSQL_AGENT_SCHEMAS ? { agentSchemas: agentSchemas(keys.MYSQL_AGENT_SCHEMAS) } : {}) };
   }));
 }
 
@@ -131,10 +145,11 @@ function createMysqlRouter({
   listConnections = listMysqlConnections,
   audit = require('../lib/auditLog'),
   changes = null,
-  createClient = createMysqlClient,
+  createClient = createDatabaseClient,
   overview = readOverview,
   schema = readSchema,
   health = readHealth,
+  postgres = { overview: postgresReads.readOverview, schema: postgresReads.readSchema, health: postgresReads.readHealth },
   advisorFacts = readAdvisorFacts,
   workload = null,
   now = () => Date.now(),
@@ -220,6 +235,12 @@ function createMysqlRouter({
       const started = now();
       const result = await createClient(profile).session(async (query, server) => {
         const latencyMs = now() - started;
+        if (server.engine === 'postgres') {
+          // A PostgreSQL user's "grants": the roles it belongs to (pg_monitor shows others' activity).
+          const roles = (await query("SELECT rolname FROM pg_roles WHERE pg_has_role(current_user, oid, 'member') ORDER BY rolname").catch(() => [])).map(row => row.rolname);
+          const [{ statements = null } = {}] = await query("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements') AS statements").catch(() => [{}]);
+          return { version: server.version, engine: server.engine, latencyMs, grants: roles.map(role => `member of ${role}`), statements, performanceSchema: null };
+        }
         const grants = (await query('SHOW GRANTS').catch(() => [])).map(row => String(Object.values(row)[0] || ''));
         const [{ ps = null } = {}] = await query('SELECT @@performance_schema AS ps').catch(() => [{}]);
         return { version: server.version, engine: server.engine, latencyMs, grants, performanceSchema: ps === null ? null : Number(ps) === 1 };
@@ -273,6 +294,7 @@ function createMysqlRouter({
     let profile;
     try {
       profile = await resolveProfile(req.get('X-Profile-Id') || '');
+      requireMysqlFamily(profile, 'Reading rows and EXPLAIN');
       requireLevel(profile.policy, 2);
       const { answer, details } = await read(profile, req);
       record(req, action, { sql: statement, ...details });
@@ -324,6 +346,7 @@ function createMysqlRouter({
     const shown = (req, plan) => (plan.sealed && desktopGate.allows(req) ? changes.reveal(plan) : plan);
     router.post('/changes', async (req, res) => {
       try {
+        requireMysqlFamily(await resolveProfile(req.get('X-Profile-Id') || ''), 'Requesting changes');
         res.json(await changes.preview({ profileId: req.get('X-Profile-Id') || '', sql: req.body?.sql, reason: req.body?.reason, actor: requesterOf(req) }));
       } catch (error) {
         const safe = readError(error);
@@ -370,9 +393,11 @@ function createMysqlRouter({
     });
   }
 
-  router.get('/overview', cached(() => 'overview', STRUCTURE_CACHE_MS, client => overview(client.session)));
-  router.get('/schemas/:schema', cached(req => `schema:${req.params.schema}`, STRUCTURE_CACHE_MS, (client, req) => schema(client.session, req.params.schema)));
-  router.get('/health', cached(() => 'health', HEALTH_CACHE_MS, client => health(client.session)));
+  // Each engine reads its own catalogs into the same shapes.
+  const readsOf = client => (client.engine === 'postgres' ? postgres : { overview, schema, health });
+  router.get('/overview', cached(() => 'overview', STRUCTURE_CACHE_MS, client => readsOf(client).overview(client.session)));
+  router.get('/schemas/:schema', cached(req => `schema:${req.params.schema}`, STRUCTURE_CACHE_MS, (client, req) => readsOf(client).schema(client.session, req.params.schema)));
+  router.get('/health', cached(() => 'health', HEALTH_CACHE_MS, client => readsOf(client).health(client.session)));
 
   // ── Workload and advisor (#541): level 1, never values ──────────────────────────
   const windowOf = req => {
@@ -409,6 +434,7 @@ function createMysqlRouter({
     try {
       const profileId = req.get('X-Profile-Id') || '';
       const profile = await profileFor(req, 1);
+      requireMysqlFamily(profile, 'The advisor');
       const hit = factsCache.get(profileId);
       let facts = hit && req.query.refresh !== '1' && now() - hit.at < ADVISOR_CACHE_MS ? hit.facts : null;
       if (!facts) {
@@ -428,7 +454,7 @@ function createMysqlRouter({
     try {
       if (isAgent(req)) throw Object.assign(new Error('Only the user records the workload, in KUA → MySQL → Advisor'), { kind: 'policy' });
       if (!workload?.sampler) throw Object.assign(new Error('Workload recording is not available'), { kind: 'not_found' });
-      await resolveProfile(req.get('X-Profile-Id') || '');
+      requireMysqlFamily(await resolveProfile(req.get('X-Profile-Id') || ''), 'Workload recording');
       res.json(await workload.sampler.sampleNow(req.get('X-Profile-Id')));
     } catch (error) { fail(res, readError(error)); }
   });

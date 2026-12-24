@@ -94,6 +94,14 @@ jobs:
         options: >-
           --health-cmd="healthcheck.sh --connect --innodb_initialized"
           --health-interval=5s --health-timeout=5s --health-retries=30
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: kua-it-root
+        ports: ['35417:5432']
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s --health-timeout=5s --health-retries=30
     steps:
       - uses: actions/checkout@v7
 
@@ -110,6 +118,12 @@ jobs:
           KUA_MYSQL_IT: mysql84=127.0.0.1:33084,maria11=127.0.0.1:33011
           KUA_MYSQL_IT_ROOT_PASSWORD: kua-it-root
         run: node --test lib/mysql/changes.integration.test.js lib/mysql/workload.integration.test.js lib/databases/transport.integration.test.js
+
+      - name: Run the PostgreSQL integration tests
+        env:
+          KUA_POSTGRES_IT: pg17=127.0.0.1:35417
+          KUA_POSTGRES_IT_PASSWORD: kua-it-root
+        run: node --test lib/postgres/structure.integration.test.js
 
   docs:
     needs: tests

@@ -73,3 +73,23 @@ The MySQL plugin (MySQL 8 and MariaDB 10.6+) reads the structure and health of a
 6. For level 3 (changes you approve), add a second user under **Changes approved in KUA** (`MYSQL_WRITE_USER`, `MYSQL_WRITE_PASSWORD`, kept in the keychain) with only the write grants your changes need, for example `GRANT SELECT, INSERT, UPDATE, DELETE, TRIGGER ON shop.* TO 'kua_rw'@'%';` (`TRIGGER` lets KUA see the tables' triggers). It reads only to compare the rows a change touches: what a change reads is checked with the read user. See [Proposing MySQL changes](../features/ai-agents.md#proposing-mysql-changes).
 
 Official references: [MySQL privileges](https://dev.mysql.com/doc/refman/8.4/en/privileges-provided.html) and [encrypted connections](https://dev.mysql.com/doc/refman/8.4/en/using-encrypted-connections.html).
+
+## PostgreSQL
+
+PostgreSQL connections (PostgreSQL 13+, Amazon RDS and Aurora PostgreSQL, Cloud SQL) use the same **Databases** tab and **Connect to a server** dialog: choose **PostgreSQL** as the server type. KUA reads the structure (schemas, tables, materialized views, columns, indexes with their expressions and conditions, foreign keys, sizes and dead rows) and the health (connections against `max_connections`, sessions waiting for a lock and what blocks them, and the slowest statements), never the rows of a table nor the text of a running statement. For now a PostgreSQL connection offers agent levels 0 and 1; reading rows, changes approved in KUA and the advisor arrive in a later step of #546.
+
+1. Create a user that reads the catalogs and statistics but not the data:
+
+   ```sql
+   CREATE ROLE kua_ro LOGIN PASSWORD '…';
+   -- Other sessions' activity, lock waits and pg_stat_statements; no access to the tables' rows.
+   GRANT pg_monitor TO kua_ro;
+   GRANT CONNECT ON DATABASE shop TO kua_ro;
+   GRANT USAGE ON SCHEMA public TO kua_ro;
+   ```
+
+2. Fill in the host, the port (5432 by default), the user, the password and the **database** (`postgres` when left blank: a PostgreSQL connection reads one database, and its schemas appear as the schemas of the view). A connection string such as `postgresql://kua_ro@db.example.lan:5432/shop?sslmode=verify-full` fills the fields. For a Unix socket, put its directory (`/var/run/postgresql`) in the socket field, or write it as `postgresql://kua_ro@/shop?host=/var/run/postgresql`.
+3. TLS works as for MySQL: `sslmode=verify-full` is **Verify certificate**, `verify-ca` is **Verify CA only** and `disable` is **No TLS**. KUA always checks the certificate, so `require` is read as **Verify certificate**: for a server with a self-signed certificate, paste its CA and choose **Verify CA only**. SSH tunnels and proxies work the same way.
+4. The slowest statements come from the `pg_stat_statements` extension when it is installed (`shared_preload_libraries = 'pg_stat_statements'`, then `CREATE EXTENSION pg_stat_statements;` in the database). KUA reads only statements whose values PostgreSQL replaced by `$1`, `$2`…: utility commands such as `ALTER ROLE … PASSWORD` are never read.
+
+Official references: [predefined roles](https://www.postgresql.org/docs/current/predefined-roles.html), [SSL support](https://www.postgresql.org/docs/current/libpq-ssl.html) and [pg_stat_statements](https://www.postgresql.org/docs/current/pgstatstatements.html).

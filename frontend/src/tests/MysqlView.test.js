@@ -142,4 +142,24 @@ describe('MysqlView (#532)', () => {
     await flushPromises()
     expect(wrapper.get('[data-test="mysql-error"]').text()).toContain('User or password refused')
   })
+
+  it('PostgreSQL (#546): names the engine, shows deadlocks, and explains that the advisor and requests come later', async () => {
+    const pgOverview = { ...OVERVIEW, server: { version: '17.2', engine: 'postgres' } }
+    const pgHealth = {
+      ...HEALTH,
+      server: { version: '17.2', engine: 'postgres' },
+      status: { ...HEALTH.status, slowQueries: null, deadlocks: 3, statements: false },
+      slowQueries: { available: false, reason: 'statements_off', error: 'off', items: [] },
+    }
+    const calls = respond(url => (url.includes('/health') ? [200, pgHealth] : url.includes('/overview') ? [200, pgOverview] : [200, {}]))
+    const wrapper = mountView({ profileId: 'pg1', activeService: 'health' })
+    await flushPromises()
+    expect(wrapper.get('[data-test="mysql-server"]').text()).toBe('PostgreSQL 17.2')
+    expect(wrapper.get('[data-test="mysql-card-deadlocks"]').text()).toContain('3')
+    expect(wrapper.text()).toContain('pg_stat_statements is not installed')
+    await wrapper.setProps({ activeService: 'advisor' })
+    await flushPromises()
+    expect(wrapper.get('[data-test="mysql-postgres-soon"]').text()).toContain('advisor reads MySQL and MariaDB')
+    expect(calls.some(call => call.url.includes('/advisor'))).toBe(false)
+  })
 })

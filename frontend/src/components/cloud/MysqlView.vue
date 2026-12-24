@@ -10,7 +10,7 @@
         <h2>
           <i data-lucide="database"></i>
           {{ t('mysql.title') }}
-          <small v-if="overview?.server" data-test="mysql-server">{{ overview.server.engine === 'mariadb' ? 'MariaDB' : 'MySQL' }} {{ overview.server.version }}</small>
+          <small v-if="overview?.server" data-test="mysql-server">{{ ENGINE_LABELS[overview.server.engine] || 'MySQL' }} {{ overview.server.version }}</small>
         </h2>
         <span v-if="readAt" class="text-dim mono-xs" data-test="mysql-read-at">{{ t('mysql.readAt', { when: new Date(readAt).toLocaleTimeString() }) }}</span>
         <button class="btn sm" type="button" :disabled="loading" data-test="mysql-refresh" @click="refresh">
@@ -168,8 +168,9 @@
             <div class="my-card" data-test="mysql-card-uptime"><span>{{ t('mysql.health.uptime') }}</span><strong>{{ duration(health.status.uptimeSeconds) }}</strong></div>
             <div class="my-card" :class="{ warn: connectionsHigh }" data-test="mysql-card-connections"><span>{{ t('mysql.health.connections') }}</span><strong>{{ health.status.threadsConnected ?? '—' }}</strong><small v-if="health.status.maxConnections">{{ t('mysql.of', { total: health.status.maxConnections }) }}</small></div>
             <div class="my-card"><span>{{ t('mysql.health.running') }}</span><strong>{{ health.status.threadsRunning ?? '—' }}</strong></div>
-            <div class="my-card" :class="{ warn: health.status.slowQueries > 0 }"><span>{{ t('mysql.health.slowQueries') }}</span><strong>{{ health.status.slowQueries ?? '—' }}</strong></div>
-            <div class="my-card"><span>{{ t('mysql.health.bufferPool') }}</span><strong>{{ bytes(health.status.bufferPoolBytes) }}</strong></div>
+            <div v-if="isPostgres" class="my-card" :class="{ warn: health.status.deadlocks > 0 }" data-test="mysql-card-deadlocks"><span>{{ t('databases.postgres.deadlocks') }}</span><strong>{{ health.status.deadlocks ?? '—' }}</strong></div>
+            <div v-else class="my-card" :class="{ warn: health.status.slowQueries > 0 }"><span>{{ t('mysql.health.slowQueries') }}</span><strong>{{ health.status.slowQueries ?? '—' }}</strong></div>
+            <div class="my-card"><span>{{ isPostgres ? t('databases.postgres.sharedBuffers') : t('mysql.health.bufferPool') }}</span><strong>{{ bytes(health.status.bufferPoolBytes) }}</strong></div>
             <div class="my-card" :class="{ warn: health.status.readOnly }"><span>{{ t('mysql.health.readOnly') }}</span><strong>{{ health.status.readOnly === null ? '—' : health.status.readOnly ? t('mysql.yes') : t('mysql.no') }}</strong></div>
           </div>
           <SectionState v-else :section="health.status" name="status" />
@@ -206,22 +207,28 @@
             <tbody>
               <tr v-for="query in health.slowQueries.items" :key="query.digest">
                 <td class="mono-xs my-digest" :title="query.text">{{ query.text }}</td><td>{{ query.schema || '—' }}</td><td>{{ query.calls }}</td>
-                <td>{{ ms(query.totalMs) }}</td><td>{{ ms(query.avgMs) }}</td><td>{{ query.rowsExamined }}</td>
-                <td :class="{ 'my-warn': query.noIndexUsed > 0 }">{{ query.noIndexUsed }}</td>
+                <td>{{ ms(query.totalMs) }}</td><td>{{ ms(query.avgMs) }}</td><td>{{ query.rowsExamined ?? '—' }}</td>
+                <td :class="{ 'my-warn': query.noIndexUsed > 0 }">{{ query.noIndexUsed ?? '—' }}</td>
               </tr>
             </tbody>
           </table>
-          <p class="text-dim my-hint">{{ t('mysql.health.digestHint') }}</p>
+          <p class="text-dim my-hint">{{ isPostgres ? t('databases.postgres.statementsHint') : t('mysql.health.digestHint') }}</p>
         </template>
       </div>
 
-      <div v-if="activeService === 'advisor'" class="tab-panel" data-test="mysql-advisor-panel">
-        <MysqlAdvisor :profile-id="profileId" />
+      <!-- The advisor and agents' changes are MySQL/MariaDB only for now (#546). -->
+      <div v-if="isPostgres && (activeService === 'advisor' || activeService === 'changes')" class="tab-panel" data-test="mysql-postgres-soon">
+        <p class="gcloud-info-box">{{ t(activeService === 'advisor' ? 'databases.postgres.advisorSoon' : 'databases.postgres.changesSoon') }}</p>
       </div>
+      <template v-else>
+        <div v-if="activeService === 'advisor'" class="tab-panel" data-test="mysql-advisor-panel">
+          <MysqlAdvisor :profile-id="profileId" />
+        </div>
 
-      <div v-if="activeService === 'changes'" class="tab-panel" data-test="mysql-changes-panel">
-        <MysqlChanges :profile-id="profileId" />
-      </div>
+        <div v-if="activeService === 'changes'" class="tab-panel" data-test="mysql-changes-panel">
+          <MysqlChanges :profile-id="profileId" />
+        </div>
+      </template>
     </template>
   </div>
 </template>
@@ -276,8 +283,12 @@ let sequence = 0
 const headers = () => ({ headers: { 'X-Profile-Id': props.profileId } })
 const readAt = computed(() => (props.activeService === 'health' ? health.value?.readAt : overview.value?.readAt) || overview.value?.readAt || '')
 
+const ENGINE_LABELS = { mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL' }
+const isPostgres = computed(() => overview.value?.server?.engine === 'postgres' || envStore.profiles.find(profile => profile.id === props.profileId)?.engine === 'postgres')
+
 function sectionMessage(section, name) {
   if (section.reason === 'performance_schema_off') return t('mysql.performanceSchemaOff')
+  if (section.reason === 'statements_off') return t('databases.postgres.statementsOff')
   return t('mysql.sectionUnavailable', { section: t(`mysql.section.${name}`), reason: t(`mysql.error.${section.reason}`) })
 }
 
