@@ -47,6 +47,7 @@ const { createPostgresClient } = require('../lib/postgres/client');
 const postgresReads = require('../lib/postgres/structure');
 const { readCell, readRows, tableFromSchema } = require('../lib/databases/rows');
 const { applyEdits, newUndoId, previewEdits } = require('../lib/databases/edits');
+const { runConsoleQuery } = require('../lib/databases/console');
 const { memoryUndoStore } = require('../lib/mysql/undoStore');
 
 // The engine of a connection (#546): MySQL and MariaDB share one client; PostgreSQL has its own.
@@ -65,7 +66,7 @@ const STRUCTURE_CACHE_MS = 30 * 1000;
 const HEALTH_CACHE_MS = 10 * 1000;
 const STATUS_BY_KIND = {
   invalid_profile: 400, invalid_schema: 400, not_found: 404, invalid_credentials: 401, forbidden: 403,
-  unsupported_engine: 400, invalid_request: 400, row_changed: 409, confirm_required: 428, constraint: 409,
+  unsupported_engine: 400, invalid_request: 400, row_changed: 409, confirm_required: 428, constraint: 409, query_failed: 422,
   // The tunnel or proxy in front of the server (#545).
   ssh_auth: 401, proxy_auth: 401, host_key_unknown: 409, host_key_changed: 502, ssh_failed: 502, proxy_failed: 502,
   policy: 403, schema_not_allowed: 403, invalid_query: 400, no_writer: 409, busy: 429, tls: 502, unreachable: 502, timeout: 504, failed: 502,
@@ -471,6 +472,25 @@ function createMysqlRouter({
       res.set('Cache-Control', 'no-store');
       res.json(previewEdits(engineName(client), table, req.body.edits));
     } catch (error) { fail(res, viewerError(error)); }
+  });
+
+  // The person's SQL editor (#560): one read-only statement, in the viewer's read-only session.
+  // The audit log records the kind of statement and the row count, never the SQL or the values.
+  router.post('/data/query', async (req, res) => {
+    if (!viewerGate(req, res, 'run SQL')) return;
+    try {
+      const profile = await resolveProfile(req.get('X-Profile-Id') || '');
+      const client = createClient(profile);
+      const answer = await runConsoleQuery(client.viewerSession || client.session, engineName(client), req.body || {}, { now });
+      record(req, 'Database query run', { statement: answer.statement, rows: answer.rowCount, truncated: answer.truncated, elapsedMs: answer.elapsedMs });
+      res.set('Cache-Control', 'no-store');
+      res.json({ ...answer, readAt: new Date(now()).toISOString() });
+    } catch (error) {
+      if (error.kind === 'invalid_query') record(req, 'Database query refused', { reason: 'invalid_query' }, 'warning');
+      const shown = viewerError(error);
+      // The server refused the statement itself (syntax, unknown column): the person's to fix.
+      fail(res, shown.kind === 'failed' && error.serverMessage ? Object.assign(shown, { kind: 'query_failed' }) : shown);
+    }
   });
 
   /** Applies edits as the write user, seals their undo and logs counts only. */

@@ -595,3 +595,42 @@ test('data viewer edits (#557): desktop and person only, production confirmed by
     assert.ok(audit.some(item => item.action === 'Database edits undone' && item.details.revertOf === applied.body.undoId));
   } finally { await subject.close(); }
 });
+
+test('SQL editor (#560): desktop and person only, read-only session, audit without the SQL, server errors as 422', async () => {
+  const TOKEN = 'route-test-desktop-token-0123456789abcdef';
+  require('../lib/desktopGate').desktopGate.setToken(TOKEN);
+  const audit = [];
+  const ran = [];
+  const viewerSession = fn => fn(async sql => {
+    ran.push(sql);
+    if (sql.includes('missing_table')) throw Object.defineProperty(Object.assign(new Error('MySQL request failed'), { kind: 'failed', mysqlCode: 'ER_NO_SUCH_TABLE' }), 'serverMessage', { value: "Table 'shop.missing_table' doesn't exist" });
+    if (sql.startsWith('USE')) return [];
+    return { rows: [[1, 'ana@example.com']], fields: [{ name: 'id' }, { name: 'email' }] };
+  });
+  const subject = await serve({
+    audit: { log: entry => audit.push(entry) },
+    resolveProfile: async id => profileOf({ id }),
+    createClient: () => ({ engine: 'mysql', session: () => { throw new Error('the read user is not used here'); }, viewerSession }),
+  });
+  try {
+    const headers = { 'X-Profile-Id': 'p1', 'X-KUA-Desktop-Token': TOKEN };
+    const body = { sql: 'SELECT id, email FROM customers', schema: 'shop' };
+    assert.equal((await subject.request('/data/query', { 'X-Profile-Id': 'p1' }, body)).status, 403);
+    assert.equal((await subject.request('/data/query', { ...headers, 'X-KUA-Actor': 'mcp' }, body)).status, 403);
+    assert.equal(ran.length, 0);
+
+    const answer = await subject.request('/data/query', headers, body);
+    assert.equal(answer.status, 200);
+    assert.deepEqual(answer.body.rows, [[1, 'ana@example.com']]);
+    assert.deepEqual(ran, ['USE `shop`', 'SELECT id, email FROM customers\nLIMIT 101']);
+    const entry = audit.find(item => item.action === 'Database query run');
+    assert.deepEqual({ statement: entry.details.statement, rows: entry.details.rows }, { statement: 'select', rows: 1 });
+    assert.doesNotMatch(JSON.stringify(audit), /customers|ana@/);
+
+    const refused = await subject.request('/data/query', headers, { sql: 'DROP TABLE customers' });
+    assert.deepEqual([refused.status, refused.body.code], [400, 'invalid_query']);
+    const missing = await subject.request('/data/query', headers, { sql: 'SELECT * FROM missing_table' });
+    assert.equal(missing.status, 422);
+    assert.match(missing.body.error, /doesn't exist/);
+  } finally { await subject.close(); }
+});

@@ -1,0 +1,518 @@
+<template>
+  <div class="sq" data-test="sql-editor">
+    <div class="sq-bar">
+      <label class="sq-field">
+        <span>{{ t('databases.data.schema') }}</span>
+        <select v-model="schema" class="ctrl-select" data-test="sql-schema" @change="saveDraft">
+          <option v-for="name in schemaNames" :key="name" :value="name">{{ name }}</option>
+        </select>
+      </label>
+      <button class="btn sm primary" type="button" :disabled="running || !text.trim()" data-test="sql-run" :title="t('databases.sql.runHint')" @click="runCurrent">
+        <i data-lucide="play"></i> {{ running ? t('databases.sql.running') : t('databases.sql.run') }}
+      </button>
+      <button class="btn sm" type="button" :disabled="running || !text.trim()" data-test="sql-run-all" :title="t('databases.sql.runAllHint')" @click="runAll">
+        <i data-lucide="list-end"></i> {{ t('databases.sql.runAll') }}
+      </button>
+      <button class="btn sm" type="button" :disabled="!text.trim()" data-test="sql-format" :title="t('databases.sql.formatHint')" @click="format">
+        <i data-lucide="sparkles"></i> {{ t('databases.sql.format') }}
+      </button>
+      <button class="btn sm" type="button" :class="{ active: historyOpen }" data-test="sql-history-toggle" @click="historyOpen = !historyOpen">
+        <i data-lucide="history"></i> {{ t('databases.sql.history') }} <small v-if="history.length" class="text-dim">{{ history.length }}</small>
+      </button>
+      <span class="sq-spacer"></span>
+      <label class="sq-field sq-inline">
+        <span>{{ t('databases.sql.maxRows') }}</span>
+        <select v-model.number="limit" class="ctrl-select" data-test="sql-limit">
+          <option v-for="size in [50, 100, 200, 500]" :key="size" :value="size">{{ size }}</option>
+        </select>
+      </label>
+    </div>
+
+    <p v-if="needsDesktop" class="gcloud-info-box" data-test="sql-desktop">{{ t('databases.sql.desktopOnly') }}</p>
+
+    <div :class="['sq-main', { 'with-history': historyOpen }]">
+      <div class="sq-left">
+        <div ref="editorBox" class="sq-editor" :style="{ height: `${editorHeight}px` }">
+          <div class="sq-gutter" aria-hidden="true"><div ref="gutter" class="sq-gutter-inner"><div v-for="n in lineCount" :key="n" :class="{ current: n === cursorLine }">{{ n }}</div></div></div>
+          <div class="sq-code">
+            <!-- The highlighted copy sits under a transparent textarea: typing stays native -->
+            <pre ref="layer" class="sq-layer" aria-hidden="true"><code v-html="highlighted"></code></pre>
+            <textarea ref="input" v-model="text" class="sq-input" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"
+              :aria-label="t('databases.sql.editor')" data-test="sql-input"
+              @input="onInput" @keydown="onKeydown" @scroll="syncScroll" @click="onCursor" @keyup="onKeyup" @blur="closeSoon"></textarea>
+            <span ref="measure" class="sq-measure" aria-hidden="true">M</span>
+            <ul v-if="suggest.items.length" class="sq-suggest" role="listbox" :style="suggestStyle" data-test="sql-suggest">
+              <li v-for="(item, index) in suggest.items" :key="item.kind + item.label" role="option" :aria-selected="index === suggest.active"
+                :class="{ active: index === suggest.active }" @mousedown.prevent="accept(item)">
+                <span :class="['sq-kind', item.kind]">{{ t(`databases.sql.kind.${item.kind}`) }}</span>
+                <span class="sq-label">{{ item.label }}</span>
+                <span v-if="item.detail" class="sq-detail">{{ item.detail }}</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+        <div class="sq-resize" :title="t('databases.sql.resize')" @mousedown.prevent="startResize"></div>
+        <div class="sq-status" data-test="sql-status">
+          <span v-if="statements.length > 1">{{ t('databases.sql.statementOf', { n: currentIndex + 1, total: statements.length }) }} ·</span>
+          <span>{{ t('databases.sql.keys') }}</span>
+          <span class="sq-spacer"></span>
+          <span class="text-dim">{{ t('databases.sql.readOnly') }}</span>
+        </div>
+
+        <!-- Results: one tab per statement run -->
+        <div v-if="results.length" class="sq-results" data-test="sql-results">
+          <div v-if="results.length > 1" class="sq-tabs" role="tablist">
+            <button v-for="(result, index) in results" :key="index" type="button" role="tab" :aria-selected="index === activeResult"
+              :class="['sq-tab', { active: index === activeResult, error: result.error }]" :data-test="`sql-result-tab-${index}`" @click="activeResult = index">
+              <i :data-lucide="result.error ? 'x-circle' : 'table'"></i> {{ index + 1 }}
+            </button>
+          </div>
+          <template v-if="result">
+            <div class="sq-meta">
+              <code class="sq-sql" :title="result.sql">{{ firstLine(result.sql) }}</code>
+              <span class="sq-spacer"></span>
+              <template v-if="!result.error && result.answer">
+                <span data-test="sql-rowcount">{{ t('databases.sql.rows', { n: result.answer.rowCount }) }}</span>
+                <span class="text-dim">· {{ result.answer.elapsedMs }} ms</span>
+                <span v-if="result.answer.truncated" class="sq-cut" data-test="sql-truncated">· {{ result.answer.truncated === 'bytes' ? t('databases.sql.cutBytes') : t('databases.sql.cutRows', { n: result.answer.limit }) }}</span>
+                <button class="btn sm" type="button" data-test="sql-export-csv" @click="exportResult('csv')"><i data-lucide="download"></i> CSV</button>
+                <button class="btn sm" type="button" data-test="sql-export-json" @click="exportResult('json')"><i data-lucide="download"></i> JSON</button>
+              </template>
+            </div>
+            <p v-if="result.error" class="alert-error sq-error" role="alert" data-test="sql-error">{{ result.error }}</p>
+            <div v-else-if="result.answer" class="sq-grid-wrap">
+              <table class="cloud-table sq-grid" data-test="sql-grid">
+                <thead><tr><th class="sq-num">#</th><th v-for="(column, index) in result.answer.columns" :key="index" :title="column.table ? `${column.table}.${column.name}` : column.name">{{ column.name }}</th></tr></thead>
+                <tbody>
+                  <tr v-for="(row, rowIndex) in result.answer.rows" :key="rowIndex">
+                    <td class="sq-num">{{ rowIndex + 1 }}</td>
+                    <td v-for="(value, columnIndex) in row" :key="columnIndex" :class="['sq-cell', { 'sq-null': value === null, selected: cell && cell.row === rowIndex && cell.column === columnIndex }]" @click="cell = { row: rowIndex, column: columnIndex }">{{ value === null ? 'NULL' : value }}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <div v-if="!result.answer.rows.length" class="empty-row">{{ t('databases.sql.noRows') }}</div>
+            </div>
+            <div v-if="cellValue !== undefined" class="sq-detail" data-test="sql-cell">
+              <div class="sq-detail-head">
+                <strong>{{ result.answer.columns[cell.column]?.name }}</strong>
+                <span class="sq-spacer"></span>
+                <button class="btn sm" type="button" @click="copy(cellValue)"><i data-lucide="copy"></i> {{ t('databases.sql.copy') }}</button>
+                <button class="btn btn-icon" type="button" :aria-label="t('databases.data.closeCell')" @click="cell = null"><i data-lucide="x"></i></button>
+              </div>
+              <pre class="sq-value">{{ cellValue === null ? 'NULL' : prettyValue(cellValue) }}</pre>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <!-- History: kept on this computer only, per connection -->
+      <aside v-if="historyOpen" class="sq-history" data-test="sql-history">
+        <div class="sq-history-head">
+          <strong>{{ t('databases.sql.history') }}</strong>
+          <span class="sq-spacer"></span>
+          <button class="btn sm" type="button" :disabled="!history.length" data-test="sql-history-clear" @click="clearHistory">{{ t('databases.sql.clear') }}</button>
+        </div>
+        <input v-model="historyFilter" class="ctrl-input" :placeholder="t('databases.sql.searchHistory')" data-test="sql-history-search" />
+        <p class="text-dim sq-history-note">{{ t('databases.sql.historyNote') }}</p>
+        <button v-for="(item, index) in shownHistory" :key="item.at + index" type="button" class="sq-history-item" :data-test="`sql-history-${index}`" @click="loadHistory(item)">
+          <code>{{ item.sql }}</code>
+          <span class="text-dim">
+            <i :data-lucide="item.ok ? 'check' : 'x'" :class="item.ok ? 'ok' : 'bad'"></i>
+            {{ new Date(item.at).toLocaleString() }}<template v-if="item.ok"> · {{ t('databases.sql.rows', { n: item.rows }) }} · {{ item.ms }} ms</template>
+          </span>
+        </button>
+        <div v-if="!shownHistory.length" class="empty-row">{{ t('databases.sql.noHistory') }}</div>
+      </aside>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { createIcons, icons } from 'lucide'
+import { useApi } from '../../composables/useApi'
+import { useI18n } from '../../composables/useI18n'
+import { prettyValue } from '../../utils/dataEdits'
+import { KEYWORDS, SNIPPETS, completionContext, expandSnippet, formatSql, highlight, splitStatements, statementAt } from '../../utils/sqlText'
+
+const props = defineProps({
+  profileId: { type: String, required: true },
+  schemas: { type: Array, default: () => [] },
+  tables: { type: Array, default: () => [] },
+  engine: { type: String, default: 'mysql' },
+})
+
+const { t } = useI18n()
+const { apiFetch } = useApi()
+
+const HISTORY_MAX = 100
+const SYSTEM = new Set(['information_schema', 'performance_schema', 'mysql', 'sys', 'pg_catalog'])
+const draftKey = () => `kua.sqlEditor.draft.${props.profileId}`
+const historyKey = () => `kua.sqlEditor.history.${props.profileId}`
+const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback } catch { return fallback } }
+const write = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* this computer's convenience only */ } }
+
+const text = ref('')
+const schema = ref('')
+const limit = ref(100)
+const running = ref(false)
+const needsDesktop = ref(false)
+const results = ref([])
+const activeResult = ref(0)
+const cell = ref(null)
+const history = ref([])
+const historyOpen = ref(false)
+const historyFilter = ref('')
+const cursor = ref(0)
+const editorHeight = ref(220)
+const columnsBySchema = reactive({})
+const suggest = reactive({ items: [], active: 0, start: 0, top: 0, left: 0 })
+
+const input = ref(null)
+const layer = ref(null)
+const gutter = ref(null)
+const measure = ref(null)
+const editorBox = ref(null)
+
+const engineLexer = computed(() => (props.engine === 'postgres' ? 'postgres' : 'mysql'))
+const schemaNames = computed(() => props.schemas.map(item => item.name))
+const highlighted = computed(() => highlight(text.value, engineLexer.value))
+const lineCount = computed(() => text.value.split('\n').length)
+const cursorLine = computed(() => text.value.slice(0, cursor.value).split('\n').length)
+const statements = computed(() => splitStatements(text.value, engineLexer.value))
+const currentIndex = computed(() => {
+  const current = statementAt(text.value, cursor.value, engineLexer.value)
+  return Math.max(0, statements.value.findIndex(item => item.start === current?.start))
+})
+const result = computed(() => results.value[activeResult.value] || null)
+const cellValue = computed(() => (cell.value && result.value?.answer ? result.value.answer.rows[cell.value.row]?.[cell.value.column] : undefined))
+const shownHistory = computed(() => {
+  const filter = historyFilter.value.trim().toLowerCase()
+  return filter ? history.value.filter(item => item.sql.toLowerCase().includes(filter)) : history.value
+})
+const suggestStyle = computed(() => ({ top: `${suggest.top}px`, left: `${suggest.left}px` }))
+const tablesInSchema = computed(() => props.tables.filter(item => item.schema === schema.value))
+
+// ── Draft, schema and history, per connection ────────────────────────────────
+function defaultSchema() {
+  const names = schemaNames.value
+  if (props.engine === 'postgres' && names.includes('public')) return 'public'
+  return names.find(name => !SYSTEM.has(name)) || names[0] || ''
+}
+function loadDraft() {
+  const draft = read(draftKey(), {})
+  text.value = typeof draft.text === 'string' ? draft.text : ''
+  schema.value = schemaNames.value.includes(draft.schema) ? draft.schema : defaultSchema()
+  history.value = read(historyKey(), [])
+  results.value = []
+  cell.value = null
+}
+let draftTimer = null
+function saveDraft() {
+  clearTimeout(draftTimer)
+  draftTimer = setTimeout(() => write(draftKey(), { text: text.value, schema: schema.value }), 300)
+}
+function remember(entry) {
+  // The same statement again moves to the top instead of repeating.
+  history.value = [entry, ...history.value.filter(item => item.sql !== entry.sql)].slice(0, HISTORY_MAX)
+  write(historyKey(), history.value)
+}
+function clearHistory() { history.value = []; write(historyKey(), []) }
+function loadHistory(item) {
+  text.value = item.sql
+  if (item.schema && schemaNames.value.includes(item.schema)) schema.value = item.schema
+  saveDraft()
+  nextTick(() => { input.value?.focus(); setCursor(text.value.length) })
+}
+
+// ── The catalog, for completion ──────────────────────────────────────────────
+async function loadColumns(name) {
+  if (!name || columnsBySchema[name]) return
+  columnsBySchema[name] = []
+  try {
+    const described = await apiFetch(`/api/cloud/mysql/schemas/${encodeURIComponent(name)}`, { headers: { 'X-Profile-Id': props.profileId } })
+    columnsBySchema[name] = described?.columns?.items || []
+  } catch { delete columnsBySchema[name] }
+}
+
+// ── Running ──────────────────────────────────────────────────────────────────
+async function runOne(sql) {
+  const started = Date.now()
+  try {
+    const answer = await apiFetch('/api/cloud/mysql/data/query', {
+      method: 'POST',
+      headers: { 'X-Profile-Id': props.profileId, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sql, schema: schema.value, limit: limit.value }),
+    })
+    needsDesktop.value = false
+    remember({ sql, schema: schema.value, at: new Date().toISOString(), ok: true, rows: answer.rowCount, ms: answer.elapsedMs })
+    return { sql, answer }
+  } catch (err) {
+    if (err.details?.code === 'DESKTOP_REQUIRED') { needsDesktop.value = true; return { sql, error: t('databases.sql.desktopOnly'), stop: true } }
+    remember({ sql, schema: schema.value, at: new Date().toISOString(), ok: false, ms: Date.now() - started })
+    return { sql, error: err.message }
+  }
+}
+
+async function run(list) {
+  if (!list.length || running.value) return
+  running.value = true
+  cell.value = null
+  closeSuggest()
+  const out = []
+  try {
+    for (const sql of list) {
+      const one = await runOne(sql)
+      out.push(one)
+      results.value = [...out]
+      activeResult.value = out.length - 1
+      // A failed statement stops the rest, as the person would want before reading on.
+      if (one.error) break
+    }
+  } finally { running.value = false }
+}
+
+function runCurrent() {
+  const el = input.value
+  const selected = el && el.selectionEnd > el.selectionStart ? text.value.slice(el.selectionStart, el.selectionEnd) : ''
+  if (selected.trim()) return run(splitStatements(selected, engineLexer.value).map(item => item.text))
+  const current = statementAt(text.value, cursor.value, engineLexer.value)
+  return run(current ? [current.text] : [])
+}
+const runAll = () => run(statements.value.slice(0, 20).map(item => item.text))
+
+function format() {
+  text.value = formatSql(text.value, engineLexer.value)
+  saveDraft()
+  nextTick(() => setCursor(text.value.length))
+}
+
+// ── Editing ──────────────────────────────────────────────────────────────────
+function setCursor(position) {
+  const el = input.value
+  if (!el) return
+  el.selectionStart = el.selectionEnd = position
+  cursor.value = position
+}
+function replaceRange(start, end, value, caret = start + value.length) {
+  text.value = text.value.slice(0, start) + value + text.value.slice(end)
+  saveDraft()
+  nextTick(() => setCursor(caret))
+}
+function onCursor() { cursor.value = input.value?.selectionStart ?? 0 }
+function onKeyup(event) {
+  onCursor()
+  if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) closeSuggest()
+}
+function onInput(event) {
+  onCursor()
+  saveDraft()
+  const typed = event.data
+  if (typed && /[A-Za-z0-9_.]/.test(typed)) refreshSuggest(false)
+  else closeSuggest()
+}
+function syncScroll() {
+  if (layer.value) { layer.value.scrollTop = input.value.scrollTop; layer.value.scrollLeft = input.value.scrollLeft }
+  if (gutter.value) gutter.value.style.transform = `translateY(${-input.value.scrollTop}px)`
+  closeSuggest()
+}
+
+function onKeydown(event) {
+  const mod = event.ctrlKey || event.metaKey
+  if (suggest.items.length) {
+    if (event.key === 'ArrowDown') { event.preventDefault(); suggest.active = (suggest.active + 1) % suggest.items.length; return }
+    if (event.key === 'ArrowUp') { event.preventDefault(); suggest.active = (suggest.active - 1 + suggest.items.length) % suggest.items.length; return }
+    if ((event.key === 'Enter' && !mod) || event.key === 'Tab') { event.preventDefault(); accept(suggest.items[suggest.active]); return }
+    if (event.key === 'Escape') { event.preventDefault(); closeSuggest(); return }
+  }
+  if (mod && event.key === 'Enter') { event.preventDefault(); onCursor(); if (event.shiftKey) runAll(); else runCurrent(); return }
+  if (mod && event.key === ' ') { event.preventDefault(); refreshSuggest(true); return }
+  if (event.shiftKey && event.altKey && (event.key === 'F' || event.key === 'f')) { event.preventDefault(); format(); return }
+  if (mod && event.key === '/') { event.preventDefault(); toggleComment(); return }
+  if (event.key === 'Tab') {
+    event.preventDefault()
+    const el = input.value
+    replaceRange(el.selectionStart, el.selectionEnd, '  ')
+  }
+}
+
+// Ctrl+/ comments or uncomments the lines of the selection.
+function toggleComment() {
+  const el = input.value
+  const from = text.value.lastIndexOf('\n', el.selectionStart - 1) + 1
+  let to = text.value.indexOf('\n', el.selectionEnd)
+  if (to < 0) to = text.value.length
+  const lines = text.value.slice(from, to).split('\n')
+  const commented = lines.every(line => /^\s*--/.test(line) || !line.trim())
+  const next = lines.map(line => (commented ? line.replace(/^(\s*)-- ?/, '$1') : line.trim() ? `-- ${line}` : line)).join('\n')
+  replaceRange(from, to, next, from + next.length)
+}
+
+// ── Completion ───────────────────────────────────────────────────────────────
+function refreshSuggest(forced) {
+  const position = input.value?.selectionStart ?? 0
+  const context = completionContext(text.value, position, engineLexer.value)
+  const prefix = context.prefix.toLowerCase()
+  if (!forced && !prefix && !context.qualifier) { closeSuggest(); return }
+  const columns = columnsBySchema[schema.value] || []
+  const items = []
+  const match = label => !prefix || label.toLowerCase().startsWith(prefix)
+  if (context.qualifier) {
+    const table = context.tables[context.qualifier] || context.qualifier
+    for (const column of columns.filter(item => item.table === table)) if (match(column.name)) items.push({ kind: 'column', label: column.name, detail: column.type })
+  } else {
+    const used = new Set(Object.values(context.tables))
+    if (prefix.length >= 2 || forced) for (const snippet of SNIPPETS) if (match(snippet.label)) items.push({ kind: 'snippet', label: snippet.label, detail: snippet.detail, snippet })
+    for (const column of columns.filter(item => used.has(item.table))) if (match(column.name)) items.push({ kind: 'column', label: column.name, detail: `${column.table} · ${column.type}` })
+    for (const table of tablesInSchema.value) if (match(table.name)) items.push({ kind: 'table', label: table.name, detail: table.type === 'view' ? t('databases.data.view') : '' })
+    for (const keyword of KEYWORDS) if (prefix && match(keyword) && keyword.toLowerCase() !== prefix) items.push({ kind: 'keyword', label: keyword })
+  }
+  const unique = items.filter((item, index) => items.findIndex(other => other.kind === item.kind && other.label === item.label) === index).slice(0, 12)
+  if (!unique.length) { closeSuggest(); return }
+  suggest.items = unique
+  suggest.active = 0
+  suggest.start = context.start
+  placeSuggest(position)
+}
+
+// The list opens under the cursor: the editor's font is monospace, so line and column give the place.
+function placeSuggest(position) {
+  const before = text.value.slice(0, position).split('\n')
+  const line = before.length
+  const column = before[before.length - 1].length
+  const charWidth = measure.value?.getBoundingClientRect().width || 7.8
+  const style = input.value ? getComputedStyle(input.value) : null
+  const lineHeight = parseFloat(style?.lineHeight) || 19
+  const padding = parseFloat(style?.paddingTop) || 8
+  suggest.top = line * lineHeight + padding - (input.value?.scrollTop || 0) + 2
+  suggest.left = Math.max(0, column * charWidth + padding - (input.value?.scrollLeft || 0))
+}
+
+function accept(item) {
+  if (!item) return
+  const position = input.value?.selectionStart ?? cursor.value
+  let value = item.label
+  if (item.kind === 'snippet') {
+    const firstTable = tablesInSchema.value[0]?.name
+    const columns = (columnsBySchema[schema.value] || []).filter(column => column.table === firstTable)
+    value = expandSnippet(item.snippet, { table: firstTable, other: tablesInSchema.value[1]?.name, column: columns[1]?.name || columns[0]?.name })
+  } else if (item.kind === 'keyword') value = `${item.label} `
+  else if (/[^A-Za-z0-9_]/.test(item.label)) value = props.engine === 'postgres' ? `"${item.label.replace(/"/g, '""')}"` : `\`${item.label.replace(/`/g, '``')}\``
+  replaceRange(suggest.start, position, value)
+  closeSuggest()
+}
+function closeSuggest() { suggest.items = [] }
+let blurTimer = null
+function closeSoon() { clearTimeout(blurTimer); blurTimer = setTimeout(closeSuggest, 150) }
+
+// ── Results ──────────────────────────────────────────────────────────────────
+const firstLine = sql => { const line = String(sql).split('\n').find(item => item.trim()) || ''; return line.length > 120 ? `${line.slice(0, 120)}…` : line }
+async function copy(value) { try { await navigator.clipboard.writeText(value === null ? 'NULL' : String(value)) } catch { /* clipboard refused */ } }
+function csvField(value) {
+  if (value === null) return ''
+  const shown = String(value)
+  return /[",\n\r]/.test(shown) ? `"${shown.replace(/"/g, '""')}"` : shown
+}
+function exportResult(formatName) {
+  const answer = result.value?.answer
+  if (!answer) return
+  const names = answer.columns.map(column => column.name)
+  const content = formatName === 'csv'
+    ? [names.map(csvField).join(','), ...answer.rows.map(row => row.map(csvField).join(','))].join('\n')
+    : JSON.stringify(answer.rows.map(row => Object.fromEntries(names.map((name, index) => [name, row[index]]))), null, 2)
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([content], { type: formatName === 'csv' ? 'text/csv' : 'application/json' }))
+  link.download = `query-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${formatName}`
+  link.click()
+  URL.revokeObjectURL(link.href)
+}
+
+// ── Resizing the editor ──────────────────────────────────────────────────────
+let resizeFrom = null
+function startResize(event) {
+  resizeFrom = { y: event.clientY, height: editorHeight.value }
+  window.addEventListener('mousemove', onResize)
+  window.addEventListener('mouseup', stopResize)
+}
+function onResize(event) { if (resizeFrom) editorHeight.value = Math.max(120, Math.min(700, resizeFrom.height + event.clientY - resizeFrom.y)) }
+function stopResize() { resizeFrom = null; window.removeEventListener('mousemove', onResize); window.removeEventListener('mouseup', stopResize) }
+
+onMounted(loadDraft)
+onBeforeUnmount(() => { stopResize(); clearTimeout(draftTimer); write(draftKey(), { text: text.value, schema: schema.value }) })
+watch(() => props.profileId, () => { Object.keys(columnsBySchema).forEach(key => delete columnsBySchema[key]); loadDraft() })
+watch(schemaNames, names => { if (!names.includes(schema.value)) schema.value = defaultSchema() })
+watch(schema, name => loadColumns(name), { immediate: true })
+watch([results, activeResult, historyOpen, () => history.value.length, needsDesktop], () => nextTick(() => createIcons({ icons })), { deep: true })
+
+defineExpose({ text, run, runCurrent, runAll })
+</script>
+
+<style scoped>
+.sq { display: grid; gap: 10px; font-variant-ligatures: none; }
+.sq-bar { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+.sq-field { display: grid; gap: 4px; font-size: 12px; color: var(--text-dim); min-width: 160px; }
+.sq-inline { min-width: 0; }
+.sq-spacer { flex: 1; }
+.sq-bar .btn.active { border-color: var(--accent); color: var(--accent); }
+.sq-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.sq-main.with-history { grid-template-columns: minmax(0, 1fr) 300px; }
+.sq-left { display: grid; gap: 6px; min-width: 0; align-content: start; }
+.sq-editor { display: flex; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); overflow: hidden; }
+.sq-editor:focus-within { border-color: var(--accent); }
+.sq-gutter { width: 40px; flex: none; overflow: hidden; background: var(--bg-panel); border-right: 1px solid var(--border); }
+.sq-gutter-inner { padding: 8px 6px 8px 0; text-align: right; font-family: var(--font-mono, monospace); font-size: 12px; line-height: 19px; color: var(--text-dim); }
+.sq-gutter-inner .current { color: var(--text); }
+.sq-code { position: relative; flex: 1; min-width: 0; }
+.sq-layer, .sq-input { position: absolute; inset: 0; margin: 0; padding: 8px; border: 0; font-family: var(--font-mono, monospace); font-size: 12px; line-height: 19px; white-space: pre; tab-size: 2; overflow: auto; font-variant-ligatures: none; }
+.sq-layer { color: var(--text); pointer-events: none; overflow: hidden; }
+.sq-input { background: transparent; color: transparent; caret-color: var(--text); resize: none; outline: none; }
+.sq-input::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); color: transparent; }
+.sq-measure { position: absolute; visibility: hidden; font-family: var(--font-mono, monospace); font-size: 12px; white-space: pre; }
+:deep(.sx-kw) { color: var(--accent); font-weight: 600; }
+:deep(.sx-str) { color: var(--green); }
+:deep(.sx-num) { color: var(--yellow); }
+:deep(.sx-com) { color: var(--text-dim); font-style: italic; }
+:deep(.sx-id) { color: var(--purple, #c4a7ff); }
+.sq-suggest { position: absolute; z-index: 5; margin: 0; padding: 4px 0; list-style: none; min-width: 260px; max-width: 480px; max-height: 240px; overflow: auto; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px rgb(0 0 0 / 35%); font-size: 12px; }
+.sq-suggest li { display: flex; gap: 8px; align-items: center; padding: 3px 8px; cursor: pointer; }
+.sq-suggest li.active { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.sq-kind { font-size: 10px; text-transform: uppercase; width: 52px; flex: none; color: var(--text-dim); }
+.sq-kind.table { color: var(--accent); }
+.sq-kind.column { color: var(--green); }
+.sq-kind.snippet { color: var(--yellow); }
+.sq-label { font-family: var(--font-mono, monospace); }
+.sq-detail { margin-left: auto; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sq-resize { height: 6px; margin-top: -4px; cursor: row-resize; border-radius: 3px; }
+.sq-resize:hover { background: var(--border); }
+.sq-status { display: flex; flex-wrap: wrap; gap: 2px 6px; font-size: 11px; color: var(--text-dim); }
+.sq-status > span { white-space: nowrap; }
+.sq-results { display: grid; gap: 6px; }
+.sq-tabs { display: flex; gap: 4px; }
+.sq-tab { display: inline-flex; gap: 4px; align-items: center; padding: 3px 10px; border: 1px solid var(--border); border-radius: 6px 6px 0 0; background: var(--bg-panel); color: var(--text-dim); cursor: pointer; font-size: 12px; }
+.sq-tab.active { color: var(--text); border-color: var(--accent); }
+.sq-tab.error { color: var(--red); }
+.sq-tab i { width: 12px; height: 12px; }
+.sq-meta { display: flex; gap: 8px; align-items: center; font-size: 12px; }
+.sq-sql { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; color: var(--text-dim); }
+.sq-cut { color: var(--yellow); }
+.sq-error { white-space: pre-wrap; font-family: var(--font-mono, monospace); font-size: 12px; }
+.sq-grid-wrap { overflow: auto; max-height: 50vh; border: 1px solid var(--border); border-radius: 6px; }
+.sq-grid { margin: 0; font-size: 12px; }
+.sq-grid thead th { position: sticky; top: 0; background: var(--bg-panel); z-index: 1; white-space: nowrap; }
+.sq-num { color: var(--text-dim); text-align: right; width: 1%; }
+.sq-cell { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono, monospace); cursor: pointer; }
+.sq-cell.selected { outline: 1px solid var(--accent); outline-offset: -1px; }
+.sq-null { color: var(--text-dim); font-style: italic; }
+.sq-detail { border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel); }
+.sq-detail-head { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.sq-value { margin: 0; padding: 10px; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-size: 12px; }
+.sq-history { border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel); padding: 8px; display: grid; gap: 6px; align-content: start; max-height: 75vh; overflow: auto; }
+.sq-history-head { display: flex; align-items: center; gap: 6px; }
+.sq-history-note { font-size: 11px; margin: 0; }
+.sq-history-item { display: grid; gap: 2px; text-align: left; padding: 6px; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--text); cursor: pointer; font-size: 11px; }
+.sq-history-item:hover { border-color: var(--border); background: var(--bg); }
+.sq-history-item code { white-space: pre-wrap; max-height: 3.6em; overflow: hidden; word-break: break-word; font-size: 11px; }
+.sq-history-item i { width: 11px; height: 11px; vertical-align: -1px; }
+.sq-history-item i.ok { color: var(--green); }
+.sq-history-item i.bad { color: var(--red); }
+</style>
