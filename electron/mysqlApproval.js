@@ -34,7 +34,9 @@ function approvalDialog(plan) {
     ...(plan.triggers?.length ? [`Triggers run: ${plan.triggers.map(trigger => trigger.name).join(', ')} (not rehearsed).`] : []),
     ...(plan.kind === 'ddl' ? ['DDL commits at once and cannot be rolled back. Back up the table first.'] : []),
     ...(plan.ddlImpact ? [`Online DDL (estimate): ${String(plan.ddlImpact.algorithm).toUpperCase()}, lock ${plan.ddlImpact.lock}${plan.ddlImpact.rebuild ? ', rebuilds the table' : ''}.`] : []),
-    ...(undo ? [`This undoes change ${plan.revertOf}: KUA wrote it from the rows as they were before that change.`] : []),
+    ...(undo ? [`This undoes change ${plan.revertOf}: KUA wrote it from the rows as they were before that change. It writes those values back over anything written to the rows since.`] : []),
+    ...(undo && plan.warnings?.includes('changed_since') ? ['WARNING: these rows changed after that change. Undoing it overwrites those later edits.'] : []),
+    ...(undo && plan.warnings?.includes('changed_since_unknown') ? ['KUA could not check whether these rows changed after that change.'] : []),
   ];
   const detail = [
     `Environment: ${plan.environment === 'production' ? 'PRODUCTION' : 'not production'}`,

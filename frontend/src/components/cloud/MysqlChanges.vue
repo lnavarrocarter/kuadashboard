@@ -34,6 +34,7 @@
         <li v-for="note in plan.notes || []" :key="note" class="my-warn">{{ t(`mysql.changes.note.${note}`) }}</li>
         <li v-if="plan.cascades?.length" class="my-warn" data-test="mysql-change-cascades">{{ t('mysql.changes.cascades', { tables: [...new Set(plan.cascades.map(cascade => cascade.table))].join(', ') }) }}</li>
         <li v-if="plan.triggers?.length" class="my-warn">{{ t('mysql.changes.triggers', { names: plan.triggers.map(trigger => trigger.name).join(', ') }) }}</li>
+        <li v-for="warning in plan.warnings || []" :key="warning" class="my-warn" :data-test="`mysql-change-warning-${warning}`">{{ t(`mysql.changes.warning.${warning}`) }}</li>
         <li v-if="!plan.canApply" class="my-warn">{{ t('mysql.changes.noWriter') }}</li>
       </ul>
 

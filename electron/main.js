@@ -547,6 +547,14 @@ function createWindow() {
   });
   desktopLifecycle?.attachWindow(mainWindow);
 
+  // Where the window's page really came from (#539): "localhost" can also reach another program
+  // listening on [::1] at the same port. The desktop token goes only to a page KUA's server sent,
+  // which listens on 127.0.0.1.
+  const windowId = mainWindow.webContents.id;
+  mainWindow.webContents.session.webRequest.onResponseStarted({ urls: [`${BACKEND_URL}/*`] }, details => {
+    if (details.resourceType === 'mainFrame' && details.webContentsId === windowId) pageFromKua = details.ip === '127.0.0.1';
+  });
+
   // Load app — in dev, you can optionally load the Vite dev server instead
   const loadUrl = IS_DEV
     ? process.env.VITE_DEV_URL || BACKEND_URL
@@ -736,10 +744,11 @@ function listenToBackend(child) {
 }
 
 // Only the KUA window, showing the KUA server, gets the token.
+let pageFromKua = false;
 ipcMain.handle('kua:desktop-token', event => {
   let sameOrigin = false;
   try { sameOrigin = new URL(event.senderFrame?.url).origin === new URL(BACKEND_URL).origin; } catch { /* not a URL */ }
-  return mainWindow && event.sender === mainWindow.webContents && sameOrigin ? DESKTOP_TOKEN : null;
+  return mainWindow && event.sender === mainWindow.webContents && sameOrigin && pageFromKua ? DESKTOP_TOKEN : null;
 });
 
 ipcMain.handle('mysql:approve-change', (event, planId) => {
