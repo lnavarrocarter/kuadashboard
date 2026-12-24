@@ -8199,7 +8199,7 @@ export default {
   "databases.postgres.statementsOff": "pg_stat_statements no está instalado en esta base de datos: agrégalo a shared_preload_libraries y ejecuta CREATE EXTENSION pg_stat_statements para ver las sentencias más lentas.",
   "databases.postgres.advisorSoon": "Por ahora el asesor lee MySQL y MariaDB; PostgreSQL llega en una etapa posterior de #546.",
   "databases.postgres.changesSoon": "Los agentes aún no pueden pedir cambios en conexiones PostgreSQL; llega en una etapa posterior de #546.",
-  "databases.postgres.levelsSoon": "Por ahora las conexiones PostgreSQL ofrecen los niveles 0 y 1: leer filas (2) y pedir cambios (3) llegan en una etapa posterior de #546.",
+  "databases.postgres.levelsSoon": "Por ahora las conexiones PostgreSQL ofrecen los niveles 0 a 2: pedir cambios (3) llega en una etapa posterior de #546.",
   "mysql.error.unsupported_engine": "Aún no disponible para este motor",
   "mysql.error.not_found": "Conexión no encontrada",
   "mysql.error.invalid_credentials": "Usuario o contraseña rechazados",

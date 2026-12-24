@@ -45,7 +45,7 @@
           </header>
           <div class="my-levels" role="radiogroup" :aria-label="t('mysql.policy.title')">
             <label v-for="level in LEVELS" :key="level" :class="['my-level', { active: policy.level === level, locked: levelLocked(level) }]" :data-test="`mysql-level-${level}`">
-              <input type="radio" name="mysql-ai-level" :value="level" :checked="policy.level === level" :disabled="savingLevel || (levelLocked(level) && policy.level !== level)" @change="setLevel(level)" />
+              <input type="radio" name="mysql-ai-level" :value="level" :checked="policy.level === level" :disabled="savingLevel || ((levelLocked(level) || (isPostgres && level > 2)) && policy.level !== level)" @change="setLevel(level)" />
               <strong>{{ level }} · {{ t(`mysql.policy.level.${level}`) }} <span v-if="levelLocked(level)" class="my-pro" data-test="mysql-level-pro">Pro</span></strong>
               <small>{{ t(`mysql.policy.levelHint.${level}`) }}</small>
             </label>
