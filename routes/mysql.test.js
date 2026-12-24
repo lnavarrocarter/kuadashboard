@@ -474,6 +474,67 @@ test('PostgreSQL profiles: engine from DB_ENGINE, and the workload sampler recor
   assert.deepEqual((await listMysqlConnections(store)).map(connection => connection.engine), ['postgres', 'mysql']);
 });
 
+test('Redis connections (#547): metrics, key names and the advisor at level 1; SQL, rows and changes refused', async () => {
+  const TOKEN = 'route-test-desktop-token-0123456789abcdef';
+  require('../lib/desktopGate').desktopGate.setToken(TOKEN);
+  const calls = [];
+  const subject = await serve({
+    resolveProfile: async id => profileOf({ id, engine: 'redis', db: 0, user: null, policy: { level: id === 'off' ? 0 : 3, id: 'x', production: false, writeApproval: 'kua-ui' } }),
+    createClient: profile => ({ engine: profile.engine, session: 'redis-session' }),
+    redis: {
+      overview: async session => { calls.push(`overview ${session}`); return { server: { engine: 'valkey', version: '8.0.1' }, keyspace: [{ db: 0, keys: 3 }] }; },
+      schema: async (_session, name) => { calls.push(`keyspace ${name}`); return { schema: name, keys: [], prefixes: [] }; },
+      health: async () => { calls.push('health'); return { status: {} }; },
+      scan: async (_session, input) => { calls.push(`scan ${input.db} ${input.match} ${input.cursor} ${input.count}`); return { db: Number(input.db), match: input.match || '*', keys: [{ name: 'user:1', type: 'string', ttlMs: -1, bytes: 56 }], cursor: '0', done: true }; },
+    },
+    redisAdvisor: {
+      facts: async session => { calls.push(`advisor ${session}`); return require('../lib/redis/advisor').evaluateRedisAdvisor.length && { overview: { server: { engine: 'redis', uptimeSeconds: 10 }, memory: { usedBytes: 1 }, clients: {}, stats: {}, persistence: {}, keyspace: [] }, health: { slowlog: { available: true, items: [] } }, sample: [] }; },
+      evaluate: require('../lib/redis/advisor').evaluateRedisAdvisor,
+    },
+    changes: { preview: async () => { throw new Error('never reached'); }, list: () => [] },
+  });
+  try {
+    const agent = { 'X-Profile-Id': 'r', 'X-KUA-Actor': 'mcp' };
+    assert.equal((await subject.request('/overview', agent)).body.server.engine, 'valkey');
+    assert.equal((await subject.request('/schemas/db0', agent)).status, 200);
+    assert.equal((await subject.request('/health', agent)).status, 200);
+    const keys = await subject.request('/keys?db=2&match=user:*&cursor=0&count=50', agent);
+    assert.equal(keys.status, 200);
+    assert.deepEqual(keys.body.keys.map(key => key.name), ['user:1']);
+    assert.equal((await subject.request('/keys', { 'X-Profile-Id': 'off', 'X-KUA-Actor': 'mcp' })).status, 403, 'level 0 lists no key names');
+    const advisor = await subject.request('/advisor', agent);
+    assert.equal(advisor.status, 200);
+    assert.ok(advisor.body.findings.some(item => item.id === 'redis_no_maxmemory'));
+    assert.deepEqual(calls, ['overview redis-session', 'keyspace db0', 'health', 'scan 2 user:* 0 50', 'advisor redis-session']);
+
+    const desktop = { 'X-Profile-Id': 'r', 'X-KUA-Desktop-Token': TOKEN };
+    for (const [path, headers, body] of [
+      ['/query', agent, { sql: 'GET user:1' }], ['/explain', agent, { sql: 'SELECT 1' }], ['/changes', agent, { sql: 'DEL user:1' }],
+      ['/data/rows', desktop, { schema: 'db0', table: 'user:1' }], ['/data/query', desktop, { sql: 'GET user:1' }], ['/data/sql/preview', desktop, { sql: 'DEL user:1' }],
+    ]) {
+      const refused = await subject.request(path, headers, body);
+      assert.equal(refused.status, 400, path);
+      assert.equal(refused.body.code, 'unsupported_engine', path);
+      assert.match(refused.body.error, /not available for Redis connections yet/, path);
+    }
+    const mysqlKeys = await serve({ resolveProfile: async id => profileOf({ id, engine: 'mysql' }), createClient: () => ({ engine: 'mysql' }) });
+    try { assert.equal((await mysqlKeys.request('/keys', { 'X-Profile-Id': 'm' })).body.code, 'unsupported_engine'); } finally { await mysqlKeys.close(); }
+  } finally { await subject.close(); }
+});
+
+test('Redis profiles: no user needed, a database number, and no workload recording (#547)', async () => {
+  const keysById = {
+    r: { DB_ENGINE: 'redis', MYSQL_HOST: 'cache', MYSQL_DATABASE: '3', MYSQL_PASSWORD: 'pw', MYSQL_TLS: 'off', MYSQL_WORKLOAD: 'on' },
+    bad: { DB_ENGINE: 'redis', MYSQL_HOST: 'cache', MYSQL_DATABASE: 'shop' },
+  };
+  const store = { getRawKeys: async id => keysById[id], listProfiles: async () => [{ id: 'r', provider: 'mysql' }] };
+  const profile = await resolveMysqlProfile('r', store);
+  assert.deepEqual([profile.engine, profile.db, profile.user, profile.tls], ['redis', 3, null, 'off']);
+  await assert.rejects(resolveMysqlProfile('bad', store), { kind: 'invalid_profile' });
+  assert.deepEqual(await listWorkloadTargets(store), []);
+  assert.deepEqual((await listMysqlConnections(store)).map(connection => connection.engine), ['redis']);
+});
+
 test('data viewer (#557): the person reads rows from the desktop app; agents and other programs never', async () => {
   const TOKEN = 'route-test-desktop-token-0123456789abcdef';
   require('../lib/desktopGate').desktopGate.setToken(TOKEN);

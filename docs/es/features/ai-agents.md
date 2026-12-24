@@ -61,9 +61,10 @@ Todas leen, excepto `apply_application_change`, que aplica un cambio de KUApps q
 | `apply_application_change` | Aplica un plan aprobado (requiere Permitir que agentes cambien KUApps) |
 | `get_application_change` | El resultado de un plan, si se perdió la respuesta |
 | `get_architecture_graph` | Una vista de arquitectura de la aplicación (por defecto la primera): nodos, nodos ocultos, relaciones con estado, confianza, decisión humana y tipos de evidencia. Es la vista guardada en su revisión, no una lectura en vivo |
-| `list_database_connections` | Conexiones MySQL y MariaDB (id, nombre) con el nivel que permites a los agentes, si son de producción y los esquemas de los que pueden leer filas. No contacta ningún servidor |
+| `list_database_connections` | Conexiones MySQL, MariaDB, PostgreSQL y Redis (id, nombre) con el nivel que permites a los agentes, si son de producción y los esquemas de los que pueden leer filas. No contacta ningún servidor |
 | `describe_database` (nivel 1) | Esquemas y tablas con sus tamaños; con `schema`, sus columnas, índices y claves foráneas (`table` deja una tabla). Nunca filas |
 | `database_health` (nivel 1) | Conexiones, procesos (nunca el texto de sus sentencias), esperas por bloqueos y las sentencias normalizadas más lentas |
+| `list_redis_keys` (nivel 1) | Redis y Valkey: una página de nombres de claves con tipo, TTL y tamaño, con `SCAN` (nunca `KEYS`), nunca valores |
 | `database_advisor` (nivel 1) | Los hallazgos del advisor MySQL con su evidencia y las sentencias sugeridas (ver [Advisor MySQL](advisor.md#advisor-mysql)) |
 | `database_workload` (nivel 1) | La carga que KUA registró mientras estaba abierto: carga, conexiones y las sentencias normalizadas que más cuestan |
 | `explain_query` (nivel 2) | El plan de un SELECT, como la tabla clásica de EXPLAIN |
@@ -132,6 +133,18 @@ Además, para los agentes:
 - Se rechazan las subconsultas. El usuario de lectura debe poder leer la tabla con el mismo `WHERE`, así un cambio nunca lee lo que una lectura de nivel 2 no podría.
 
 El ensayo corre con el usuario de escritura en una transacción que se revierte, con triggers y cascadas incluidos, y muestra hasta 5 filas antes y después, enmascaradas. Al aprobar se revisa la sentencia otra vez. Se aborta si las filas cambiaron desde el ensayo, si un `UPDATE` daría otros valores o si toca otra cantidad de filas. Los cambios aplicados guardan cómo deshacerse, sellado como en el visor de datos. Deshacer es una nueva solicitud, y se aborta si esas filas se escribieron otra vez desde entonces.
+
+**Redis y Valkey en nivel 1.** Por ahora las conexiones Redis y Valkey ofrecen el nivel 1. Los valores (nivel 2) y los `SET`, `DEL` y `EXPIRE` aprobados (nivel 3) llegan en una etapa posterior de #547.
+- `describe_database` sin `schema` entrega el servidor, la memoria, los clientes y el keyspace. Con `schema` `db0`, `db1`… entrega una primera página de nombres de claves, agrupados por prefijo.
+- `database_health` entrega el slow log por nombre de comando y duración, nunca sus argumentos, más un resumen de los clientes (nunca sus direcciones) y los eventos de latencia.
+- `list_redis_keys` recorre el keyspace con `SCAN` y se detiene en su cantidad, y su cursor sigue desde ahí. Nunca se usa `KEYS`.
+- `database_advisor` revisa la memoria contra `maxmemory`, las evicciones, la fragmentación, las claves grandes y las claves sin TTL de una muestra, los comandos lentos y bloqueantes, las conexiones, la persistencia y la tasa de aciertos.
+
+En Redis, KUA solo corre comandos de lectura: `FLUSHALL`, `FLUSHDB`, `CONFIG SET`, `DEBUG`, `KEYS`, los scripts y las lecturas de valores se rechazan antes de llegar al servidor. Dale a KUA un usuario ACL que solo pueda leer métricas y metadatos de claves:
+
+```
+ACL SETUSER kua_ro on >password ~* resetchannels -@all +info +ping +select +scan +type +pttl +ttl +memory|usage +memory|stats +slowlog|get +slowlog|len +client|list +latency|latest +config|get +acl|whoami +dbsize
+```
 
 `explain_query` es nivel 2 y no 1 porque un plan puede revelar valores: una condición sobre una fila puede volverse "Impossible WHERE", un bit a la vez. El nivel se comprueba en cada llamada a `/api/cloud/mysql/query` y `/explain`, también sin la cabecera del servidor MCP.
 
