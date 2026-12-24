@@ -761,6 +761,7 @@ const MYSQL_SIDEBAR = [
   { id: 'overview', labelKey: 'sidebar.overview' },
   { id: 'schemas', labelKey: 'mysql.section.schemas' },
   { id: 'diagram', labelKey: 'mysql.section.diagram' },
+  { id: 'data', labelKey: 'databases.data.section' },
   { id: 'health', labelKey: 'mysql.section.health' },
   { id: 'advisor', labelKey: 'mysql.section.advisor' },
   { id: 'changes', labelKey: 'mysql.section.changes' },

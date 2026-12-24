@@ -468,3 +468,77 @@ test('PostgreSQL profiles: engine from DB_ENGINE, and the workload sampler skips
   assert.deepEqual(await listWorkloadTargets(store), ['my']);
   assert.deepEqual((await listMysqlConnections(store)).map(connection => connection.engine), ['postgres', 'mysql']);
 });
+
+test('data viewer (#557): the person reads rows from the desktop app; agents and other programs never', async () => {
+  const TOKEN = 'route-test-desktop-token-0123456789abcdef';
+  require('../lib/desktopGate').desktopGate.setToken(TOKEN);
+  const audit = [];
+  const statements = [];
+  const subject = await serve({
+    audit: { log: entry => audit.push(entry) },
+    resolveProfile: async id => profileOf({ id, engine: id === 'pg' ? 'postgres' : 'mysql', policy: { level: 0, id: 'off', production: false, writeApproval: 'kua-ui' } }),
+    createClient: profile => ({
+      engine: profile.engine,
+      session: fn => fn(async (sql, params) => { statements.push({ sql, params }); return { rows: [[1, 'ana@example.com']] }; }, { engine: profile.engine }),
+    }),
+    schema: async (_session, name) => ({ schema: name, columns: { available: true, items: [{ table: 'customers', name: 'id', position: 1, type: 'int' }, { table: 'customers', name: 'email', position: 2, type: 'varchar(255)' }] }, indexes: { available: true, items: [{ table: 'customers', name: 'PRIMARY', primary: true, unique: true, columns: ['id'] }] }, foreignKeys: { available: true, items: [] } }),
+    postgres: { schema: async (_session, name) => ({ schema: name, columns: { available: true, items: [{ table: 'customers', name: 'id', position: 1, type: 'integer' }] }, indexes: { available: true, items: [] }, foreignKeys: { available: true, items: [] } }) },
+  });
+  try {
+    const body = { schema: 'shop', table: 'customers', filters: [{ column: 'email', op: 'contains', value: 'ana' }], limit: 50 };
+    // Without the desktop app (the browser build, curl, an agent with a shell): refused.
+    const plain = await subject.request('/data/rows', { 'X-Profile-Id': 'p1' }, body);
+    assert.deepEqual([plain.status, plain.body.code], [403, 'DESKTOP_REQUIRED']);
+    // An agent, even with the token and whatever the connection's level: refused.
+    const agent = await subject.request('/data/rows', { 'X-Profile-Id': 'p1', 'X-KUA-Actor': 'mcp', 'X-KUA-Desktop-Token': TOKEN }, body);
+    assert.equal(agent.status, 403);
+    assert.equal(statements.length, 0);
+
+    // The person reads rows even with agents off on the connection: it is their data.
+    const page = await subject.request('/data/rows', { 'X-Profile-Id': 'p1', 'X-KUA-Desktop-Token': TOKEN }, body);
+    assert.equal(page.status, 200);
+    assert.deepEqual(page.body.rows, [[1, 'ana@example.com']]);
+    assert.equal(page.body.keyKind, 'primary');
+    assert.equal(statements[0].sql, 'SELECT `id`, `email` FROM `shop`.`customers` WHERE CAST(`email` AS CHAR) LIKE ? ORDER BY `id` ASC LIMIT 51 OFFSET 0');
+    // The audit log says what was viewed, never a value.
+    const entry = audit.find(item => item.action === 'Database rows viewed');
+    assert.deepEqual(entry.details, { schema: 'shop', table: 'customers', rows: 1, offset: 0, filters: 1 });
+    assert.ok(!JSON.stringify(audit).includes('ana'));
+
+    const pg = await subject.request('/data/rows', { 'X-Profile-Id': 'pg', 'X-KUA-Desktop-Token': TOKEN }, { schema: 'public', table: 'customers' });
+    assert.equal(pg.status, 200);
+    assert.equal(statements.at(-1).sql, 'SELECT "id" FROM "public"."customers" LIMIT 101 OFFSET 0');
+
+    const unknown = await subject.request('/data/rows', { 'X-Profile-Id': 'p1', 'X-KUA-Desktop-Token': TOKEN }, { schema: 'shop', table: 'customers', sort: { column: 'id; DROP TABLE x' } });
+    assert.deepEqual([unknown.status, unknown.body.code], [400, 'invalid_request']);
+    const missing = await subject.request('/data/rows', { 'X-Profile-Id': 'p1', 'X-KUA-Desktop-Token': TOKEN }, { schema: 'shop', table: 'nope' });
+    assert.equal(missing.status, 404);
+  } finally { await subject.close(); }
+});
+
+test('data viewer (#557): rows are read as the write user when there is one, and a missing grant says what to do', async () => {
+  const TOKEN = 'route-test-desktop-token-0123456789abcdef';
+  require('../lib/desktopGate').desktopGate.setToken(TOKEN);
+  const used = [];
+  const subject = await serve({
+    resolveProfile: async id => profileOf({ id, ...(id === 'rw' ? { writer: { user: 'kua_rw', password: 'pw' } } : {}) }),
+    createClient: profile => ({
+      engine: 'mysql',
+      session: fn => fn(async () => { used.push('read user'); throw Object.assign(new Error('denied'), { kind: 'forbidden' }); }, { engine: 'mysql' }),
+      viewerSession: fn => fn(async () => {
+        used.push(profile.writer ? 'write user' : 'read user');
+        if (!profile.writer) throw Object.assign(new Error('denied'), { kind: 'forbidden' });
+        return { rows: [] };
+      }, { engine: 'mysql' }),
+    }),
+    schema: async (_session, name) => ({ schema: name, columns: { available: true, items: [{ table: 't', name: 'id', position: 1 }] }, indexes: { available: true, items: [] }, foreignKeys: { available: true, items: [] } }),
+  });
+  try {
+    const headers = id => ({ 'X-Profile-Id': id, 'X-KUA-Desktop-Token': TOKEN });
+    assert.equal((await subject.request('/data/rows', headers('rw'), { schema: 'shop', table: 't' })).status, 200);
+    assert.deepEqual(used, ['write user']);
+    const refused = await subject.request('/data/rows', headers('ro'), { schema: 'shop', table: 't' });
+    assert.equal(refused.status, 403);
+    assert.match(refused.body.error, /read user of this connection cannot read the rows of shop\.t, by design\. Add a write user/);
+  } finally { await subject.close(); }
+});

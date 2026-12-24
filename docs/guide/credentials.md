@@ -93,3 +93,12 @@ PostgreSQL connections (PostgreSQL 13+, Amazon RDS and Aurora PostgreSQL, Cloud 
 4. The slowest statements come from the `pg_stat_statements` extension when it is installed (`shared_preload_libraries = 'pg_stat_statements'`, then `CREATE EXTENSION pg_stat_statements;` in the database). KUA reads only statements whose values PostgreSQL replaced by `$1`, `$2`…: utility commands such as `ALTER ROLE … PASSWORD` are never read.
 
 Official references: [predefined roles](https://www.postgresql.org/docs/current/predefined-roles.html), [SSL support](https://www.postgresql.org/docs/current/libpq-ssl.html) and [pg_stat_statements](https://www.postgresql.org/docs/current/pgstatstatements.html).
+
+## Data viewer
+
+**Databases → Data** shows the rows of a table, for MySQL, MariaDB and PostgreSQL connections. Choose a schema and a table. The grid pages through the rows (50 to 500 per page) in key order. Click a column to sort by it, click it again to reverse the order. Add filters per column (`=`, `≠`, `<`, `>`, contains, starts with, is NULL). Click a cell to see its whole value, with JSON laid out. Long text is cut at 2,000 characters and binary values are shown as short hex. **CSV** and **JSON** export the page you see.
+
+- Rows are shown only in the KUA desktop app, and only to you. An AI agent never reads rows through the viewer, whatever its connection's level. Agents read rows only with `run_read_query`, held to the connection's level.
+- KUA reads the rows as the connection's write user when it has one, otherwise as its read user, always in a read-only transaction. The read user recommended above cannot read rows, by design. Add a write user in the **AI agents** tab, or grant the read user `SELECT` on the tables you want to see.
+- The audit log records which table you viewed and how many rows, never their values.
+- A table without a primary or unique key can be read, but the order of its rows between pages is not guaranteed.

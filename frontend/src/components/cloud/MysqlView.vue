@@ -160,6 +160,11 @@
         </template>
       </div>
 
+      <!-- Data viewer (#557): rows for the person, from the desktop app -->
+      <div v-if="activeService === 'data'" class="tab-panel" data-test="mysql-data">
+        <MysqlDataViewer :profile-id="profileId" :schemas="overview?.schemas?.items || []" :tables="overview?.tables?.items || []" />
+      </div>
+
       <!-- Health -->
       <div v-show="activeService === 'health'" class="tab-panel" data-test="mysql-health">
         <p v-if="healthError" class="alert-error" role="alert" data-test="mysql-health-error">{{ healthError }}</p>
@@ -241,6 +246,7 @@ import { useI18n } from '../../composables/useI18n'
 import { useEnvStore } from '../../stores/useEnvStore'
 import MysqlErDiagram from './MysqlErDiagram.vue'
 import MysqlAdvisor from './MysqlAdvisor.vue'
+import MysqlDataViewer from './MysqlDataViewer.vue'
 import MysqlChanges from './MysqlChanges.vue'
 
 // MySQL / MariaDB (#532): structure and health of the selected connection, read-only. The rows
