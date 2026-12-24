@@ -14,6 +14,7 @@ import { providerIds } from '../lib/providers'
 // shown (a stale ?app= reopened KUApps on load) and put back when KUApps returns.
 
 export const VIEWS = [...providerIds('view'), 'kuapps']
+const VIEW_ALIASES = { databases: 'mysql' }
 const KUAPPS_PARAMS = ['app', 'tab']
 // Owned by lib/kubeUrl.js while Kubernetes is shown; dropped on the other views.
 const KUBE_PARAMS = ['context', 'ns', 'resource', 'name']
@@ -21,7 +22,8 @@ const KUBE_PARAMS = ['context', 'ns', 'resource', 'name']
 export function readViewUrl(search = '') {
   let params
   try { params = new URLSearchParams(search) } catch { return { view: '', service: '', profile: '', resource: '', project: '', filters: {} } }
-  const view = params.get('view') || ''
+  // The MySQL tab is called Databases since #544; both names open it.
+  const view = VIEW_ALIASES[params.get('view')] || params.get('view') || ''
   const filters = {}
   for (const [key, value] of params) {
     if (!value) continue

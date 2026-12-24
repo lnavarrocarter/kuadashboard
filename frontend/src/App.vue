@@ -27,8 +27,8 @@
           <button v-if="isProviderOn('proxmox')" :class="['provider-tab', { active: activeProvider === 'proxmox' }]" title="Proxmox" aria-label="Proxmox" data-test="provider-tab-proxmox" @click="setProvider('proxmox')">
             <i data-lucide="server"></i> Proxmox
           </button>
-          <button v-if="isProviderOn('mysql')" :class="['provider-tab', { active: activeProvider === 'mysql' }]" title="MySQL" aria-label="MySQL" data-test="provider-tab-mysql" @click="setProvider('mysql')">
-            <i data-lucide="database"></i> MySQL<span v-if="mysqlChanges.state.pending.length" class="badge-count" :title="t('mysql.changes.waiting')">{{ mysqlChanges.state.pending.length }}</span>
+          <button v-if="isProviderOn('mysql')" :class="['provider-tab', { active: activeProvider === 'mysql' }]" :title="t('databases.tab')" :aria-label="t('databases.tab')" data-test="provider-tab-mysql" @click="setProvider('mysql')">
+            <i data-lucide="database"></i> {{ t('databases.tab') }}<span v-if="mysqlChanges.state.pending.length" class="badge-count" :title="t('mysql.changes.waiting')">{{ mysqlChanges.state.pending.length }}</span>
           </button>
           <button :class="['provider-tab', { active: activeProvider === 'kuapps' }]" title="KUApps" aria-label="KUApps" @click="setProvider('kuapps')">
             <i data-lucide="boxes"></i> KUApps
@@ -94,8 +94,8 @@
         <template v-else-if="activeProvider === 'mysql'">
           <select class="ctrl-select" v-model="mysqlProfileId" data-test="mysql-profile-select">
             <option value="">{{ t('mysql.noProfileOption') }}</option>
-            <optgroup v-if="envStore.mysqlProfiles.length" :label="t('nav.storedProfiles')">
-              <option v-for="p in envStore.mysqlProfiles" :key="p.id" :value="p.id">{{ p.name }}</option>
+            <optgroup v-for="group in databaseGroups" :key="group.name" :label="group.name || t('databases.noGroup')">
+              <option v-for="p in group.profiles" :key="p.id" :value="p.id">{{ p.name }}</option>
             </optgroup>
           </select>
         </template>
@@ -135,7 +135,8 @@
           <button class="btn btn-icon" :title="t('proxmox.deleteProfile')" :disabled="!proxmoxProfileId" @click="deleteConnectionConfirm('proxmox')"><i data-lucide="trash-2"></i></button>
         </template>
         <template v-else-if="activeProvider === 'mysql'">
-          <button class="btn btn-icon" :title="t('mysql.addProfile')" @click="openAddConnection('mysql')"><i data-lucide="plus-circle"></i></button>
+          <button class="btn btn-icon" :title="t('mysql.addProfile')" data-test="db-add-connection" @click="openDatabaseConnect('')"><i data-lucide="plus-circle"></i></button>
+          <button class="btn btn-icon" :title="t('databases.editConnection')" :disabled="!mysqlProfileId" data-test="db-edit-connection" @click="openDatabaseConnect(mysqlProfileId)"><i data-lucide="pencil"></i></button>
           <button class="btn btn-icon" :title="t('mysql.deleteProfile')" :disabled="!mysqlProfileId" @click="deleteConnectionConfirm('mysql')"><i data-lucide="trash-2"></i></button>
         </template>
         <ReadOnlyToggle />
@@ -304,7 +305,7 @@
         <!-- MySQL sidebar (#532) -->
         <nav class="sidebar" v-if="activeProvider === 'mysql'">
           <div class="sidebar-section">
-            <div class="sidebar-section-title">MySQL</div>
+            <div class="sidebar-section-title">{{ t('databases.tab') }}</div>
             <button type="button" v-for="r in MYSQL_SIDEBAR" :key="r.id"
                :class="['sidebar-item', { active: mysqlTab === r.id }]"
                @click="closeGlobalView(); mysqlTab = r.id" :aria-current="(mysqlTab === r.id) ? 'page' : undefined">{{ t(r.labelKey) }}<span v-if="r.id === 'changes' && mysqlChanges.state.pending.length" class="badge-count" data-test="mysql-changes-badge">{{ mysqlChanges.state.pending.length }}</span></button>
@@ -470,7 +471,7 @@
             @filters-change="(tab, filters) => { gcpFiltersByTab[tab] = filters }" @resource-change="(tab, key) => { gcpResourceByTab[tab] = key }" @manage-connections="openEnvManager" />
           <VercelView  ref="vercelViewRef" v-else-if="activeProvider === 'vercel'" :active-service="vercelTab" :application-id="activeApplicationContext?.provider === 'vercel' ? activeApplicationContext.id : ''" :environment="activeApplicationContext?.provider === 'vercel' ? activeApplicationContext.environment : ''" @open-architecture="openApplicationArchitecture" />
           <ProxmoxView v-else-if="activeProvider === 'proxmox'" :profile-id="proxmoxProfileId" :active-service="proxmoxTab" @add-connection="openAddConnection('proxmox')" />
-          <MysqlView v-else-if="activeProvider === 'mysql'" :profile-id="mysqlProfileId" :active-service="mysqlTab" @add-connection="openAddConnection('mysql')" />
+          <MysqlView v-else-if="activeProvider === 'mysql'" :profile-id="mysqlProfileId" :active-service="mysqlTab" @add-connection="openDatabaseConnect('')" />
           <KUAppsView
             v-else-if="activeProvider === 'kuapps'"
             ref="kuappsViewRef"
@@ -559,6 +560,13 @@
     <KubeconfigModal  :show="modals.kubeconfig"                                              @close="modals.kubeconfig = false" />
     <HelpModal        :show="modals.help" :initial-tab="helpTab"                             @close="modals.help = false; helpTab = ''" />
     <BlockedNotice />
+    <DatabaseConnectModal
+      :show="modals.databaseConnect"
+      :profile-id="modalData.databaseProfileId"
+      @close="modals.databaseConnect = false"
+      @saved="onDatabaseSaved($event, false)"
+      @connect="onDatabaseSaved($event, true)"
+    />
     <ProfileModal
       :show="modals.addConnection"
       :profile="null"
@@ -626,6 +634,7 @@ import PortForwardModal from './components/modals/PortForwardModal.vue'
 import KubeconfigModal  from './components/modals/KubeconfigModal.vue'
 import HelpModal        from './components/modals/HelpModal.vue'
 import ProfileModal     from './components/modals/ProfileModal.vue'
+import DatabaseConnectModal from './components/modals/DatabaseConnectModal.vue'
 import DonationModal    from './components/modals/DonationModal.vue'
 import WelcomeModal     from './components/modals/WelcomeModal.vue'
 import UpdateNotice     from './components/UpdateNotice.vue'
@@ -1015,8 +1024,9 @@ window.addEventListener('kua:open-help', event => {
   helpTab.value = event.detail?.tab || ''
   modals.help = true
 })
-const modals    = reactive({ delete: false, deleteContext: false, scale: false, yaml: false, portForward: false, kubeconfig: false, help: false, kubeAction: false, addConnection: false })
+const modals    = reactive({ delete: false, deleteContext: false, scale: false, yaml: false, portForward: false, kubeconfig: false, help: false, kubeAction: false, addConnection: false, databaseConnect: false })
 const modalData = reactive({
+  databaseProfileId: '',
   deleteMsg: '',
   deleteContextMsg: '', deleteContextName: '',
   scaleName: '', scaleCurrent: 0, scalePending: null,
@@ -1452,6 +1462,30 @@ function selectProfile(provider, id) {
   if (provider === 'aws')    { awsProfileId.value    = id; awsStore.setActiveProfile(id) }
   else if (provider === 'vercel') { vercelProfileId.value = id; vercelStore.setActiveProfile(id) }
   else                            { gcpProfileId.value    = id; gcpStore.setActiveProfile(id) }
+}
+// Databases (#544): the connect dialog creates and edits MySQL/MariaDB connections; the
+// connections are listed by their group (the profile's category).
+const databaseGroups = computed(() => {
+  const byGroup = new Map()
+  for (const profile of envStore.mysqlProfiles) {
+    const name = profile.category || ''
+    if (!byGroup.has(name)) byGroup.set(name, [])
+    byGroup.get(name).push(profile)
+  }
+  return [...byGroup.entries()].sort(([a], [b]) => (a === '') - (b === '') || a.localeCompare(b)).map(([name, profiles]) => ({ name, profiles: profiles.sort((x, y) => x.name.localeCompare(y.name)) }))
+})
+function openDatabaseConnect(profileId) {
+  modalData.databaseProfileId = profileId || ''
+  modals.databaseConnect = true
+}
+function onDatabaseSaved(profileId, connect) {
+  const editing = Boolean(modalData.databaseProfileId)
+  modals.databaseConnect = false
+  mysqlProfileId.value = profileId
+  if (connect) mysqlTab.value = 'overview'
+  const profile = envStore.profiles.find(item => item.id === profileId)
+  toast(t(editing ? 'databases.connect.updated' : 'databases.connect.added', { name: profile?.name || '' }), 'success')
+  nextTick(() => createIcons({ icons }))
 }
 function openAddConnection(provider) {
   modalData.connectionProvider = provider

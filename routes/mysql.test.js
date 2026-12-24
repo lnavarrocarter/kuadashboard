@@ -32,7 +32,7 @@ test('profiles need a host and a user, keep TLS on by default and carry the agen
   await assert.rejects(resolveMysqlProfile('p1', store({ MYSQL_HOST: 'db', MYSQL_USER: 'u', MYSQL_TLS: 'insecure' })), { kind: 'invalid_profile' });
   const profile = await resolveMysqlProfile('p1', store({ MYSQL_HOST: 'db', MYSQL_PORT: '3307', MYSQL_USER: 'kua_ro', MYSQL_PASSWORD: 'pw', MYSQL_AI_LEVEL: '1' }));
   assert.deepEqual(profile, {
-    host: 'db', port: 3307, user: 'kua_ro', password: 'pw', tls: 'verify', ca: null,
+    host: 'db', socket: null, database: null, port: 3307, user: 'kua_ro', password: 'pw', tls: 'verify', ca: null,
     policy: { level: 1, id: 'structure', production: false, writeApproval: 'kua-ui' }, agentSchemas: null, maskColumns: [], writer: null, allowDdl: false, workload: false,
   });
   const writable = await resolveMysqlProfile('p1', store({ MYSQL_HOST: 'db', MYSQL_USER: 'u', MYSQL_WRITE_USER: 'kua_rw', MYSQL_WRITE_PASSWORD: 'wp', MYSQL_ALLOW_DDL: 'true' }));
@@ -369,5 +369,57 @@ test('workload and advisor: level 1, an agent sees only its schemas, only the us
     assert.deepEqual(calls, [['sample', 'p1']]);
     level = 0;
     assert.equal((await subject.request('/advisor', AGENT)).status, 403, 'level 0: nothing for agents');
+  } finally { await subject.close(); }
+});
+
+test('connect dialog (#544): tests typed keys without saving, keeps stored passwords, shows settings without them', async () => {
+  const stored = { MYSQL_HOST: 'db', MYSQL_USER: 'kua_ro', MYSQL_PASSWORD: 'stored-pw', MYSQL_WRITE_USER: 'kua_rw', MYSQL_WRITE_PASSWORD: 'stored-wp', MYSQL_AI_LEVEL: '2', DB_ENGINE: 'mariadb', OTHER: 'x' };
+  const opened = [];
+  const subject = await serve({
+    readKeys: async id => (id === 'p1' ? stored : null),
+    createClient: profile => ({
+      session: async fn => {
+        opened.push(['read', profile.host, profile.socket, profile.password]);
+        if (profile.password === 'wrong') throw Object.assign(new Error("Access denied for user 'kua_ro'"), { kind: 'invalid_credentials' });
+        return fn(async sql => (sql === 'SHOW GRANTS' ? [{ 'Grants for kua_ro@%': 'GRANT PROCESS ON *.* TO `kua_ro`@`%`' }] : [{ ps: 1 }]), { version: '11.8.1-MariaDB', engine: 'mariadb' });
+      },
+      writeSession: async fn => { opened.push(['write', profile.writer.password]); return fn(null, { version: '11.8.1-MariaDB' }); },
+    }),
+  });
+  try {
+    const typed = await subject.request('/test', {}, { keys: { MYSQL_HOST: 'h', MYSQL_USER: 'u', MYSQL_PASSWORD: 'pw', MYSQL_TLS: 'off' } });
+    assert.equal(typed.status, 200);
+    assert.equal(typed.body.ok, true);
+    assert.equal(typed.body.engine, 'mariadb');
+    assert.equal(typed.body.performanceSchema, true);
+    assert.deepEqual(typed.body.grants, ['GRANT PROCESS ON *.* TO `kua_ro`@`%`']);
+    assert.equal(typed.body.writer, null);
+
+    const socket = await subject.request('/test', {}, { keys: { MYSQL_SOCKET: '/run/mysqld/mysqld.sock', MYSQL_USER: 'u' } });
+    assert.equal(socket.body.ok, true);
+    assert.deepEqual(opened.at(-1), ['read', 'localhost', '/run/mysqld/mysqld.sock', '']);
+
+    // Editing: a blank password keeps the stored one; the write user is tested too.
+    const edit = await subject.request('/test', {}, { profileId: 'p1', keys: { MYSQL_HOST: 'db2', MYSQL_PASSWORD: '', MYSQL_WRITE_PASSWORD: '' } });
+    assert.equal(edit.body.ok, true);
+    assert.deepEqual(edit.body.writer, { ok: true, version: '11.8.1-MariaDB' });
+    assert.deepEqual(opened.slice(-2), [['read', 'db2', null, 'stored-pw'], ['write', 'stored-wp']]);
+
+    const denied = await subject.request('/test', {}, { keys: { MYSQL_HOST: 'h', MYSQL_USER: 'u', MYSQL_PASSWORD: 'wrong' } });
+    assert.deepEqual([denied.status, denied.body.ok, denied.body.code], [200, false, 'invalid_credentials']);
+    const incomplete = await subject.request('/test', {}, { keys: { MYSQL_USER: 'u' } });
+    assert.deepEqual([incomplete.body.ok, incomplete.body.code], [false, 'invalid_profile']);
+    assert.equal((await subject.request('/test', {}, { profileId: 'missing', keys: {} })).status, 404);
+
+    const settings = await subject.request('/connection', { 'X-Profile-Id': 'p1' });
+    assert.equal(settings.status, 200);
+    assert.deepEqual(settings.body.settings, { DB_ENGINE: 'mariadb', MYSQL_HOST: 'db', MYSQL_USER: 'kua_ro', MYSQL_AI_LEVEL: '2', MYSQL_WRITE_USER: 'kua_rw' });
+    assert.deepEqual(settings.body.stored, { MYSQL_PASSWORD: true, MYSQL_WRITE_PASSWORD: true });
+    assert.ok(!JSON.stringify(settings.body).includes('stored-'));
+    assert.equal((await subject.request('/connection', { 'X-Profile-Id': 'missing' })).status, 404);
+
+    // Agents never configure connections.
+    assert.equal((await subject.request('/connection', { 'X-Profile-Id': 'p1', 'X-KUA-Actor': 'mcp' })).status, 403);
+    assert.equal((await subject.request('/test', { 'X-KUA-Actor': 'mcp' }, { keys: { MYSQL_HOST: 'h', MYSQL_USER: 'u' } })).status, 403);
   } finally { await subject.close(); }
 });
