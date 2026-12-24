@@ -474,7 +474,7 @@ test('PostgreSQL profiles: engine from DB_ENGINE, and the workload sampler recor
   assert.deepEqual((await listMysqlConnections(store)).map(connection => connection.engine), ['postgres', 'mysql']);
 });
 
-test('Redis connections (#547): metrics, key names and the advisor at level 1; SQL, rows and changes refused', async () => {
+test('Redis connections (#547): metrics, key names and the advisor at level 1; SQL and rows refused, changes go to the shared service', async () => {
   const TOKEN = 'route-test-desktop-token-0123456789abcdef';
   require('../lib/desktopGate').desktopGate.setToken(TOKEN);
   const calls = [];
@@ -491,7 +491,8 @@ test('Redis connections (#547): metrics, key names and the advisor at level 1; S
       facts: async session => { calls.push(`advisor ${session}`); return require('../lib/redis/advisor').evaluateRedisAdvisor.length && { overview: { server: { engine: 'redis', uptimeSeconds: 10 }, memory: { usedBytes: 1 }, clients: {}, stats: {}, persistence: {}, keyspace: [] }, health: { slowlog: { available: true, items: [] } }, sample: [] }; },
       evaluate: require('../lib/redis/advisor').evaluateRedisAdvisor,
     },
-    changes: { preview: async () => { throw new Error('never reached'); }, list: () => [] },
+    // Redis requests go to the shared change service (#547, level 3).
+    changes: { preview: async input => { calls.push(`preview ${input.sql}`); return { id: 'p1', engine: 'redis' }; }, list: () => [] },
   });
   try {
     const agent = { 'X-Profile-Id': 'r', 'X-KUA-Actor': 'mcp' };
@@ -509,7 +510,7 @@ test('Redis connections (#547): metrics, key names and the advisor at level 1; S
 
     const desktop = { 'X-Profile-Id': 'r', 'X-KUA-Desktop-Token': TOKEN };
     for (const [path, headers, body] of [
-      ['/query', agent, { sql: 'GET user:1' }], ['/explain', agent, { sql: 'SELECT 1' }], ['/changes', agent, { sql: 'DEL user:1' }],
+      ['/query', agent, { sql: 'GET user:1' }], ['/explain', agent, { sql: 'SELECT 1' }],
       ['/data/rows', desktop, { schema: 'db0', table: 'user:1' }], ['/data/query', desktop, { sql: 'GET user:1' }], ['/data/sql/preview', desktop, { sql: 'DEL user:1' }],
     ]) {
       const refused = await subject.request(path, headers, body);
@@ -517,6 +518,8 @@ test('Redis connections (#547): metrics, key names and the advisor at level 1; S
       assert.equal(refused.body.code, 'unsupported_engine', path);
       assert.match(refused.body.error, /not available for Redis connections yet/, path);
     }
+    assert.equal((await subject.request('/changes', agent, { sql: 'DEL user:1' })).body.engine, 'redis');
+    assert.equal(calls.at(-1), 'preview DEL user:1');
     const mysqlKeys = await serve({ resolveProfile: async id => profileOf({ id, engine: 'mysql' }), createClient: () => ({ engine: 'mysql' }) });
     try { assert.equal((await mysqlKeys.request('/keys', { 'X-Profile-Id': 'm' })).body.code, 'unsupported_engine'); } finally { await mysqlKeys.close(); }
   } finally { await subject.close(); }

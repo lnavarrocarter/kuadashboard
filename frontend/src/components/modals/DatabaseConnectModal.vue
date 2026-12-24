@@ -188,27 +188,25 @@
               <label class="field-label db-grow">
                 <span class="db-label">{{ t('mysql.policy.title') }}</span>
                 <select v-model="form.level" class="ctrl-select" data-test="db-level">
-                  <option v-for="level in ['0', '1', '2', '3']" :key="level" :value="level" :disabled="(isRedis && level > '2') || (levelLocked(level) && savedLevel !== level)">{{ level }} · {{ t(`mysql.policy.level.${level}`) }}{{ levelLocked(level) ? ' · Pro' : '' }}</option>
+                  <option v-for="level in ['0', '1', '2', '3']" :key="level" :value="level" :disabled="(levelLocked(level) && savedLevel !== level)">{{ level }} · {{ t(`mysql.policy.level.${level}`) }}{{ levelLocked(level) ? ' · Pro' : '' }}</option>
                 </select>
                 <small v-if="levelLocked(form.level)" class="text-dim" data-test="db-level-plan">{{ t('databases.plan.limited', { level: form.level }) }}</small>
               </label>
             </div>
             <small class="text-dim">{{ t('databases.connect.levelHint') }}</small>
-            <small v-if="isRedis" class="text-dim" data-test="db-redis-levels">{{ t('databases.redis.levelsSoon') }}</small>
-            <!-- Schemas, masks and the write user are for SQL engines; Redis takes level 1 for now (#547). -->
-            <template v-if="!isRedis">
-            <label class="field-label">
+            <!-- Schemas and DDL are for SQL engines. Redis (#547) masks key and field names and takes a write user for level 3. -->
+            <label v-if="!isRedis" class="field-label">
               <span class="db-label">{{ t('mysql.form.agentSchemas') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
               <input v-model="form.agentSchemas" class="ctrl-input" placeholder="shop, crm" data-test="db-agent-schemas" />
               <small class="text-dim">{{ t('mysql.form.agentSchemasHint') }}</small>
             </label>
             <label class="field-label">
-              <span class="db-label">{{ t('mysql.form.maskColumns') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
-              <input v-model="form.maskColumns" class="ctrl-input" placeholder="salary, diagnosis" data-test="db-mask-columns" />
-              <small class="text-dim">{{ t('mysql.form.maskColumnsHint') }}</small>
+              <span class="db-label">{{ t(isRedis ? 'databases.redis.maskNames' : 'mysql.form.maskColumns') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+              <input v-model="form.maskColumns" class="ctrl-input" :placeholder="isRedis ? 'nickname, iban' : 'salary, diagnosis'" data-test="db-mask-columns" />
+              <small class="text-dim">{{ t(isRedis ? 'databases.redis.maskNamesHint' : 'mysql.form.maskColumnsHint') }}</small>
             </label>
             <div class="field-label">{{ t('mysql.form.writer') }}</div>
-            <small class="text-dim">{{ t('mysql.form.writerHint') }}</small>
+            <small class="text-dim">{{ t(isRedis ? 'databases.redis.writerHint' : 'mysql.form.writerHint') }}</small>
             <div class="db-row">
               <label class="field-label db-grow">
                 <span class="db-label">{{ t('databases.connect.writeUser') }}</span>
@@ -220,10 +218,9 @@
               </label>
             </div>
             <!-- PostgreSQL connections take no DDL from agents (#546). -->
-            <label v-if="form.engine !== 'postgres'" class="db-switch">
+            <label v-if="form.engine !== 'postgres' && !isRedis" class="db-switch">
               <input type="checkbox" v-model="form.allowDdl" data-test="db-allow-ddl" /> {{ t('mysql.form.allowDdl') }}
             </label>
-            </template>
           </template>
 
           <!-- Test result -->
@@ -345,8 +342,6 @@ const canSave = computed(() => Boolean(form.name.trim() && canTest.value))
 
 function chooseEngine(id) {
   form.engine = id
-  // Redis connections offer levels 0 to 2 for now (#547).
-  if (id === 'redis' && Number(form.level) > 2) form.level = '2'
 }
 function stepPort(delta) {
   const current = Number.parseInt(form.port, 10) || defaultPort.value

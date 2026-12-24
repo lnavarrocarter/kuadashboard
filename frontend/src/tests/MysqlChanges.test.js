@@ -56,6 +56,25 @@ describe('MysqlChanges (#534)', () => {
     expect(card.text()).toContain('[masked]')
   })
 
+  it('a Redis request (#547) shows one key, its state now and after, and no rehearsal', async () => {
+    const plan = {
+      ...PLAN, engine: 'redis', kind: 'set', table: { schema: 'db0', name: 'user:1' }, sql: 'SET "user:1" "Ana"', environment: 'other', expectedRows: 1, tableInfo: undefined,
+      dryRun: { available: true, affectedRows: 1, before: { columns: [{ name: 'type' }, { name: 'ttl' }, { name: 'value' }], rows: [['string', '60 s', 'Bea']] }, after: { columns: [{ name: 'type' }, { name: 'ttl' }, { name: 'value' }], rows: [['string', 'none', 'Ana']] } },
+      risk: { level: 'medium', reasons: [] }, notes: ['redis_set_drops_ttl'],
+    }
+    respond(() => [200, { changes: [plan] }])
+    const wrapper = mount(MysqlChanges, { props: { profileId: 'r1' } })
+    await flushPromises()
+    const card = wrapper.get(`[data-test="mysql-change-${plan.id}"]`)
+    expect(card.text()).toContain('SET')
+    expect(card.text()).toContain('db0.user:1')
+    expect(card.get('[data-test="mysql-change-redis"]').text()).toContain('Redis has no rollback')
+    expect(card.text()).not.toContain('Rows it changes')
+    expect(card.text()).toContain('The key now and after the change')
+    expect(card.text()).not.toContain('rolled back')
+    expect(card.text()).toContain('SET without EX removes the TTL')
+  })
+
   it('the browser can reject but not approve: approving belongs to the desktop app', async () => {
     let stored = PLAN
     const calls = respond(url => {

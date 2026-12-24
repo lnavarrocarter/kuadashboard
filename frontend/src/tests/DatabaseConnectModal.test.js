@@ -152,7 +152,7 @@ describe('DatabaseConnectModal (#544)', () => {
     expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys).toMatchObject({ DB_ENGINE: 'postgres', MYSQL_HOST: 'db.example.lan', MYSQL_DATABASE: 'shop' })
   })
 
-  it('Redis (#547): no user needed, a database number, level 2 at most, and no SQL settings', async () => {
+  it('Redis (#547): no user needed, a database number, levels up to 3, masked names and a write user, no schemas or DDL', async () => {
     const calls = respond(call => (call.url === '/api/cloud/mysql/test' ? [200, { ok: true, version: '8.0.1', engine: 'valkey', latencyMs: 2, grants: ['user default', 'db 3'], writer: null }] : [200, {}]))
     const wrapper = mountModal()
     await flushPromises()
@@ -161,17 +161,15 @@ describe('DatabaseConnectModal (#544)', () => {
     await wrapper.get('[data-test="db-string"]').setValue('rediss://:pw@cache.example.lan:6380/3')
     expect(wrapper.vm.form).toMatchObject({ engine: 'redis', host: 'cache.example.lan', port: '6380', user: '', database: '3', tls: 'verify' })
     await wrapper.get('[data-test="db-use-string"]').setValue(false)
-    wrapper.vm.form.level = '3'
-    await wrapper.get('[data-test="db-engine-redis"]').trigger('click')
-    expect(wrapper.vm.form.level).toBe('2')
     await wrapper.get('[data-test="db-tab-agents"]').trigger('click')
     const levels = wrapper.get('[data-test="db-level"]').findAll('option')
-    expect(levels.map(option => option.attributes('disabled') !== undefined)).toEqual([false, false, false, true])
-    for (const field of ['db-agent-schemas', 'db-mask-columns', 'db-write-user', 'db-allow-ddl']) expect(wrapper.find(`[data-test="${field}"]`).exists()).toBe(false)
-    expect(wrapper.find('[data-test="db-redis-levels"]').exists()).toBe(true)
+    expect(levels.map(option => option.attributes('disabled') !== undefined)).toEqual([false, false, false, false])
+    for (const field of ['db-agent-schemas', 'db-allow-ddl']) expect(wrapper.find(`[data-test="${field}"]`).exists()).toBe(false)
+    for (const field of ['db-mask-columns', 'db-write-user', 'db-write-password']) expect(wrapper.find(`[data-test="${field}"]`).exists()).toBe(true)
+    await wrapper.get('[data-test="db-write-user"]').setValue('kua_rw')
     await wrapper.get('[data-test="db-connect-button"]').trigger('click')
     await flushPromises()
-    expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys).toMatchObject({ DB_ENGINE: 'redis', MYSQL_HOST: 'cache.example.lan', MYSQL_DATABASE: '3', MYSQL_TLS: 'verify' })
+    expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys).toMatchObject({ DB_ENGINE: 'redis', MYSQL_HOST: 'cache.example.lan', MYSQL_DATABASE: '3', MYSQL_TLS: 'verify', MYSQL_WRITE_USER: 'kua_rw' })
   })
 
   it('plans (#558): on Free, levels 2 and 3 show as Pro and a saved level 3 is kept with a note', async () => {

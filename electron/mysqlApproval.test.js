@@ -74,3 +74,16 @@ test('a statement that cannot be shown whole is not offered for approval', async
   assert.equal((await subject.run()).code, 'invalid');
   assert.deepEqual(subject.dialogs, []);
 });
+
+test('a Redis change (#547) speaks of one key, checked unchanged when applied', () => {
+  const options = approvalDialog({ ...PLAN, engine: 'redis', kind: 'set', table: { schema: 'db0', name: 'user:1' }, sql: 'SET "user:1" "Ana"', notes: ['redis_set_drops_ttl'] });
+  assert.equal(options.title, 'Apply a Redis change');
+  assert.match(options.message, /SET to db0\.user:1/);
+  assert.match(options.detail, /Keys it changes: 1/);
+  assert.match(options.detail, /removes the TTL/);
+  assert.match(options.detail, /SET "user:1" "Ana"/);
+  assert.doesNotMatch(options.detail, /Rows it may change/);
+  const undo = approvalDialog({ ...PLAN, engine: 'redis', kind: 'restore', revertOf: 'p0', table: { schema: 'db0', name: 'user:1' }, sql: 'RESTORE "user:1" <value before the change> REPLACE' });
+  assert.equal(undo.title, 'Undo a Redis change');
+  assert.match(undo.detail, /puts the key back/);
+});
