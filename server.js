@@ -531,11 +531,11 @@ const mysqlUndo = require('./lib/mysql/undoStore').createUndoStore({ directory: 
 // MySQL changes agents propose (#534): previewed over HTTP, applied only through the IPC channel below.
 const mysqlChanges = (() => {
   const { createMysqlChanges, createFileStore } = require('./lib/mysql/changes');
-  const { resolveMysqlProfile } = require('./routes/mysql');
-  const { createMysqlClient } = require('./lib/mysql/client');
+  const { createDatabaseClient, resolveMysqlProfile } = require('./routes/mysql');
   return createMysqlChanges({
     resolveProfile: id => resolveMysqlProfile(id),
-    createClient: profile => createMysqlClient(profile),
+    // Each connection's own engine: PostgreSQL changes run with its client (#546).
+    createClient: profile => createDatabaseClient(profile),
     store: createFileStore(require('path').join(require('./lib/account/account').resolveDataDir(), 'mysql-changes.json')),
     undo: mysqlUndo,
     audit: auditLog,

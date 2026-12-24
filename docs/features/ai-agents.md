@@ -119,7 +119,19 @@ A read goes through several layers, so none of them has to be perfect:
 - Every column of the answer is traced to its table by OID. A column from a schema outside the list, or from `pg_catalog` or `information_schema`, refuses the whole answer. Sensitive columns are masked by their own name and by the name of the column they come from, so an alias does not unmask them.
 - `SELECT`s read through a cursor, so the server stops after the rows asked for.
 
-A read-only transaction does not stop every function with an effect, so `pg_terminate_backend`, `pg_cancel_backend`, `pg_sleep`, advisory locks, `pg_read_*`, `dblink`, `set_config` and `nextval` are refused by name. A view in an allowed schema still reads what its owner wrote it to read. Level 3 (requesting changes) is not available for PostgreSQL yet.
+A read-only transaction does not stop every function with an effect, so `pg_terminate_backend`, `pg_cancel_backend`, `pg_sleep`, advisory locks, `pg_read_*`, `dblink`, `set_config` and `nextval` are refused by name. A view in an allowed schema still reads what its owner wrote it to read.
+
+**PostgreSQL at level 3.** `preview_database_change` takes one `INSERT`, `UPDATE` or `DELETE` on one PostgreSQL table, with the same approval as MySQL: the request waits in **Requests** until a person approves it in the desktop app. The write is the SQL editor's:
+- The table needs a primary or unique key, and the change touches at most 500 rows.
+- Its rows are locked and read whole first.
+- It cannot change a key column, and `RETURNING`, `ON CONFLICT` and DDL are refused.
+
+On top of that, for agents:
+- The table is written with its schema.
+- Every schema the statement names, and every schema a foreign key cascades into, must be in **Schemas agents may read**.
+- A subquery is refused. The read user must be able to read the table with the same `WHERE`, so a change never reads what a level-2 read could not.
+
+The rehearsal runs with the write user in a transaction that rolls back, triggers and cascades included, and shows up to 5 rows before and after, masked. Approving checks the statement again. It aborts if the rows changed since the rehearsal, if an `UPDATE` would give other values, or if it touches another number of rows. Applied changes keep an undo, sealed like the data viewer's. The undo is a new request, and it aborts if those rows were written again since.
 
 `explain_query` is level 2 and not 1 because a plan can reveal values: a condition on one row can turn into "Impossible WHERE", one bit at a time. The level is checked on every call to `/api/cloud/mysql/query` and `/explain`, also without the MCP server's header.
 

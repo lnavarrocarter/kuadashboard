@@ -188,10 +188,9 @@
               <label class="field-label db-grow">
                 <span class="db-label">{{ t('mysql.policy.title') }}</span>
                 <select v-model="form.level" class="ctrl-select" data-test="db-level">
-                  <option v-for="level in ['0', '1', '2', '3']" :key="level" :value="level" :disabled="(form.engine === 'postgres' && level > '2') || (levelLocked(level) && savedLevel !== level)">{{ level }} · {{ t(`mysql.policy.level.${level}`) }}{{ levelLocked(level) ? ' · Pro' : '' }}</option>
+                  <option v-for="level in ['0', '1', '2', '3']" :key="level" :value="level" :disabled="(levelLocked(level) && savedLevel !== level)">{{ level }} · {{ t(`mysql.policy.level.${level}`) }}{{ levelLocked(level) ? ' · Pro' : '' }}</option>
                 </select>
                 <small v-if="levelLocked(form.level)" class="text-dim" data-test="db-level-plan">{{ t('databases.plan.limited', { level: form.level }) }}</small>
-                <small v-if="form.engine === 'postgres'" class="text-dim" data-test="db-postgres-levels">{{ t('databases.postgres.levelsSoon') }}</small>
               </label>
             </div>
             <small class="text-dim">{{ t('databases.connect.levelHint') }}</small>
@@ -217,7 +216,8 @@
                 <input v-model="form.writePassword" class="ctrl-input" type="password" autocomplete="new-password" :placeholder="stored.MYSQL_WRITE_PASSWORD ? t('databases.connect.keepPassword') : ''" data-test="db-write-password" />
               </label>
             </div>
-            <label class="db-switch">
+            <!-- PostgreSQL connections take no DDL from agents (#546). -->
+            <label v-if="form.engine !== 'postgres'" class="db-switch">
               <input type="checkbox" v-model="form.allowDdl" data-test="db-allow-ddl" /> {{ t('mysql.form.allowDdl') }}
             </label>
           </template>
@@ -339,8 +339,6 @@ const canSave = computed(() => Boolean(form.name.trim() && canTest.value))
 
 function chooseEngine(id) {
   form.engine = id
-  // PostgreSQL connections offer levels 0 and 1 for now (#546).
-  if (id === 'postgres' && Number(form.level) > 2) form.level = '2'
 }
 function stepPort(delta) {
   const current = Number.parseInt(form.port, 10) || defaultPort.value

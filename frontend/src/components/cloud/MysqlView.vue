@@ -45,7 +45,7 @@
           </header>
           <div class="my-levels" role="radiogroup" :aria-label="t('mysql.policy.title')">
             <label v-for="level in LEVELS" :key="level" :class="['my-level', { active: policy.level === level, locked: levelLocked(level) }]" :data-test="`mysql-level-${level}`">
-              <input type="radio" name="mysql-ai-level" :value="level" :checked="policy.level === level" :disabled="savingLevel || ((levelLocked(level) || (isPostgres && level > 2)) && policy.level !== level)" @change="setLevel(level)" />
+              <input type="radio" name="mysql-ai-level" :value="level" :checked="policy.level === level" :disabled="savingLevel || (levelLocked(level) && policy.level !== level)" @change="setLevel(level)" />
               <strong>{{ level }} · {{ t(`mysql.policy.level.${level}`) }} <span v-if="levelLocked(level)" class="my-pro" data-test="mysql-level-pro">Pro</span></strong>
               <small>{{ t(`mysql.policy.levelHint.${level}`) }}</small>
             </label>
@@ -178,19 +178,13 @@
         </template>
       </div>
 
-      <!-- Agents' changes are MySQL/MariaDB only for now (#546). -->
-      <div v-if="isPostgres && activeService === 'changes'" class="tab-panel" data-test="mysql-postgres-soon">
-        <p class="gcloud-info-box">{{ t('databases.postgres.changesSoon') }}</p>
+      <div v-if="activeService === 'advisor'" class="tab-panel" data-test="mysql-advisor-panel">
+        <MysqlAdvisor :profile-id="profileId" :engine="isPostgres ? 'postgres' : (overview?.server?.engine || 'mysql')" />
       </div>
-      <template v-else>
-        <div v-if="activeService === 'advisor'" class="tab-panel" data-test="mysql-advisor-panel">
-          <MysqlAdvisor :profile-id="profileId" :engine="isPostgres ? 'postgres' : (overview?.server?.engine || 'mysql')" />
-        </div>
 
-        <div v-if="activeService === 'changes'" class="tab-panel" data-test="mysql-changes-panel">
-          <MysqlChanges :profile-id="profileId" />
-        </div>
-      </template>
+      <div v-if="activeService === 'changes'" class="tab-panel" data-test="mysql-changes-panel">
+        <MysqlChanges :profile-id="profileId" />
+      </div>
     </template>
   </div>
 </template>

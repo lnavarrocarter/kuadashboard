@@ -119,7 +119,19 @@ Una lectura pasa por varias capas, para que ninguna tenga que ser perfecta:
 - Cada columna de la respuesta se rastrea hasta su tabla por OID. Una columna de un esquema fuera de la lista, o de `pg_catalog` o `information_schema`, rechaza toda la respuesta. Las columnas sensibles se enmascaran por su propio nombre y por el de la columna de la que vienen, así que un alias no las desenmascara.
 - Los `SELECT` se leen con un cursor, así que el servidor se detiene después de las filas pedidas.
 
-Una transacción de solo lectura no detiene todas las funciones con efectos, así que `pg_terminate_backend`, `pg_cancel_backend`, `pg_sleep`, los advisory locks, `pg_read_*`, `dblink`, `set_config` y `nextval` se rechazan por nombre. Una vista en un esquema permitido sigue leyendo lo que su dueño escribió que lea. El nivel 3 (pedir cambios) todavía no está disponible para PostgreSQL.
+Una transacción de solo lectura no detiene todas las funciones con efectos, así que `pg_terminate_backend`, `pg_cancel_backend`, `pg_sleep`, los advisory locks, `pg_read_*`, `dblink`, `set_config` y `nextval` se rechazan por nombre. Una vista en un esquema permitido sigue leyendo lo que su dueño escribió que lea.
+
+**PostgreSQL en nivel 3.** `preview_database_change` acepta un `INSERT`, `UPDATE` o `DELETE` sobre una tabla PostgreSQL, con la misma aprobación que MySQL: la solicitud espera en **Requests** hasta que una persona la aprueba en la app de escritorio. La escritura es la del editor SQL:
+- La tabla necesita una clave primaria o única, y el cambio toca como máximo 500 filas.
+- Sus filas se bloquean y se leen completas primero.
+- No puede cambiar una columna de la clave, y se rechazan `RETURNING`, `ON CONFLICT` y el DDL.
+
+Además, para los agentes:
+- La tabla se escribe con su esquema.
+- Cada esquema que nombra la sentencia, y cada esquema al que llega una clave foránea en cascada, debe estar en **Schemas agents may read**.
+- Se rechazan las subconsultas. El usuario de lectura debe poder leer la tabla con el mismo `WHERE`, así un cambio nunca lee lo que una lectura de nivel 2 no podría.
+
+El ensayo corre con el usuario de escritura en una transacción que se revierte, con triggers y cascadas incluidos, y muestra hasta 5 filas antes y después, enmascaradas. Al aprobar se revisa la sentencia otra vez. Se aborta si las filas cambiaron desde el ensayo, si un `UPDATE` daría otros valores o si toca otra cantidad de filas. Los cambios aplicados guardan cómo deshacerse, sellado como en el visor de datos. Deshacer es una nueva solicitud, y se aborta si esas filas se escribieron otra vez desde entonces.
 
 `explain_query` es nivel 2 y no 1 porque un plan puede revelar valores: una condición sobre una fila puede volverse "Impossible WHERE", un bit a la vez. El nivel se comprueba en cada llamada a `/api/cloud/mysql/query` y `/explain`, también sin la cabecera del servidor MCP.
 
