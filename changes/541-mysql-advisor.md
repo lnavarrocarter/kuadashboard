@@ -1,0 +1,11 @@
+---
+type: added
+---
+
+- **MySQL advisor (#541):** **MySQL → Advisor** reviews a connection with deterministic checks, each with its evidence and the statements that would fix it. The checks cover redundant and unused indexes, tables without a primary key, free space left by deletes, `AUTO_INCREMENT` near its maximum, connections near the limit, the slow log, `performance_schema`, durability in production, temporary tables on disk, buffer pool misses, row lock waits and statements that scan without an index. KUA does not run the suggested statements.
+- **Workload history for MySQL (#541):** with **Record workload** on, KUA samples a connection every 5 minutes while it is open. It keeps the server's counters, the normalized statements (values replaced by `?`) and table sizes for 30 days in its local database, and never reads a row. The advisor shows the load, the peak connections and the statements that cost most over 1 hour, 24 hours, 7 days or 30 days. AI agents read the same findings with `database_advisor` and the load with `database_workload` (level 1).
+
+<!-- es -->
+
+- **Advisor MySQL (#541):** **MySQL → Advisor** revisa una conexión con revisiones deterministas, cada una con su evidencia y las sentencias que lo corregirían. Las revisiones cubren índices redundantes y sin uso, tablas sin clave primaria, espacio libre que dejaron los borrados, `AUTO_INCREMENT` cerca de su máximo, conexiones cerca del límite, el slow log, `performance_schema`, la durabilidad en producción, tablas temporales en disco, fallos del buffer pool, esperas por bloqueo de filas y sentencias que recorren sin índice. KUA no ejecuta las sentencias sugeridas.
+- **Historia de carga de MySQL (#541):** con **Registrar la carga** activado, KUA toma una muestra de una conexión cada 5 minutos mientras está abierto. Guarda 30 días los contadores del servidor, las sentencias normalizadas (valores reemplazados por `?`) y el tamaño de las tablas en su base de datos local, y nunca lee una fila. El advisor muestra la carga, el máximo de conexiones y las sentencias que más cuestan en 1 hora, 24 horas, 7 días o 30 días. Los agentes de IA leen los mismos hallazgos con `database_advisor` y la carga con `database_workload` (nivel 1).

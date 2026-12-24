@@ -63,6 +63,23 @@ El primer análisis de un alcance es la base y no genera alertas. El mismo cambi
 
 Los hallazgos altos nuevos y las aceptaciones vencidas también generan una **notificación del sistema** (Windows, macOS, Linux). Se desactiva en **Ayuda y opciones → Opciones → Notificaciones de postura**; las alertas siguen en la campana. Las alertas comparan análisis que KUA ya hizo: nunca llaman por sí solas a un proveedor cloud.
 
+## Advisor MySQL
+
+**MySQL → Advisor** revisa una conexión MySQL o MariaDB con revisiones deterministas, cada una con su evidencia:
+
+| Categoría | Revisiones |
+| --- | --- |
+| Índices | Índices redundantes (sus columnas son el comienzo de otro índice), índices sin uso en al menos una semana de servidor encendido |
+| Tablas | Tablas InnoDB sin clave primaria, tablas en otro motor, espacio libre que dejaron los borrados, `AUTO_INCREMENT` cerca del máximo de su tipo |
+| Configuración | Conexiones cerca de `max_connections`, slow query log apagado, `performance_schema` apagado, durabilidad relajada en una conexión de producción, tablas temporales en disco, fallos del buffer pool |
+| Consultas | Sentencias que leen 100 filas o más por fila devuelta sin índice, sentencias que toman una quinta parte del tiempo o más, esperas por bloqueo de filas, joins sin índice |
+
+Las revisiones de carga necesitan **Registrar la carga**, apagado en cada conexión hasta que lo actives. Desde entonces KUA toma una muestra de la conexión cada 5 minutos mientras está abierto, nunca cuando está cerrado. Cada muestra guarda los contadores del servidor, las sentencias normalizadas de `performance_schema` (valores reemplazados por `?`) y el tamaño de las tablas, y nunca lee una fila. Las muestras quedan 30 días en la base de datos local de KUA; **Borrar historia** las elimina. La ventana puede ser de 1 hora, 24 horas, 7 días o 30 días. Un reinicio del servidor hace que los contadores empiecen de nuevo, y el advisor lo indica.
+
+El usuario de lectura necesita los permisos del nivel 1 (`PROCESS`, `SELECT` sobre `performance_schema`, `REFERENCES` sobre los esquemas). Sin `performance_schema` (apagado por defecto en MariaDB), se omiten las revisiones de sentencias y de uso de índices, y el advisor te dice por qué.
+
+Cada hallazgo puede traer las sentencias que lo corregirían, como `ALTER TABLE … DROP INDEX`, `OPTIMIZE TABLE` o `SET PERSIST`. KUA no las ejecuta. Revísalas antes: un índice puede servir a una consulta que el advisor no vio, y un ajuste del servidor afecta a todas las bases de datos de ese servidor. Los agentes de IA leen los mismos hallazgos con `database_advisor` y la carga con `database_workload` (nivel 1), solo de los esquemas que la conexión les permite usar.
+
 ## Análisis programado
 
 Debajo de los hallazgos, **Análisis programado** hace que KUA analice ese alcance por su cuenta, así el historial y las alertas de postura avanzan aunque nadie tenga el resumen abierto: cada 6, 12 o 24 horas en Pro, y también cada hora en Team. Un análisis programado llama a la misma ruta que el resumen, así sus resultados coinciden con un escaneo manual.

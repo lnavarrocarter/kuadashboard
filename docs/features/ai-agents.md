@@ -64,6 +64,8 @@ All tools read, except `apply_application_change`, which applies a KUApps change
 | `list_database_connections` | MySQL and MariaDB connections (id, name) with the level you allow agents, whether they are production, and the schemas agents may read rows from. No server is contacted |
 | `describe_database` (level 1) | Schemas and tables with sizes; with `schema`, its columns, indexes and foreign keys (`table` keeps one table). Never rows |
 | `database_health` (level 1) | Connections, processes (never their statement text), lock waits and the slowest normalized statements |
+| `database_advisor` (level 1) | The MySQL advisor's findings with their evidence and suggested statements (see [MySQL advisor](advisor.md#mysql-advisor)) |
+| `database_workload` (level 1) | The workload KUA recorded while open: load, connections and the normalized statements that cost most |
 | `explain_query` (level 2) | The plan of one SELECT, as the classic EXPLAIN table |
 | `run_read_query` (level 2) | One checked SELECT, SHOW, DESCRIBE or EXPLAIN: read-only, row and size limits, sensitive columns masked |
 | `preview_database_change` (level 3) | Proposes one change: KUA rehearses it, rolls it back, and waits for you to approve it in the desktop app |
@@ -99,7 +101,7 @@ Each MySQL connection has a level for agents, chosen in the connection form or i
 | Level | The agent may |
 | --- | --- |
 | 0 · Off | Nothing |
-| 1 · Structure | `describe_database`, `database_health`: no values |
+| 1 · Structure | `describe_database`, `database_health`, `database_advisor`, `database_workload`: no values |
 | 2 · Read | Also `explain_query` and `run_read_query` |
 | 3 · Request writes | Also `preview_database_change`: changes you approve in KUA (see [Proposing MySQL changes](#proposing-mysql-changes)) |
 

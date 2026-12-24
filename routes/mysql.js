@@ -40,6 +40,11 @@ const { connectionPolicy, requireLevel } = require('../lib/mysql/policy');
 const { agentSchemas, lexerSafeSqlMode, maskFragments, parseReadStatement, shapeResult } = require('../lib/mysql/readQuery');
 const { readHealth, readOverview, readSchema } = require('../lib/mysql/structure');
 const { safeError } = require('../lib/mysql/safeError');
+const { evaluateAdvisor, readAdvisorFacts } = require('../lib/mysql/advisor');
+const { summarizeWorkload } = require('../lib/mysql/workload');
+
+const ADVISOR_CACHE_MS = 60 * 1000;
+const MAX_WINDOW_HOURS = 30 * 24;
 
 const STRUCTURE_CACHE_MS = 30 * 1000;
 const HEALTH_CACHE_MS = 10 * 1000;
@@ -70,7 +75,20 @@ async function resolveMysqlProfile(profileId, store = getStore()) {
     // The write user runs only changes a person approved in KUA (#534); it is never used to read.
     writer: keys.MYSQL_WRITE_USER ? { user: keys.MYSQL_WRITE_USER, password: keys.MYSQL_WRITE_PASSWORD || '' } : null,
     allowDdl: ['1', 'true', 'yes'].includes(String(keys.MYSQL_ALLOW_DDL || '').toLowerCase()),
+    // The person chooses to record the workload of a connection (#541); it is sampled while KUA runs.
+    workload: ['1', 'true', 'yes', 'on'].includes(String(keys.MYSQL_WORKLOAD || '').toLowerCase()),
   };
+}
+
+/** The MySQL connections that record their workload (lib/mysql/workloadSampler.js). */
+async function listWorkloadTargets(store = getStore()) {
+  const profiles = (await store.listProfiles()).filter(profile => profile.provider === 'mysql');
+  const targets = [];
+  for (const profile of profiles) {
+    const keys = (await store.getRawKeys(profile.id)) || {};
+    if (['1', 'true', 'yes', 'on'].includes(String(keys.MYSQL_WORKLOAD || '').toLowerCase()) && keys.MYSQL_HOST && keys.MYSQL_USER) targets.push(profile.id);
+  }
+  return targets;
 }
 
 /** The MySQL profiles and their agent policy, read from the store: no server is contacted. */
@@ -98,6 +116,8 @@ function createMysqlRouter({
   overview = readOverview,
   schema = readSchema,
   health = readHealth,
+  advisorFacts = readAdvisorFacts,
+  workload = null,
   now = () => Date.now(),
 } = {}) {
   const router = express.Router();
@@ -278,7 +298,75 @@ function createMysqlRouter({
   router.get('/schemas/:schema', cached(req => `schema:${req.params.schema}`, STRUCTURE_CACHE_MS, (client, req) => schema(client.session, req.params.schema)));
   router.get('/health', cached(() => 'health', HEALTH_CACHE_MS, client => health(client.session)));
 
+  // ── Workload and advisor (#541): level 1, never values ──────────────────────────
+  const windowOf = req => {
+    const hours = Math.min(MAX_WINDOW_HOURS, Math.max(1, Number.parseInt(req.query.hours, 10) || 24));
+    return { hours, from: now() - hours * 3600 * 1000, to: now() };
+  };
+  // An agent sees only the schemas its connection lets it use.
+  const scopeFor = (req, profile) => (isAgent(req) && profile.agentSchemas ? profile.agentSchemas : null);
+  const summaryFor = (profileId, window, schemas) => {
+    if (!workload) return null;
+    const summary = summarizeWorkload(workload.store.read(profileId, window));
+    if (!schemas) return summary;
+    return { ...summary, digests: summary.digests.filter(digest => !digest.schema || schemas.includes(String(digest.schema).toLowerCase())), tables: summary.tables.filter(table => schemas.includes(String(table.schema).toLowerCase())) };
+  };
+  const recordingOf = (profileId, profile) => ({
+    recording: Boolean(profile.workload),
+    everyMinutes: 5,
+    ...(workload ? { coverage: workload.store.coverage(profileId), lastError: workload.sampler?.lastError(profileId) || null } : { available: false }),
+  });
+
+  router.get('/workload', async (req, res) => {
+    try {
+      const profileId = req.get('X-Profile-Id') || '';
+      const profile = await profileFor(req, 1);
+      const window = windowOf(req);
+      const summary = summaryFor(profileId, window, scopeFor(req, profile));
+      const { latest, ...rest } = summary || {};
+      res.json({ ...recordingOf(profileId, profile), window: { hours: window.hours }, ...(summary ? { workload: { ...rest, latestAt: latest?.takenAt ?? null, digestsReason: latest?.digestsReason ?? null } } : {}), policy: profile.policy });
+    } catch (error) { fail(res, readError(error)); }
+  });
+
+  const factsCache = new Map();
+  router.get('/advisor', async (req, res) => {
+    try {
+      const profileId = req.get('X-Profile-Id') || '';
+      const profile = await profileFor(req, 1);
+      const hit = factsCache.get(profileId);
+      let facts = hit && req.query.refresh !== '1' && now() - hit.at < ADVISOR_CACHE_MS ? hit.facts : null;
+      if (!facts) {
+        facts = await advisorFacts(createClient(profile).session);
+        factsCache.set(profileId, { at: now(), facts });
+      }
+      const window = windowOf(req);
+      const schemas = scopeFor(req, profile);
+      const report = evaluateAdvisor({ facts, workload: summaryFor(profileId, window, schemas), production: profile.policy.production, schemas });
+      if (isAgent(req)) record(req, 'MySQL advisor read', { findings: report.findings.length, hours: window.hours });
+      res.json({ ...report, ...recordingOf(profileId, profile), window: { hours: window.hours }, readAt: new Date(now()).toISOString(), policy: profile.policy });
+    } catch (error) { fail(res, readError(error)); }
+  });
+
+  // The person takes a sample now or forgets the history, from the MySQL view; agents only read.
+  router.post('/workload/sample', async (req, res) => {
+    try {
+      if (isAgent(req)) throw Object.assign(new Error('Only the user records the workload, in KUA → MySQL → Advisor'), { kind: 'policy' });
+      if (!workload?.sampler) throw Object.assign(new Error('Workload recording is not available'), { kind: 'not_found' });
+      await resolveProfile(req.get('X-Profile-Id') || '');
+      res.json(await workload.sampler.sampleNow(req.get('X-Profile-Id')));
+    } catch (error) { fail(res, readError(error)); }
+  });
+  router.delete('/workload', async (req, res) => {
+    try {
+      if (isAgent(req)) throw Object.assign(new Error('Only the user forgets the workload history, in KUA → MySQL → Advisor'), { kind: 'policy' });
+      if (!workload) throw Object.assign(new Error('Workload recording is not available'), { kind: 'not_found' });
+      await resolveProfile(req.get('X-Profile-Id') || '');
+      workload.store.forget(req.get('X-Profile-Id'));
+      res.json({ forgotten: true });
+    } catch (error) { fail(res, readError(error)); }
+  });
+
   return router;
 }
 
-module.exports = { createMysqlRouter, listMysqlConnections, resolveMysqlProfile };
+module.exports = { createMysqlRouter, listMysqlConnections, listWorkloadTargets, resolveMysqlProfile };
