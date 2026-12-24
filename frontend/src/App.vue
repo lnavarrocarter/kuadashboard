@@ -306,7 +306,7 @@
         <nav class="sidebar" v-if="activeProvider === 'mysql'">
           <div class="sidebar-section">
             <div class="sidebar-section-title">{{ t('databases.tab') }}</div>
-            <button type="button" v-for="r in MYSQL_SIDEBAR" :key="r.id"
+            <button type="button" v-for="r in databaseSidebar" :key="r.id"
                :class="['sidebar-item', { active: mysqlTab === r.id }]"
                @click="closeGlobalView(); mysqlTab = r.id" :aria-current="(mysqlTab === r.id) ? 'page' : undefined">{{ t(r.labelKey) }}<span v-if="r.id === 'changes' && mysqlChanges.state.pending.length" class="badge-count" data-test="mysql-changes-badge">{{ mysqlChanges.state.pending.length }}</span></button>
           </div>
@@ -474,7 +474,8 @@
             @filters-change="(tab, filters) => { gcpFiltersByTab[tab] = filters }" @resource-change="(tab, key) => { gcpResourceByTab[tab] = key }" @manage-connections="openEnvManager" />
           <VercelView  ref="vercelViewRef" v-else-if="activeProvider === 'vercel'" :active-service="vercelTab" :application-id="activeApplicationContext?.provider === 'vercel' ? activeApplicationContext.id : ''" :environment="activeApplicationContext?.provider === 'vercel' ? activeApplicationContext.environment : ''" @open-architecture="openApplicationArchitecture" />
           <ProxmoxView v-else-if="activeProvider === 'proxmox'" :profile-id="proxmoxProfileId" :active-service="proxmoxTab" @add-connection="openAddConnection('proxmox')" />
-          <MysqlView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace'" :profile-id="mysqlProfileId" :active-service="mysqlTab" @add-connection="openDatabaseConnect('')" />
+          <RedisView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace' && mysqlProfileId && isRedisEngine(databaseEngineOf(mysqlProfileId))" :key="mysqlProfileId" :profile-id="mysqlProfileId" :active-service="mysqlTab" @navigate="tab => { mysqlTab = tab }" />
+          <MysqlView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace' && !(mysqlProfileId && !databaseEngineOf(mysqlProfileId))" :profile-id="mysqlProfileId" :active-service="mysqlTab" @add-connection="openDatabaseConnect('')" />
           <KUAppsView
             v-else-if="activeProvider === 'kuapps'"
             ref="kuappsViewRef"
@@ -612,6 +613,7 @@ import { useI18n } from './composables/useI18n'
 import { applicationContextFromView, useArchitectureContext } from './composables/useArchitectureContext'
 import { useAdvisorAlerts } from './composables/useAdvisorAlerts'
 import { useMysqlChanges } from './composables/useMysqlChanges'
+import { databaseEngineOf, isRedisEngine, refreshDatabaseEngines } from './composables/useDatabaseEngines'
 import { usePlan } from './composables/usePlan'
 import { parseScope } from './lib/advisorAlerts'
 
@@ -683,6 +685,7 @@ const GcpView              = lazyView(() => import('./components/cloud/GcpView.v
 const VercelView           = lazyView(() => import('./components/cloud/VercelView.vue'))
 const ProxmoxView          = lazyView(() => import('./components/cloud/ProxmoxView.vue'))
 const MysqlView            = lazyView(() => import('./components/cloud/MysqlView.vue'))
+const RedisView            = lazyView(() => import('./components/cloud/RedisView.vue'))
 const DatabaseWorkspace    = lazyView(() => import('./components/cloud/DatabaseWorkspace.vue'))
 const ApmObservabilityView = lazyView(() => import('./components/cloud/apm/ApmObservabilityView.vue'))
 const ArchitectureView     = lazyView(() => import('./components/architecture/ArchitectureView.vue'))
@@ -979,6 +982,8 @@ watch(gcpProfileId,     v  => LS.set('gcpProfile',     v))
 watch(vercelProfileId,  v  => LS.set('vercelProfile',  v))
 watch(proxmoxProfileId, v  => LS.set('proxmoxProfile', v))
 watch(mysqlProfileId,   v  => LS.set('mysqlProfile',   v))
+// The engine of each connection decides its view and sections (#547): read when the list changes.
+watch(() => envStore.mysqlProfiles.map(profile => profile.id).join(','), ids => { if (ids) refreshDatabaseEngines() }, { immediate: true })
 watch(observabilityProvider, v => LS.set('observabilityProvider', v))
 watch(() => observabilitySelections.aws, v => LS.set('observabilityAwsView', v))
 watch(() => observabilitySelections.gcp, v => LS.set('observabilityGcpView', v))
@@ -1076,7 +1081,18 @@ function applyProxmoxLink(linked) {
   if (PROXMOX_TABS.has(linked.service)) proxmoxTab.value = linked.service
   if (linked.profile) proxmoxProfileId.value = linked.profile
 }
-const MYSQL_TABS = new Set(MYSQL_SIDEBAR.map(item => item.id))
+// Redis and Valkey (#547): keys instead of schemas, tables, SQL and requests.
+const REDIS_SIDEBAR = [
+  { id: 'workspace', labelKey: 'databases.workspace.section' },
+  { id: 'overview', labelKey: 'sidebar.overview' },
+  { id: 'keys', labelKey: 'databases.redis.keysSection' },
+  { id: 'health', labelKey: 'mysql.section.health' },
+  { id: 'advisor', labelKey: 'mysql.section.advisor' },
+]
+const databaseSidebar = computed(() => (mysqlProfileId.value && isRedisEngine(databaseEngineOf(mysqlProfileId.value)) ? REDIS_SIDEBAR : MYSQL_SIDEBAR))
+// A section the other engine lacks falls back to the overview.
+watch(databaseSidebar, items => { if (!items.some(item => item.id === mysqlTab.value)) mysqlTab.value = 'overview' })
+const MYSQL_TABS = new Set([...MYSQL_SIDEBAR, ...REDIS_SIDEBAR].map(item => item.id))
 // MySQL (#532): its tab and connection from a link or the history. The profile id stays local.
 function applyMysqlLink(linked) {
   if (MYSQL_TABS.has(linked.service)) mysqlTab.value = linked.service

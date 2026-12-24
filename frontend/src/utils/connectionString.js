@@ -1,7 +1,7 @@
 // Connection strings of the connect dialog (#544): a URL splits into the dialog's fields and the
 // fields make a URL again. MySQL, MariaDB and PostgreSQL (#546); each engine of epic #552 adds its scheme.
 
-const SCHEMES = { 'mysql:': 'mysql', 'mysqlx:': 'mysql', 'mariadb:': 'mariadb', 'postgres:': 'postgres', 'postgresql:': 'postgres' }
+const SCHEMES = { 'mysql:': 'mysql', 'mysqlx:': 'mysql', 'mariadb:': 'mariadb', 'postgres:': 'postgres', 'postgresql:': 'postgres', 'redis:': 'redis', 'rediss:': 'redis' }
 
 // ssl-mode (MySQL clients), sslmode (libpq style) and ssl=false/true, as KUA's three TLS modes.
 function tlsFrom(params) {
@@ -43,7 +43,8 @@ export function parseConnectionString(text) {
     password: decodeURIComponent(url.password || ''),
     database: decodeURIComponent((url.pathname || '').replace(/^\//, '').split('/')[0] || ''),
     socket,
-    tls: tlsFrom(params),
+    // Redis (#547): rediss:// is TLS, redis:// plain; the path is the database number.
+    tls: engine === 'redis' ? (url.protocol === 'rediss:' ? 'verify' : 'off') : tlsFrom(params),
   }
   if (!fields.host && !fields.socket) throw new Error('host')
   return fields
@@ -51,11 +52,13 @@ export function parseConnectionString(text) {
 
 /** A URL from the dialog's fields; the password only when withPassword is true. */
 export function buildConnectionString({ engine = 'mysql', host = '', port = '', user = '', password = '', database = '', socket = '', tls = '' } = {}, { withPassword = false } = {}) {
-  const scheme = engine === 'mariadb' ? 'mariadb' : engine === 'postgres' ? 'postgresql' : 'mysql'
+  const scheme = engine === 'mariadb' ? 'mariadb' : engine === 'postgres' ? 'postgresql' : engine === 'redis' ? (tls && tls !== 'off' ? 'rediss' : 'redis') : 'mysql'
   const auth = user ? `${encodeURIComponent(user)}${withPassword && password ? `:${encodeURIComponent(password)}` : ''}@` : ''
   const hostPart = host.includes(':') ? `[${host}]` : host
   const params = new URLSearchParams()
-  if (engine === 'postgres') {
+  if (engine === 'redis') {
+    if (socket) params.set('socket', socket)
+  } else if (engine === 'postgres') {
     if (socket) params.set('host', socket)
     else if (tls && LIBPQ_SSL_MODE[tls]) params.set('sslmode', LIBPQ_SSL_MODE[tls])
   } else {

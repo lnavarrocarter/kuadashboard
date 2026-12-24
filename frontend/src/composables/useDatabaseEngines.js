@@ -1,0 +1,36 @@
+/**
+ * The engine of each database connection (mysql, postgres, redis), from the local API's list of
+ * connections (no database call). The Databases sidebar, the view of a connection and the
+ * workspace tree pick what to show by it: a Redis connection has keys, not schemas (#547).
+ */
+import { reactive } from 'vue'
+import { api } from './useApi'
+
+const engines = reactive({})
+let pending = null
+
+/** Reads the list again; concurrent callers share one request. */
+export function refreshDatabaseEngines() {
+  if (pending) return pending
+  pending = api('GET', '/api/cloud/mysql/connections')
+    .then(data => {
+      const seen = new Set()
+      for (const connection of data?.connections || []) {
+        engines[connection.id] = connection.engine || 'mysql'
+        seen.add(connection.id)
+      }
+      for (const id of Object.keys(engines)) if (!seen.has(id)) delete engines[id]
+    })
+    .catch(() => {})
+    .finally(() => { pending = null })
+  return pending
+}
+
+/** The engine of a connection, or '' while it is not known yet. */
+export const databaseEngineOf = id => engines[id] || ''
+
+export const isRedisEngine = engine => engine === 'redis' || engine === 'valkey'
+
+export function useDatabaseEngines() {
+  return { engines, refresh: refreshDatabaseEngines, engineOf: databaseEngineOf }
+}
