@@ -91,7 +91,7 @@
             </optgroup>
           </select>
         </template>
-        <template v-else-if="activeProvider === 'mysql'">
+        <template v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace'">
           <select class="ctrl-select" v-model="mysqlProfileId" data-test="mysql-profile-select">
             <option value="">{{ t('mysql.noProfileOption') }}</option>
             <optgroup v-for="group in databaseGroups" :key="group.name" :label="group.name || t('databases.noGroup')">
@@ -136,8 +136,8 @@
         </template>
         <template v-else-if="activeProvider === 'mysql'">
           <button class="btn btn-icon" :title="t('mysql.addProfile')" data-test="db-add-connection" @click="openDatabaseConnect('')"><i data-lucide="plus-circle"></i></button>
-          <button class="btn btn-icon" :title="t('databases.editConnection')" :disabled="!mysqlProfileId" data-test="db-edit-connection" @click="openDatabaseConnect(mysqlProfileId)"><i data-lucide="pencil"></i></button>
-          <button class="btn btn-icon" :title="t('mysql.deleteProfile')" :disabled="!mysqlProfileId" @click="deleteConnectionConfirm('mysql')"><i data-lucide="trash-2"></i></button>
+          <button v-if="mysqlTab !== 'workspace'" class="btn btn-icon" :title="t('databases.editConnection')" :disabled="!mysqlProfileId" data-test="db-edit-connection" @click="openDatabaseConnect(mysqlProfileId)"><i data-lucide="pencil"></i></button>
+          <button v-if="mysqlTab !== 'workspace'" class="btn btn-icon" :title="t('mysql.deleteProfile')" :disabled="!mysqlProfileId" @click="deleteConnectionConfirm('mysql')"><i data-lucide="trash-2"></i></button>
         </template>
         <ReadOnlyToggle />
         <button class="btn btn-icon" :class="{ primary: cloudView === 'envs' }" :title="t('nav.envManager')" @click="toggleEnvManager"><i data-lucide="key-round"></i></button>
@@ -429,6 +429,9 @@
         </nav>
 
         <main class="main">
+          <!-- Databases workspace (#560): kept alive, so open tabs and pending edits survive a section change -->
+          <DatabaseWorkspace v-if="databaseWorkspaceOpened" v-show="databaseWorkspaceShown" :active="databaseWorkspaceShown"
+            @add-connection="openDatabaseConnect('')" @edit-connection="id => openDatabaseConnect(id)" />
           <EnvManagerView v-if="cloudView === 'envs'" />
           <AuditLogView  v-else-if="cloudView === 'audit'" />
           <PluginsView   v-else-if="cloudView === 'plugins'" />
@@ -471,7 +474,7 @@
             @filters-change="(tab, filters) => { gcpFiltersByTab[tab] = filters }" @resource-change="(tab, key) => { gcpResourceByTab[tab] = key }" @manage-connections="openEnvManager" />
           <VercelView  ref="vercelViewRef" v-else-if="activeProvider === 'vercel'" :active-service="vercelTab" :application-id="activeApplicationContext?.provider === 'vercel' ? activeApplicationContext.id : ''" :environment="activeApplicationContext?.provider === 'vercel' ? activeApplicationContext.environment : ''" @open-architecture="openApplicationArchitecture" />
           <ProxmoxView v-else-if="activeProvider === 'proxmox'" :profile-id="proxmoxProfileId" :active-service="proxmoxTab" @add-connection="openAddConnection('proxmox')" />
-          <MysqlView v-else-if="activeProvider === 'mysql'" :profile-id="mysqlProfileId" :active-service="mysqlTab" @add-connection="openDatabaseConnect('')" />
+          <MysqlView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace'" :profile-id="mysqlProfileId" :active-service="mysqlTab" @add-connection="openDatabaseConnect('')" />
           <KUAppsView
             v-else-if="activeProvider === 'kuapps'"
             ref="kuappsViewRef"
@@ -680,6 +683,7 @@ const GcpView              = lazyView(() => import('./components/cloud/GcpView.v
 const VercelView           = lazyView(() => import('./components/cloud/VercelView.vue'))
 const ProxmoxView          = lazyView(() => import('./components/cloud/ProxmoxView.vue'))
 const MysqlView            = lazyView(() => import('./components/cloud/MysqlView.vue'))
+const DatabaseWorkspace    = lazyView(() => import('./components/cloud/DatabaseWorkspace.vue'))
 const ApmObservabilityView = lazyView(() => import('./components/cloud/apm/ApmObservabilityView.vue'))
 const ArchitectureView     = lazyView(() => import('./components/architecture/ArchitectureView.vue'))
 const KUAppsView           = lazyView(() => import('./components/kuapps/KUAppsView.vue'))
@@ -758,6 +762,7 @@ const PROXMOX_SIDEBAR = [
 ]
 
 const MYSQL_SIDEBAR = [
+  { id: 'workspace', labelKey: 'databases.workspace.section' },
   { id: 'overview', labelKey: 'sidebar.overview' },
   { id: 'schemas', labelKey: 'mysql.section.schemas' },
   { id: 'diagram', labelKey: 'mysql.section.diagram' },
@@ -927,7 +932,10 @@ const vercelProfileId  = ref(LS.get('vercelProfile', ''))
 const proxmoxProfileId = ref(LS.get('proxmoxProfile', ''))
 const proxmoxTab       = ref('overview')
 const mysqlProfileId   = ref(LS.get('mysqlProfile', ''))
-const mysqlTab         = ref('overview')
+const mysqlTab         = ref('workspace')
+const databaseWorkspaceShown = computed(() => !cloudView.value && activeProvider.value === 'mysql' && mysqlTab.value === 'workspace')
+const databaseWorkspaceOpened = ref(false)
+watch(databaseWorkspaceShown, shown => { if (shown) databaseWorkspaceOpened.value = true }, { immediate: true })
 const observabilityProvider = ref(LS.get('observabilityProvider', 'generic'))
 const observabilityFocus = ref(null)
 const observabilitySelections = reactive({

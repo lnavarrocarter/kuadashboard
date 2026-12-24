@@ -140,6 +140,10 @@ const props = defineProps({
   schemas: { type: Array, default: () => [] },
   tables: { type: Array, default: () => [] },
   engine: { type: String, default: 'mysql' },
+  // A workspace tab (#560) keeps its own draft; the history stays one per connection.
+  draftId: { type: String, default: '' },
+  initialSchema: { type: String, default: '' },
+  initialText: { type: String, default: '' },
 })
 
 const { t } = useI18n()
@@ -147,7 +151,7 @@ const { apiFetch } = useApi()
 
 const HISTORY_MAX = 100
 const SYSTEM = new Set(['information_schema', 'performance_schema', 'mysql', 'sys', 'pg_catalog'])
-const draftKey = () => `kua.sqlEditor.draft.${props.profileId}`
+const draftKey = () => `kua.sqlEditor.draft.${props.profileId}${props.draftId ? `.${props.draftId}` : ''}`
 const historyKey = () => `kua.sqlEditor.history.${props.profileId}`
 const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback } catch { return fallback } }
 const write = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* this computer's convenience only */ } }
@@ -196,12 +200,13 @@ const tablesInSchema = computed(() => props.tables.filter(item => item.schema ==
 // ── Draft, schema and history, per connection ────────────────────────────────
 function defaultSchema() {
   const names = schemaNames.value
+  if (props.initialSchema && names.includes(props.initialSchema)) return props.initialSchema
   if (props.engine === 'postgres' && names.includes('public')) return 'public'
   return names.find(name => !SYSTEM.has(name)) || names[0] || ''
 }
 function loadDraft() {
   const draft = read(draftKey(), {})
-  text.value = typeof draft.text === 'string' ? draft.text : ''
+  text.value = typeof draft.text === 'string' ? draft.text : props.initialText
   schema.value = schemaNames.value.includes(draft.schema) ? draft.schema : defaultSchema()
   history.value = read(historyKey(), [])
   results.value = []

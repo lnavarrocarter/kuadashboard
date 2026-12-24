@@ -1,0 +1,546 @@
+<template>
+  <div class="dbw" data-test="db-workspace">
+    <!-- Connection tree: group → connection → schema → tables and views -->
+    <aside class="dbw-tree" :aria-label="t('databases.workspace.tree')">
+      <div class="dbw-tree-head">
+        <input v-model="query" class="ctrl-input dbw-search" type="search" :placeholder="t('databases.workspace.filter')" data-test="dbw-filter" @keydown.esc="query = ''" />
+        <button class="btn btn-icon" type="button" :title="t('mysql.addProfile')" data-test="dbw-add" @click="emit('add-connection')"><i data-lucide="plus-circle"></i></button>
+      </div>
+      <div class="dbw-tree-body" role="tree">
+        <p v-if="!connections.length" class="empty-row" data-test="dbw-no-connections">
+          {{ t('mysql.noProfile') }}
+          <button class="btn sm primary" type="button" @click="emit('add-connection')">{{ t('mysql.addProfile') }}</button>
+        </p>
+        <p v-else-if="query && !tree.length" class="text-dim dbw-none" data-test="dbw-no-match">{{ t('databases.workspace.noMatch') }}</p>
+        <div v-for="group in tree" :key="group.name" class="dbw-group" role="group">
+          <div v-if="groupCount > 1 || group.name" class="dbw-group-name">{{ group.name || t('databases.noGroup') }}</div>
+          <div v-for="item in group.connections" :key="item.profile.id" class="dbw-conn" role="treeitem" :aria-expanded="item.open">
+            <button type="button" :class="['dbw-row', 'dbw-row-conn', { active: activeTab?.profileId === item.profile.id }]" :data-test="`dbw-conn-${item.profile.id}`"
+              :title="connTitle(item)" @click="toggleConnection(item.profile.id)" @dblclick="newQuery(item.profile.id)" @contextmenu.prevent="connectionMenu($event, item.profile.id)">
+              <i :data-lucide="item.open ? 'chevron-down' : 'chevron-right'" class="dbw-chev"></i>
+              <span :class="['dbw-engine', `eng-${item.engine || 'unknown'}`]">{{ ENGINE_SHORT[item.engine] || 'DB' }}</span>
+              <span class="dbw-name">{{ item.profile.name }}</span>
+              <span v-if="item.production" class="dbw-prod" :title="t('mysql.policy.production')">PROD</span>
+              <span :class="['dbw-dot', `st-${item.status}`]" :data-test="`dbw-status-${item.profile.id}`"></span>
+            </button>
+            <template v-if="item.open">
+              <p v-if="item.status === 'loading'" class="dbw-note text-dim">{{ t('common.loading') }}</p>
+              <p v-else-if="item.status === 'error'" class="dbw-note dbw-error" role="alert" :data-test="`dbw-error-${item.profile.id}`">
+                {{ item.error }} <button class="btn sm" type="button" @click="loadConnection(item.profile.id, true)">{{ t('databases.workspace.retry') }}</button>
+              </p>
+              <div v-for="schema in item.schemas" :key="schema.name" class="dbw-schema" role="group">
+                <button type="button" :class="['dbw-row', 'dbw-row-schema', { system: schema.system }]" :data-test="`dbw-schema-${item.profile.id}-${schema.name}`"
+                  @click="toggle(`${item.profile.id}/${schema.name}`)" @contextmenu.prevent="schemaMenu($event, item.profile.id, schema.name)">
+                  <i :data-lucide="schema.open ? 'chevron-down' : 'chevron-right'" class="dbw-chev"></i>
+                  <i :data-lucide="schema.open ? 'folder-open' : 'folder'" class="dbw-ico"></i>
+                  <span class="dbw-name">{{ schema.name }}</span>
+                  <small class="dbw-count">{{ schema.tables.length }}</small>
+                </button>
+                <template v-if="schema.open">
+                  <button v-for="table in schema.tables" :key="table.name" type="button"
+                    :class="['dbw-row', 'dbw-row-table', { active: isActiveTable(item.profile.id, schema.name, table.name) }]"
+                    :data-test="`dbw-table-${item.profile.id}-${schema.name}-${table.name}`" :title="tableTitle(table)"
+                    @click="openTab({ kind: 'data', profileId: item.profile.id, schema: schema.name, table: table.name })"
+                    @contextmenu.prevent="tableMenu($event, item.profile.id, schema.name, table.name)">
+                    <i :data-lucide="table.type === 'view' ? 'eye' : 'table'" class="dbw-ico"></i>
+                    <span class="dbw-name"><template v-for="(part, i) in mark(table.name)" :key="i"><b v-if="part.hit">{{ part.text }}</b><template v-else>{{ part.text }}</template></template></span>
+                    <small v-if="table.estimatedRows != null" class="dbw-count">~{{ compact(table.estimatedRows) }}</small>
+                  </button>
+                  <p v-if="!schema.tables.length" class="dbw-note text-dim">{{ t('databases.workspace.noTables') }}</p>
+                </template>
+              </div>
+            </template>
+          </div>
+        </div>
+      </div>
+      <p class="dbw-keys text-dim">{{ t('databases.workspace.keys') }}</p>
+    </aside>
+
+    <!-- Tabs: what is open, kept across restarts -->
+    <section class="dbw-main">
+      <div class="dbw-tabs" role="tablist" data-test="dbw-tabs" @wheel.passive="scrollTabs">
+        <div v-for="tab in tabs" :key="tab.id" :class="['dbw-tab', { active: tab.id === activeId }]" role="tab" :aria-selected="tab.id === activeId"
+          :data-test="`dbw-tab-${tab.id}`" :title="tabTitle(tab)" @click="activate(tab.id)" @mousedown.middle.prevent="requestClose(tab)">
+          <i :data-lucide="KIND_ICONS[tab.kind]" class="dbw-ico"></i>
+          <span class="dbw-tab-label">{{ tabLabel(tab) }}</span>
+          <span v-if="pendingByTab[tab.id]" class="dbw-dirty" :data-test="`dbw-dirty-${tab.id}`" :title="t('databases.workspace.pending', { n: pendingByTab[tab.id] })">●</span>
+          <button class="dbw-tab-close" type="button" :aria-label="t('databases.workspace.closeTab')" :data-test="`dbw-close-${tab.id}`" @click.stop="requestClose(tab)">✕</button>
+        </div>
+        <button v-if="newQueryTarget" class="btn btn-icon dbw-newtab" type="button" :title="t('databases.workspace.newQuery')" data-test="dbw-new-query" @click="newQuery(newQueryTarget)"><i data-lucide="plus"></i></button>
+      </div>
+
+      <div v-if="!tabs.length" class="dbw-welcome" data-test="dbw-welcome">
+        <i data-lucide="database"></i>
+        <p>{{ t('databases.workspace.welcome') }}</p>
+        <ul class="dbw-shortcuts">
+          <li><kbd>Ctrl</kbd>+<kbd>P</kbd> {{ t('databases.workspace.keyFind') }}</li>
+          <li><kbd>Ctrl</kbd>+<kbd>Enter</kbd> {{ t('databases.workspace.keyRun') }}</li>
+          <li><kbd>Ctrl</kbd>+<kbd>S</kbd> {{ t('databases.workspace.keySave') }}</li>
+          <li><kbd>Ctrl</kbd>+<kbd>W</kbd> {{ t('databases.workspace.keyClose') }}</li>
+          <li><kbd>Ctrl</kbd>+<kbd>Tab</kbd> {{ t('databases.workspace.keyNext') }}</li>
+        </ul>
+      </div>
+
+      <template v-for="tab in tabs" :key="tab.id">
+        <div v-if="visited.has(tab.id)" v-show="tab.id === activeId" class="dbw-panel" role="tabpanel" :data-test="`dbw-panel-${tab.id}`">
+          <p v-if="!profileOf(tab.profileId)" class="empty-row" data-test="dbw-missing">{{ t('databases.workspace.missing') }}</p>
+          <p v-else-if="connOf(tab.profileId).status === 'error'" class="alert-error" role="alert">{{ connOf(tab.profileId).error }}</p>
+          <p v-else-if="connOf(tab.profileId).status !== 'ready'" class="text-dim">{{ t('common.loading') }}</p>
+          <template v-else>
+            <MysqlDataViewer v-if="tab.kind === 'data'" :ref="el => setViewer(tab.id, el)" :profile-id="tab.profileId" :engine="engineOf(tab.profileId)"
+              :schemas="overviewOf(tab.profileId).schemas?.items || []" :tables="overviewOf(tab.profileId).tables?.items || []"
+              :initial-schema="tab.schema" :initial-table="tab.table" locked @pending="count => setPending(tab.id, count)" />
+            <MysqlSqlEditor v-else-if="tab.kind === 'sql'" :profile-id="tab.profileId" :engine="engineOf(tab.profileId)" :draft-id="tab.id"
+              :schemas="overviewOf(tab.profileId).schemas?.items || []" :tables="overviewOf(tab.profileId).tables?.items || []"
+              :initial-schema="tab.schema || ''" :initial-text="tab.text || ''" />
+            <MysqlView v-else-if="tab.kind === 'health'" :profile-id="tab.profileId" active-service="health" />
+            <template v-else>
+              <p v-if="detailOf(tab).status === 'error'" class="alert-error" role="alert">{{ detailOf(tab).error }}</p>
+              <p v-else-if="detailOf(tab).status !== 'ready'" class="text-dim">{{ t('common.loading') }}</p>
+              <MysqlTableStructure v-else-if="tab.kind === 'structure'" :detail="detailOf(tab).detail" :schema="tab.schema" :table="tab.table" :info="tableInfo(tab)" />
+              <MysqlErDiagram v-else-if="tab.kind === 'diagram' && tab.id === activeId" :schema="erSchema(tab)" :tables="tablesOf(tab.profileId, tab.schema).map(table => table.name)" />
+            </template>
+          </template>
+        </div>
+      </template>
+    </section>
+
+    <!-- Context menu -->
+    <div v-if="menu" class="dbw-menu-backdrop" @click="menu = null" @contextmenu.prevent="menu = null">
+      <ul class="dbw-menu" role="menu" :style="{ top: `${menu.y}px`, left: `${menu.x}px` }" data-test="dbw-menu" @click.stop>
+        <li v-for="entry in menu.items" :key="entry.id" role="none">
+          <button type="button" role="menuitem" :data-test="`dbw-menu-${entry.id}`" @click="menu = null; entry.run()">
+            <i :data-lucide="entry.icon"></i> {{ entry.label }}
+          </button>
+        </li>
+      </ul>
+    </div>
+
+    <!-- Ctrl+P: a table in any open connection -->
+    <div v-if="finder.open" class="modal-overlay dbw-finder-overlay" data-test="dbw-finder" @click.self="finder.open = false">
+      <div class="modal-box dbw-finder" role="dialog" aria-modal="true" :aria-label="t('databases.workspace.findTitle')">
+        <input ref="finderInput" v-model="finder.query" class="ctrl-input" type="search" :placeholder="t('databases.workspace.findPlaceholder')" data-test="dbw-finder-input"
+          @keydown.down.prevent="moveFinder(1)" @keydown.up.prevent="moveFinder(-1)" @keydown.enter.prevent="pickFinder(finderItems[finder.active], $event.shiftKey)" @keydown.esc.prevent="finder.open = false" />
+        <ul class="dbw-finder-list" role="listbox">
+          <li v-for="(entry, index) in finderItems" :key="entry.key" role="option" :aria-selected="index === finder.active"
+            :class="{ active: index === finder.active }" :data-test="`dbw-find-${entry.key}`" @mouseenter="finder.active = index" @click="pickFinder(entry, $event.shiftKey)">
+            <template v-if="entry.load">
+              <i data-lucide="refresh-cw" class="dbw-ico"></i> <span>{{ t('databases.workspace.findLoad', { name: entry.name }) }}</span>
+            </template>
+            <template v-else>
+              <i :data-lucide="entry.type === 'view' ? 'eye' : 'table'" class="dbw-ico"></i>
+              <span class="dbw-name">{{ entry.table }}</span>
+              <small class="text-dim">{{ entry.schema }} · {{ entry.name }}</small>
+            </template>
+          </li>
+          <li v-if="!finderItems.length" class="text-dim dbw-none">{{ t('databases.workspace.noMatch') }}</li>
+        </ul>
+        <p class="dbw-finder-hint text-dim">{{ t('databases.workspace.findHint') }}</p>
+      </div>
+    </div>
+
+    <!-- A tab with pending changes asks before it closes -->
+    <div v-if="closing" class="modal-overlay" data-test="dbw-close-confirm" @click.self="closing = null">
+      <div class="modal-box dbw-confirm" role="alertdialog" aria-modal="true">
+        <div class="modal-header"><span>{{ t('databases.workspace.closeTitle') }}</span></div>
+        <div class="modal-body"><p>{{ t('databases.workspace.closeBody', { table: tabLabel(closing), n: pendingByTab[closing.id] }) }}</p></div>
+        <div class="modal-footer">
+          <button class="btn" type="button" data-test="dbw-close-cancel" @click="closing = null">{{ t('common.cancel') }}</button>
+          <button class="btn danger" type="button" data-test="dbw-close-discard" @click="closeTab(closing.id); closing = null">{{ t('databases.workspace.discard') }}</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { createIcons, icons } from 'lucide'
+import { useApi } from '../../composables/useApi'
+import { useI18n } from '../../composables/useI18n'
+import { useEnvStore } from '../../stores/useEnvStore'
+import MysqlDataViewer from './MysqlDataViewer.vue'
+import MysqlErDiagram from './MysqlErDiagram.vue'
+import MysqlSqlEditor from './MysqlSqlEditor.vue'
+import MysqlTableStructure from './MysqlTableStructure.vue'
+import MysqlView from './MysqlView.vue'
+
+// Databases workspace (#560): every connection in one tree, and what the person opens in tabs that
+// come back after a restart. It reads only what the other sections read: the overview and the
+// structure of a schema; rows go through the viewer and the SQL editor, desktop-only as before.
+const props = defineProps({
+  // The workspace is on screen: its shortcuts listen only then.
+  active: { type: Boolean, default: true },
+})
+const emit = defineEmits(['add-connection', 'edit-connection'])
+
+const { t } = useI18n()
+const { apiFetch } = useApi()
+const envStore = useEnvStore()
+
+const STORAGE_KEY = 'kua.dbWorkspace'
+const SYSTEM = new Set(['information_schema', 'performance_schema', 'mysql', 'sys', 'pg_catalog'])
+const ENGINE_SHORT = { mysql: 'MY', mariadb: 'MA', postgres: 'PG' }
+const ENGINE_LABELS = { mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL' }
+const KIND_ICONS = { data: 'table', structure: 'columns-3', sql: 'file-code', diagram: 'network', health: 'activity' }
+const KINDS = new Set(Object.keys(KIND_ICONS))
+
+const query = ref('')
+const tabs = ref([])
+const activeId = ref('')
+const expanded = reactive(new Set())
+const visited = reactive(new Set())
+const conns = reactive({}) // profileId → { status, overview, error }
+const details = reactive({}) // `${profileId}/${schema}` → { status, detail, error }
+const pendingByTab = reactive({})
+const viewers = {}
+const menu = ref(null)
+const closing = ref(null)
+const finder = reactive({ open: false, query: '', active: 0 })
+const finderInput = ref(null)
+
+const connections = computed(() => envStore.mysqlProfiles)
+const profileOf = id => connections.value.find(profile => profile.id === id) || null
+const connOf = id => conns[id] || { status: 'idle' }
+const overviewOf = id => conns[id]?.overview || {}
+const engineOf = id => overviewOf(id).server?.engine || 'mysql'
+const tablesOf = (id, schema) => (overviewOf(id).tables?.items || []).filter(table => table.schema === schema)
+const activeTab = computed(() => tabs.value.find(tab => tab.id === activeId.value) || null)
+const newQueryTarget = computed(() => activeTab.value?.profileId || (connections.value.length === 1 ? connections.value[0].id : ''))
+
+// ── The tree ─────────────────────────────────────────────────────────────────
+const needle = computed(() => query.value.trim().toLowerCase())
+const groupCount = computed(() => new Set(connections.value.map(profile => profile.category || '')).size)
+const tree = computed(() => {
+  const filter = needle.value
+  const byGroup = new Map()
+  for (const profile of connections.value) {
+    const conn = connOf(profile.id)
+    const overview = conn.overview
+    const nameHit = !filter || profile.name.toLowerCase().includes(filter)
+    const schemas = (overview?.schemas?.items || []).map(schema => {
+      const all = tablesOf(profile.id, schema.name)
+      const tables = filter && !nameHit ? all.filter(table => table.name.toLowerCase().includes(filter) || schema.name.toLowerCase() === filter) : all
+      const key = `${profile.id}/${schema.name}`
+      return { name: schema.name, system: SYSTEM.has(schema.name), tables, open: filter ? tables.length > 0 && !nameHit : expanded.has(key) }
+    }).filter(schema => !filter || nameHit || schema.tables.length)
+      .sort((a, b) => a.system - b.system || a.name.localeCompare(b.name))
+    if (filter && !nameHit && !schemas.length) continue
+    const item = {
+      profile, schemas, status: conn.status, error: conn.error || '',
+      engine: overview?.server?.engine || '', production: Boolean(overview?.policy?.production),
+      open: filter && !nameHit ? true : expanded.has(profile.id),
+    }
+    const group = profile.category || ''
+    if (!byGroup.has(group)) byGroup.set(group, [])
+    byGroup.get(group).push(item)
+  }
+  return [...byGroup.entries()]
+    .sort(([a], [b]) => (a === '') - (b === '') || a.localeCompare(b))
+    .map(([name, items]) => ({ name, connections: items.sort((x, y) => x.profile.name.localeCompare(y.profile.name)) }))
+})
+
+// The part of a table name the filter matched, in bold.
+function mark(name) {
+  const filter = needle.value
+  const at = filter ? name.toLowerCase().indexOf(filter) : -1
+  if (at < 0) return [{ text: name }]
+  return [{ text: name.slice(0, at) }, { text: name.slice(at, at + filter.length), hit: true }, { text: name.slice(at + filter.length) }].filter(part => part.text)
+}
+const compact = value => (value >= 1e6 ? `${(value / 1e6).toFixed(1)}M` : value >= 1e3 ? `${(value / 1e3).toFixed(1)}k` : String(value))
+const connTitle = item => [item.profile.name, ENGINE_LABELS[item.engine], overviewOf(item.profile.id).server?.version, item.error].filter(Boolean).join(' · ')
+const tableTitle = table => [table.name, table.type === 'view' ? t('databases.data.view') : '', table.estimatedRows != null ? t('mysql.rows', { count: table.estimatedRows.toLocaleString() }) : ''].filter(Boolean).join(' · ')
+const isActiveTable = (id, schema, table) => activeTab.value?.profileId === id && activeTab.value?.schema === schema && activeTab.value?.table === table
+
+async function loadConnection(id, refresh = false) {
+  if (!id || (!refresh && ['loading', 'ready'].includes(conns[id]?.status))) return
+  conns[id] = { ...(conns[id] || {}), status: 'loading', error: '' }
+  try {
+    const overview = await apiFetch(`/api/cloud/mysql/overview${refresh ? '?refresh=1' : ''}`, { headers: { 'X-Profile-Id': id } })
+    conns[id] = { status: 'ready', overview, error: '' }
+  } catch (e) {
+    conns[id] = { status: 'error', overview: null, error: e.message }
+  }
+}
+function toggle(key) {
+  if (expanded.has(key)) expanded.delete(key)
+  else expanded.add(key)
+}
+function toggleConnection(id) {
+  toggle(id)
+  if (expanded.has(id)) loadConnection(id)
+}
+function refreshConnection(id) {
+  for (const key of Object.keys(details)) if (key.startsWith(`${id}/`)) delete details[key]
+  loadConnection(id, true)
+}
+
+// ── The structure of a schema, for structure and diagram tabs ───────────────
+const detailKey = tab => `${tab.profileId}/${tab.schema}`
+const detailOf = tab => details[detailKey(tab)] || { status: 'idle' }
+async function loadDetail(tab) {
+  const key = detailKey(tab)
+  if (details[key] && details[key].status !== 'error') return
+  details[key] = { status: 'loading' }
+  try {
+    const detail = await apiFetch(`/api/cloud/mysql/schemas/${encodeURIComponent(tab.schema)}`, { headers: { 'X-Profile-Id': tab.profileId } })
+    details[key] = { status: 'ready', detail }
+  } catch (e) {
+    details[key] = { status: 'error', error: e.message }
+  }
+}
+const tableInfo = tab => tablesOf(tab.profileId, tab.schema).find(table => table.name === tab.table) || null
+function erSchema(tab) {
+  const detail = detailOf(tab).detail
+  return { schema: tab.schema, columns: detail.columns?.available ? detail.columns.items : [], foreignKeys: detail.foreignKeys?.available ? detail.foreignKeys.items : [] }
+}
+
+// ── Tabs ─────────────────────────────────────────────────────────────────────
+const tabKey = tab => (tab.kind === 'sql' ? tab.id : [tab.kind, tab.profileId, tab.schema || '', tab.table || ''].join(':'))
+let sequence = 0
+const newId = () => `q${Date.now().toString(36)}${(sequence++).toString(36)}`
+
+function openTab(spec) {
+  const wanted = { ...spec, id: spec.kind === 'sql' ? newId() : '' }
+  const existing = spec.kind === 'sql' ? null : tabs.value.find(tab => tabKey(tab) === tabKey(wanted))
+  if (existing) return activate(existing.id)
+  wanted.id = wanted.id || tabKey(wanted)
+  const at = tabs.value.findIndex(tab => tab.id === activeId.value)
+  tabs.value.splice(at < 0 ? tabs.value.length : at + 1, 0, wanted)
+  activate(wanted.id)
+}
+function activate(id) {
+  const tab = tabs.value.find(item => item.id === id)
+  if (!tab) return
+  activeId.value = id
+  visited.add(id)
+  loadConnection(tab.profileId)
+  if (tab.kind === 'structure' || tab.kind === 'diagram') loadDetail(tab)
+}
+function newQuery(profileId, schema = '', text = '') {
+  if (!profileId) return
+  const count = tabs.value.filter(tab => tab.kind === 'sql' && tab.profileId === profileId).length
+  openTab({ kind: 'sql', profileId, schema, text, number: count + 1 })
+}
+function requestClose(tab) {
+  if (pendingByTab[tab.id]) closing.value = tab
+  else closeTab(tab.id)
+}
+function closeTab(id) {
+  const index = tabs.value.findIndex(tab => tab.id === id)
+  if (index < 0) return
+  const [tab] = tabs.value.splice(index, 1)
+  visited.delete(id)
+  delete pendingByTab[id]
+  delete viewers[id]
+  // A closed query leaves no draft behind; the history of the connection stays.
+  // The editor saves its draft as it unmounts, so the draft goes after that.
+  if (tab.kind === 'sql') nextTick(() => { try { localStorage.removeItem(`kua.sqlEditor.draft.${tab.profileId}.${tab.id}`) } catch { /* local only */ } })
+  if (activeId.value === id) {
+    const next = tabs.value[Math.min(index, tabs.value.length - 1)]
+    activeId.value = ''
+    if (next) activate(next.id)
+  }
+}
+function cycleTab(step) {
+  if (tabs.value.length < 2) return
+  const index = tabs.value.findIndex(tab => tab.id === activeId.value)
+  activate(tabs.value[(index + step + tabs.value.length) % tabs.value.length].id)
+}
+const setViewer = (id, el) => { if (el) viewers[id] = el }
+function setPending(id, count) {
+  if (count) pendingByTab[id] = count
+  else delete pendingByTab[id]
+}
+function tabLabel(tab) {
+  if (tab.kind === 'sql') return t('databases.workspace.queryTab', { n: tab.number || 1 })
+  if (tab.kind === 'health') return t('databases.workspace.healthTab', { name: profileOf(tab.profileId)?.name || '' })
+  if (tab.kind === 'diagram') return t('databases.workspace.diagramTab', { schema: tab.schema })
+  if (tab.kind === 'structure') return t('databases.workspace.structureTab', { table: tab.table })
+  return tab.table
+}
+const tabTitle = tab => [profileOf(tab.profileId)?.name || t('databases.workspace.missing'), tab.schema && tab.table ? `${tab.schema}.${tab.table}` : tab.schema].filter(Boolean).join(' · ')
+function scrollTabs(event) { if (event.deltaY) event.currentTarget.scrollLeft += event.deltaY }
+
+// ── Context menus ────────────────────────────────────────────────────────────
+function openMenu(event, items) {
+  const x = Math.min(event.clientX, window.innerWidth - 220)
+  const y = Math.min(event.clientY, window.innerHeight - items.length * 30 - 16)
+  menu.value = { x, y, items }
+}
+const copy = text => navigator.clipboard?.writeText(text).catch(() => {})
+const quote = (id, name) => (engineOf(id) === 'postgres' ? `"${name.replace(/"/g, '""')}"` : `\`${name.replace(/`/g, '``')}\``)
+function tableMenu(event, id, schema, table) {
+  openMenu(event, [
+    { id: 'data', icon: 'table', label: t('databases.workspace.openData'), run: () => openTab({ kind: 'data', profileId: id, schema, table }) },
+    { id: 'structure', icon: 'columns-3', label: t('databases.workspace.openStructure'), run: () => openTab({ kind: 'structure', profileId: id, schema, table }) },
+    { id: 'query', icon: 'file-code', label: t('databases.workspace.queryTable'), run: () => newQuery(id, schema, `SELECT *\nFROM ${quote(id, table)}\nLIMIT 100;`) },
+    { id: 'copy', icon: 'copy', label: t('databases.workspace.copyName'), run: () => copy(`${schema}.${table}`) },
+  ])
+}
+function schemaMenu(event, id, schema) {
+  openMenu(event, [
+    { id: 'query', icon: 'file-code', label: t('databases.workspace.newQuery'), run: () => newQuery(id, schema) },
+    { id: 'diagram', icon: 'network', label: t('databases.workspace.openDiagram'), run: () => openTab({ kind: 'diagram', profileId: id, schema }) },
+    { id: 'copy', icon: 'copy', label: t('databases.workspace.copyName'), run: () => copy(schema) },
+  ])
+}
+function connectionMenu(event, id) {
+  openMenu(event, [
+    { id: 'query', icon: 'file-code', label: t('databases.workspace.newQuery'), run: () => newQuery(id) },
+    { id: 'health', icon: 'activity', label: t('databases.workspace.openHealth'), run: () => openTab({ kind: 'health', profileId: id }) },
+    { id: 'refresh', icon: 'refresh-cw', label: t('mysql.refresh'), run: () => refreshConnection(id) },
+    { id: 'edit', icon: 'pencil', label: t('databases.editConnection'), run: () => emit('edit-connection', id) },
+  ])
+}
+
+// ── Ctrl+P ───────────────────────────────────────────────────────────────────
+const finderItems = computed(() => {
+  const filter = finder.query.trim().toLowerCase()
+  const found = []
+  const idle = []
+  for (const profile of connections.value) {
+    const conn = connOf(profile.id)
+    if (conn.status !== 'ready') { idle.push(profile); continue }
+    for (const table of conn.overview.tables?.items || []) {
+      const name = table.name.toLowerCase()
+      const full = `${table.schema}.${table.name}`.toLowerCase()
+      const rank = !filter ? 2 : name.startsWith(filter) ? 0 : name.includes(filter) ? 1 : full.includes(filter) ? 2 : -1
+      if (rank >= 0) found.push({ key: `${profile.id}:${table.schema}.${table.name}`, profileId: profile.id, name: profile.name, schema: table.schema, table: table.name, type: table.type, rank, system: SYSTEM.has(table.schema) })
+    }
+  }
+  found.sort((a, b) => a.rank - b.rank || a.system - b.system || a.table.localeCompare(b.table))
+  const loaders = idle.filter(profile => !filter || profile.name.toLowerCase().includes(filter) || found.length < 5)
+    .map(profile => ({ key: `load:${profile.id}`, load: true, profileId: profile.id, name: profile.name }))
+  return [...found.slice(0, 50), ...loaders]
+})
+function openFinder() {
+  finder.open = true
+  finder.query = ''
+  finder.active = 0
+  nextTick(() => { finderInput.value?.focus(); createIcons({ icons }) })
+}
+function moveFinder(step) {
+  const count = finderItems.value.length
+  if (count) finder.active = (finder.active + step + count) % count
+}
+function pickFinder(entry, structure = false) {
+  if (!entry) return
+  if (entry.load) { loadConnection(entry.profileId); return }
+  finder.open = false
+  expanded.add(entry.profileId)
+  openTab({ kind: structure ? 'structure' : 'data', profileId: entry.profileId, schema: entry.schema, table: entry.table })
+}
+watch(() => finder.query, () => { finder.active = 0 })
+
+// ── Shortcuts ────────────────────────────────────────────────────────────────
+function onKeydown(event) {
+  if (!props.active) return
+  const mod = event.ctrlKey || event.metaKey
+  if (event.key === 'Escape' && menu.value) { menu.value = null; return }
+  if (!mod) return
+  const key = event.key.toLowerCase()
+  if (key === 'p' && !event.shiftKey) { event.preventDefault(); openFinder(); return }
+  if (key === 'w' && activeTab.value) { event.preventDefault(); requestClose(activeTab.value); return }
+  if (key === 'tab') { event.preventDefault(); cycleTab(event.shiftKey ? -1 : 1); return }
+  if (key === 's') {
+    // The grid handles its own Ctrl+S when it has the focus.
+    if (event.defaultPrevented) return
+    event.preventDefault()
+    if (activeTab.value?.kind === 'data') viewers[activeTab.value.id]?.save()
+  }
+}
+
+// ── Kept on this computer ────────────────────────────────────────────────────
+function restore() {
+  let saved = null
+  try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null') } catch { saved = null }
+  if (!saved || !Array.isArray(saved.tabs)) return
+  tabs.value = saved.tabs.filter(tab => tab && KINDS.has(tab.kind) && typeof tab.id === 'string' && typeof tab.profileId === 'string')
+    .map(({ id, kind, profileId, schema, table, number }) => ({ id, kind, profileId, schema: schema || '', table: table || '', number }))
+  for (const key of Array.isArray(saved.expanded) ? saved.expanded : []) if (typeof key === 'string') expanded.add(key)
+  const active = tabs.value.find(tab => tab.id === saved.active) || tabs.value[0]
+  if (active) activate(active.id)
+  for (const key of expanded) if (!key.includes('/')) loadConnection(key)
+}
+function persist() {
+  const state = { tabs: tabs.value.map(({ id, kind, profileId, schema, table, number }) => ({ id, kind, profileId, schema, table, number })), active: activeId.value, expanded: [...expanded] }
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)) } catch { /* this computer's convenience only */ }
+}
+watch([tabs, activeId, () => expanded.size], persist, { deep: true })
+watch(() => props.active, on => { if (on && activeTab.value) loadConnection(activeTab.value.profileId) })
+
+onMounted(() => {
+  restore()
+  window.addEventListener('keydown', onKeydown)
+  nextTick(() => createIcons({ icons }))
+})
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+watch([tree, tabs, activeId, menu, () => finder.open, finderItems, closing, () => Object.keys(pendingByTab).length], () => nextTick(() => createIcons({ icons })), { deep: true })
+</script>
+
+<style scoped>
+.dbw { display: grid; grid-template-columns: auto 1fr; gap: 0; min-height: calc(100vh - 150px); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; font-variant-ligatures: none; }
+.dbw-tree { width: 280px; min-width: 200px; max-width: 520px; resize: horizontal; overflow: hidden; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--bg-panel); }
+.dbw-tree-head { display: flex; gap: 6px; padding: 8px; border-bottom: 1px solid var(--border); }
+.dbw-search { flex: 1; min-width: 0; font-size: 12px; }
+.dbw-tree-body { flex: 1; overflow: auto; padding: 4px 0 8px; }
+.dbw-group-name { padding: 8px 10px 2px; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-dim); }
+.dbw-row { width: 100%; display: flex; align-items: center; gap: 5px; background: none; border: 0; color: inherit; cursor: pointer; text-align: left; padding: 3px 8px; font-size: 12.5px; line-height: 18px; white-space: nowrap; }
+.dbw-row:hover { background: var(--bg-hover); }
+.dbw-row.active { background: var(--bg-sel); color: #fff; }
+.dbw-row:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.dbw-row-schema { padding-left: 22px; }
+.dbw-row-schema.system { opacity: .65; }
+.dbw-row-table { padding-left: 52px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
+.dbw-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dbw-name :deep(b) { color: var(--accent); }
+.dbw-row.active .dbw-name :deep(b) { color: inherit; text-decoration: underline; }
+.dbw-count { color: var(--text-dim); font-size: 10.5px; }
+.dbw-row.active .dbw-count { color: inherit; opacity: .8; }
+.dbw-chev, .dbw-ico { width: 13px; height: 13px; flex: none; }
+:deep(svg.dbw-chev), :deep(svg.dbw-ico) { width: 13px; height: 13px; flex: none; }
+.dbw-engine { font-size: 9px; font-weight: 700; padding: 1px 4px; border-radius: 3px; background: var(--border); color: var(--text); flex: none; }
+.dbw-engine.eng-mysql { background: #00758f; color: #fff; }
+.dbw-engine.eng-mariadb { background: #a0522d; color: #fff; }
+.dbw-engine.eng-postgres { background: #336791; color: #fff; }
+.dbw-prod { font-size: 9px; font-weight: 700; padding: 0 4px; border-radius: 3px; border: 1px solid #e5484d; color: #e5484d; }
+.dbw-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: transparent; border: 1px solid var(--text-dim); }
+.dbw-dot.st-ready { background: #3fb950; border-color: #3fb950; }
+.dbw-dot.st-loading { border-color: var(--accent); animation: dbw-pulse 1s infinite alternate; }
+.dbw-dot.st-error { background: #e5484d; border-color: #e5484d; }
+@keyframes dbw-pulse { to { opacity: .3; } }
+.dbw-note { margin: 2px 0; padding: 0 10px 0 40px; font-size: 11.5px; }
+.dbw-error { color: #e5484d; white-space: normal; }
+.dbw-none { padding: 8px 10px; font-size: 12px; }
+.dbw-keys { margin: 0; padding: 6px 10px; border-top: 1px solid var(--border); font-size: 10.5px; }
+.dbw-main { display: flex; flex-direction: column; min-width: 0; }
+.dbw-tabs { display: flex; align-items: stretch; overflow-x: auto; overflow-y: hidden; border-bottom: 1px solid var(--border); background: var(--bg-panel); scrollbar-width: thin; }
+.dbw-tab { display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 10px; border-right: 1px solid var(--border); cursor: pointer; font-size: 12px; white-space: nowrap; color: var(--text-dim); max-width: 220px; border-top: 2px solid transparent; }
+.dbw-tab:hover { color: var(--text); }
+.dbw-tab.active { background: var(--bg); color: var(--text); border-top-color: var(--accent); }
+.dbw-tab-label { overflow: hidden; text-overflow: ellipsis; }
+.dbw-dirty { color: var(--accent); font-size: 10px; }
+.dbw-tab-close { background: none; border: 0; color: inherit; cursor: pointer; font-size: 10px; padding: 1px 3px; border-radius: 3px; opacity: .6; }
+.dbw-tab-close:hover { opacity: 1; background: var(--bg-hover); }
+.dbw-newtab { align-self: center; margin: 0 4px; }
+.dbw-panel { flex: 1; min-height: 0; overflow: auto; padding: 12px; }
+.dbw-welcome { margin: auto; text-align: center; color: var(--text-dim); display: grid; gap: 8px; justify-items: center; padding: 40px; }
+.dbw-welcome :deep(svg) { width: 32px; height: 32px; }
+.dbw-shortcuts { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; font-size: 12px; text-align: left; }
+kbd { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; padding: 0 4px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 3px; background: var(--bg-panel); }
+.dbw-menu-backdrop { position: fixed; inset: 0; z-index: 1000; }
+.dbw-menu { position: fixed; list-style: none; margin: 0; padding: 4px; min-width: 200px; background: var(--bg-modal); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
+.dbw-menu button { width: 100%; display: flex; align-items: center; gap: 8px; background: none; border: 0; color: inherit; text-align: left; padding: 5px 8px; border-radius: 4px; cursor: pointer; font-size: 12.5px; }
+.dbw-menu button:hover { background: var(--bg-hover); }
+.dbw-menu :deep(svg) { width: 14px; height: 14px; }
+.dbw-finder-overlay { align-items: flex-start; padding-top: 12vh; }
+.dbw-finder { width: min(560px, 92vw); padding: 8px; display: grid; gap: 6px; }
+.dbw-finder-list { list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow: auto; }
+.dbw-finder-list li { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 4px; cursor: pointer; font-size: 12.5px; }
+.dbw-finder-list li.active { background: var(--bg-sel); color: #fff; }
+.dbw-finder-list li.active small { color: inherit; opacity: .8; }
+.dbw-finder-list .dbw-name { font-family: var(--font-mono, ui-monospace, monospace); flex: none; }
+.dbw-finder-hint { margin: 0; font-size: 11px; }
+.dbw-confirm { width: min(440px, 92vw); }
+</style>
