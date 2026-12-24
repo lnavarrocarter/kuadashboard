@@ -8132,6 +8132,8 @@ export default {
   "databases.sql.write.undo": "Undo",
   "databases.sql.write.undone": "Undone",
   "databases.sql.write.noUndo": "No undo for this change",
+  "databases.plan.limited": "On the Free plan, agents work at level 1 (structure and health). Level {level} stays saved and applies with Pro or Team.",
+  "account.agentsDatabaseLevel1": "Databases, level 1",
   "databases.sql.section": "SQL",
   "databases.sql.run": "Run",
   "databases.sql.running": "Running…",

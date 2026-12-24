@@ -714,3 +714,28 @@ test('SQL editor writes (#560): reviewed by rows, applied at the reviewed count,
     assert.deepEqual([stored[1].email, stored[2].email], ['ana@example.com', 'ana@example.com']);
   } finally { await subject.close(); }
 });
+
+test('plans (#558): on Free an agent lists connections with the level-1 limit, and reading rows says it needs Pro', async () => {
+  const { createAgentPlanGuard } = require('../lib/agentPlanGuard');
+  const { PLANS } = require('../lib/plans');
+  const listed = [{ id: 'p1', name: 'Shop', engine: 'mysql', policy: { level: 2, id: 'read', production: false, writeApproval: 'kua-ui' } }];
+  const app = express();
+  app.use(express.json());
+  app.use('/api', createAgentPlanGuard({ plan: () => PLANS.free }));
+  app.use('/api/cloud/mysql', createMysqlRouter({ audit: null, listConnections: async () => listed, resolveProfile: async id => profileOf({ id }) }));
+  const server = await new Promise(resolve => { const instance = app.listen(0, () => resolve(instance)); });
+  const base = `http://127.0.0.1:${server.address().port}/api/cloud/mysql`;
+  try {
+    const agent = await (await fetch(`${base}/connections`, { headers: { 'X-KUA-Actor': 'mcp' } })).json();
+    assert.equal(agent.agentLevelLimit, 1);
+    assert.equal(agent.connections[0].policy.level, 2, 'the stored level is kept');
+    assert.match(agent.note, /Free/);
+    const person = await (await fetch(`${base}/connections`)).json();
+    assert.equal(person.agentLevelLimit, undefined);
+
+    const rows = await fetch(`${base}/query`, { method: 'POST', headers: { 'X-KUA-Actor': 'mcp', 'X-Profile-Id': 'p1', 'Content-Type': 'application/json' }, body: JSON.stringify({ sql: 'SELECT 1' }) });
+    assert.equal(rows.status, 403);
+    const body = await rows.json();
+    assert.deepEqual([body.code, body.required], ['PLAN_REQUIRED', 'pro']);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});

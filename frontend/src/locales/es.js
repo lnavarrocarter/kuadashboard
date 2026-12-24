@@ -8131,6 +8131,8 @@ export default {
   "databases.sql.write.undo": "Deshacer",
   "databases.sql.write.undone": "Deshecho",
   "databases.sql.write.noUndo": "Este cambio no se puede deshacer",
+  "databases.plan.limited": "En el plan Free, los agentes trabajan en nivel 1 (estructura y salud). El nivel {level} queda guardado y se aplica con Pro o Team.",
+  "account.agentsDatabaseLevel1": "Databases, nivel 1",
   "databases.sql.section": "SQL",
   "databases.sql.run": "Ejecutar",
   "databases.sql.running": "Ejecutando…",

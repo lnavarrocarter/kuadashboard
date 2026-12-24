@@ -188,8 +188,9 @@
               <label class="field-label db-grow">
                 <span class="db-label">{{ t('mysql.policy.title') }}</span>
                 <select v-model="form.level" class="ctrl-select" data-test="db-level">
-                  <option v-for="level in ['0', '1', '2', '3']" :key="level" :value="level" :disabled="form.engine === 'postgres' && level > '1'">{{ level }} · {{ t(`mysql.policy.level.${level}`) }}</option>
+                  <option v-for="level in ['0', '1', '2', '3']" :key="level" :value="level" :disabled="(form.engine === 'postgres' && level > '1') || (levelLocked(level) && savedLevel !== level)">{{ level }} · {{ t(`mysql.policy.level.${level}`) }}{{ levelLocked(level) ? ' · Pro' : '' }}</option>
                 </select>
+                <small v-if="levelLocked(form.level)" class="text-dim" data-test="db-level-plan">{{ t('databases.plan.limited', { level: form.level }) }}</small>
                 <small v-if="form.engine === 'postgres'" class="text-dim" data-test="db-postgres-levels">{{ t('databases.postgres.levelsSoon') }}</small>
               </label>
             </div>
@@ -268,6 +269,7 @@ import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
 import { useEnvStore } from '../../stores/useEnvStore'
 import { buildConnectionString, parseConnectionString } from '../../utils/connectionString'
+import { usePlan } from '../../composables/usePlan'
 
 const props = defineProps({
   show: { type: Boolean, default: false },
@@ -291,6 +293,10 @@ const ENGINES = [
   { id: 'firestore', label: 'Firestore', icon: 'flame', ready: false, issue: 550 },
 ]
 const MYSQL_FAMILY = new Set(['mysql', 'mariadb'])
+// Plans (#558): Free keeps agents at level 1; 2 and 3 show as Pro. A level already saved stays selectable.
+const { plan } = usePlan()
+const levelLocked = level => level > '1' && plan.value?.features?.agents === false
+const savedLevel = ref('')
 const READY_ENGINES = new Set(ENGINES.filter(engine => engine.ready).map(engine => engine.id))
 // An edited connection keeps its family: MySQL and MariaDB share settings, PostgreSQL has its own.
 const familyOf = id => (MYSQL_FAMILY.has(id) ? 'mysql' : id)
@@ -434,6 +440,7 @@ async function save(connect) {
 
 async function load() {
   Object.assign(form, blank())
+  savedLevel.value = ''
   Object.assign(stored, NO_SECRETS())
   original = {}
   activeTab.value = 'main'
@@ -465,6 +472,7 @@ async function load() {
       sshAuth: data.stored?.DB_SSH_PRIVATE_KEY ? 'key' : 'password',
       proxyHost: settings.DB_PROXY_HOST || '', proxyPort: settings.DB_PROXY_PORT || '', proxyUser: settings.DB_PROXY_USER || '',
     })
+    savedLevel.value = form.level
     // What the form shows for a key that was never stored counts as unchanged.
     for (const [key, value] of Object.entries({ MYSQL_TLS: form.tls, MYSQL_ENVIRONMENT: form.environment, MYSQL_AI_LEVEL: form.level, MYSQL_ALLOW_DDL: form.allowDdl ? 'true' : 'false', DB_ENGINE: form.engine, DB_TRANSPORT: form.transport })) {
       if (original[key] === undefined) original[key] = value

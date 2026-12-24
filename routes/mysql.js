@@ -267,8 +267,15 @@ function createMysqlRouter({
     }
   });
 
-  router.get('/connections', async (_req, res) => {
-    try { res.json({ connections: await listConnections() }); } catch (error) { fail(res, error); }
+  router.get('/connections', async (req, res) => {
+    try {
+      const connections = await listConnections();
+      // An agent on Free works at level 1 whatever a connection allows (lib/agentPlanGuard.js, #558).
+      if (req.agentLevelLimit) {
+        return res.json({ connections, agentLevelLimit: req.agentLevelLimit, note: 'The KUA plan is Free: agents work at level 1 (structure and health) on every connection. Levels 2 and 3 need the Pro or Team plan.' });
+      }
+      res.json({ connections });
+    } catch (error) { fail(res, error); }
   });
 
   // Reads of rows and plans run with an sql_mode the statement checker reads the same way as the
