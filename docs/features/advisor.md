@@ -80,6 +80,20 @@ The read user needs the grants of level 1 (`PROCESS`, `SELECT` on `performance_s
 
 Each finding can carry the statements that would fix it, such as `ALTER TABLE … DROP INDEX`, `OPTIMIZE TABLE` or `SET PERSIST`. KUA does not run them. Review them first: an index can serve a query the advisor has not seen, and a server setting affects every database on that server. AI agents read the same findings with `database_advisor` and the load with `database_workload` (level 1), only for the schemas the connection lets them use.
 
+## PostgreSQL advisor
+
+For a PostgreSQL connection, **Databases → Advisor** runs its own checks on the database's catalogs and statistics. The read user only needs `pg_monitor`. To see how far a sequence has gone, it also needs `USAGE` or `SELECT` on that sequence.
+
+| Category | Checks |
+| --- | --- |
+| Indexes | Redundant B-tree indexes, invalid indexes left by a failed `CREATE INDEX CONCURRENTLY`, indexes without a scan in at least a week of statistics (never primary, unique or constraint ones) |
+| Tables | Tables without a primary key, many dead rows that `VACUUM` has not reclaimed, sequences near their maximum or the maximum of the column they feed |
+| Configuration | Autovacuum off (on the server or a table), connections near `max_connections`, slow statements not logged, `pg_stat_statements` missing, `fsync`, `synchronous_commit` or `full_page_writes` off in production, cache hit rate below 99%, statements that spill to temporary files |
+| Queries | Large tables read by sequential scans more than by an index, statements that take a fifth of the time or more, deadlocks |
+| Availability | Transaction IDs near wraparound, server restarts |
+
+**Record workload** works the same as for MySQL. It samples the database's counters (transactions, blocks, temporary files, deadlocks), its active sessions and, when `pg_stat_statements` is installed, the statements that extension normalizes (constants replaced by `$1`, `$2`…). Utility statements, which could carry values, are left out. Suggestions such as `DROP INDEX CONCURRENTLY`, `VACUUM (ANALYZE)` or `ALTER SYSTEM SET` are for you to review; KUA does not run them.
+
 ## Scheduled analysis
 
 Below the findings, **Scheduled analysis** makes KUA analyse that scope on its own, so the history and the posture alerts keep moving while nobody has the overview open: every 6, 12 or 24 hours on Pro, and also every hour on Team. A scheduled run calls the same route as the overview, so its results match an interactive scan.

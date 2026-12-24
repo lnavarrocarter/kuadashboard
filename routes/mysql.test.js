@@ -435,6 +435,10 @@ test('PostgreSQL connections (#546): their own reads, and MySQL-only features re
       schema: async (session, name) => { calls.push(`pg schema ${name}`); return { schema: name, columns: { available: true, items: [] }, indexes: { available: true, items: [] }, foreignKeys: { available: true, items: [] } }; },
       health: async () => { calls.push('pg health'); return { server: { engine: 'postgres' }, status: { available: true } }; },
     },
+    postgresAdvisor: {
+      facts: async session => { calls.push(`pg advisor facts ${session}`); return { server: { engine: 'postgres', version: '17.2' }, settings: { log_min_duration_statement: '-1' }, database: {}, indexes: { available: true, value: [] }, tables: { available: true, value: [] }, sequences: { available: true, value: [] }, statements: { available: true, value: true } }; },
+      evaluate: require('../lib/postgres/advisor').evaluatePostgresAdvisor,
+    },
     changes: { preview: async () => { throw new Error('never reached'); }, list: () => [] },
   });
   try {
@@ -452,12 +456,15 @@ test('PostgreSQL connections (#546): their own reads, and MySQL-only features re
       assert.equal(refused.body.code, 'unsupported_engine', path);
       assert.match(refused.body.error, /not available for PostgreSQL connections yet/);
     }
+    // The advisor reads PostgreSQL's own facts and checks (#546 stage 2).
     const advisor = await subject.request('/advisor', { 'X-Profile-Id': 'pg' });
-    assert.deepEqual([advisor.status, advisor.body.code], [400, 'unsupported_engine']);
+    assert.equal(advisor.status, 200);
+    assert.deepEqual(advisor.body.findings.map(item => item.id), ['pg_slow_log_off']);
+    assert.ok(calls.includes('pg advisor facts postgres'));
   } finally { await subject.close(); }
 });
 
-test('PostgreSQL profiles: engine from DB_ENGINE, and the workload sampler skips them', async () => {
+test('PostgreSQL profiles: engine from DB_ENGINE, and the workload sampler records them too (#546)', async () => {
   const keysById = {
     pg: { DB_ENGINE: 'postgres', MYSQL_HOST: 'db', MYSQL_USER: 'u', MYSQL_WORKLOAD: 'on' },
     my: { DB_ENGINE: 'mariadb', MYSQL_HOST: 'db', MYSQL_USER: 'u', MYSQL_WORKLOAD: 'on' },
@@ -465,7 +472,7 @@ test('PostgreSQL profiles: engine from DB_ENGINE, and the workload sampler skips
   const store = { getRawKeys: async id => keysById[id], listProfiles: async () => [{ id: 'pg', provider: 'mysql' }, { id: 'my', provider: 'mysql' }] };
   assert.equal((await resolveMysqlProfile('pg', store)).engine, 'postgres');
   assert.equal((await resolveMysqlProfile('my', store)).engine, 'mysql');
-  assert.deepEqual(await listWorkloadTargets(store), ['my']);
+  assert.deepEqual(await listWorkloadTargets(store), ['pg', 'my']);
   assert.deepEqual((await listMysqlConnections(store)).map(connection => connection.engine), ['postgres', 'mysql']);
 });
 

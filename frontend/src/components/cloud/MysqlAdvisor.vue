@@ -24,11 +24,11 @@
     <p v-if="loading && !report" class="text-dim">{{ t('mysql.advisor.loading') }}</p>
 
     <section v-if="workload?.enough" class="my-load" data-test="mysql-advisor-load">
-      <div class="my-stat"><span class="text-dim">{{ t('mysql.advisor.qps') }}</span><strong>{{ workload.rates.qps }}</strong></div>
+      <div class="my-stat"><span class="text-dim">{{ t(isPostgres ? 'databases.postgres.tps' : 'mysql.advisor.qps') }}</span><strong>{{ workload.rates.qps }}</strong></div>
       <div class="my-stat"><span class="text-dim">{{ t('mysql.advisor.peakConnections') }}</span><strong>{{ workload.peak.threadsConnected }}</strong></div>
-      <div class="my-stat"><span class="text-dim">{{ t('mysql.advisor.peakRunning') }}</span><strong>{{ workload.peak.threadsRunning }}</strong></div>
+      <div class="my-stat"><span class="text-dim">{{ t(isPostgres ? 'databases.postgres.peakActive' : 'mysql.advisor.peakRunning') }}</span><strong>{{ workload.peak.threadsRunning }}</strong></div>
       <div v-if="workload.restarts" class="my-stat my-warn"><span class="text-dim">{{ t('mysql.advisor.restarts') }}</span><strong>{{ workload.restarts }}</strong></div>
-      <svg v-if="sparkline" class="my-spark" viewBox="0 0 200 40" preserveAspectRatio="none" role="img" :aria-label="t('mysql.advisor.qpsOverTime')">
+      <svg v-if="sparkline" class="my-spark" viewBox="0 0 200 40" preserveAspectRatio="none" role="img" :aria-label="t(isPostgres ? 'databases.postgres.tpsOverTime' : 'mysql.advisor.qpsOverTime')">
         <polyline :points="sparkline" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" />
       </svg>
     </section>
@@ -68,18 +68,18 @@
       <table class="cloud-table" data-test="mysql-advisor-digests">
         <thead><tr>
           <th>{{ t('mysql.advisor.field.text') }}</th><th>{{ t('mysql.advisor.field.calls') }}</th><th>{{ t('mysql.advisor.field.avgMs') }}</th>
-          <th>{{ t('mysql.advisor.field.share') }}</th><th>{{ t('mysql.advisor.field.examinedPerSent') }}</th><th>{{ t('mysql.advisor.field.noIndexCalls') }}</th>
+          <th>{{ t('mysql.advisor.field.share') }}</th><th>{{ t(isPostgres ? 'databases.postgres.blocksPerRow' : 'mysql.advisor.field.examinedPerSent') }}</th><th v-if="!isPostgres">{{ t('mysql.advisor.field.noIndexCalls') }}</th>
         </tr></thead>
         <tbody>
           <tr v-for="digest in workload.digests.slice(0, 15)" :key="`${digest.schema}:${digest.digest}`">
             <td class="mono-xs my-text" :title="digest.text">{{ digest.schema ? `${digest.schema} · ` : '' }}{{ digest.text }}</td>
             <td>{{ digest.calls }}</td><td>{{ digest.avgMs }}</td><td>{{ percent(digest.share) }}</td>
-            <td :class="{ 'my-warn': digest.examinedPerSent >= 100 }">{{ digest.examinedPerSent }}</td>
-            <td :class="{ 'my-warn': digest.noIndexCalls > 0 }">{{ digest.noIndexCalls }}</td>
+            <td :class="{ 'my-warn': !isPostgres && digest.examinedPerSent >= 100 }">{{ digest.examinedPerSent }}</td>
+            <td v-if="!isPostgres" :class="{ 'my-warn': digest.noIndexCalls > 0 }">{{ digest.noIndexCalls }}</td>
           </tr>
         </tbody>
       </table>
-      <p class="text-dim my-hint">{{ t('mysql.advisor.digestHint') }}</p>
+      <p class="text-dim my-hint">{{ t(isPostgres ? 'databases.postgres.digestHint' : 'mysql.advisor.digestHint') }}</p>
     </section>
   </div>
 </template>
@@ -92,7 +92,7 @@ import { useEnvStore } from '../../stores/useEnvStore'
 
 // The MySQL advisor (#541): deterministic findings on the structure and on the workload KUA
 // records while it is open, for this connection only when the person turns recording on.
-const props = defineProps({ profileId: { type: String, default: '' } })
+const props = defineProps({ profileId: { type: String, default: '' }, engine: { type: String, default: 'mysql' } })
 
 const { t } = useI18n()
 const { apiFetch } = useApi()
@@ -109,6 +109,8 @@ const saving = ref(false)
 const error = ref('')
 
 const recording = computed(() => Boolean(report.value?.recording))
+// PostgreSQL (#546) counts transactions and blocks, not queries and examined rows.
+const isPostgres = computed(() => props.engine === 'postgres' || report.value?.server?.engine === 'postgres')
 const coverage = computed(() => report.value?.coverage || { samples: 0, since: null })
 const lastError = computed(() => report.value?.lastError || null)
 const headers = () => ({ headers: { 'X-Profile-Id': props.profileId } })
@@ -133,7 +135,7 @@ function columnsOf(item) {
 function cell(value, column) {
   if (value == null) return '—'
   if (Array.isArray(value)) return value.join(', ')
-  if (/^(share|used)$/.test(column)) return percent(value)
+  if (/^(share|used|deadShare)$/.test(column)) return percent(value)
   return value
 }
 

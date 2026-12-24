@@ -178,13 +178,13 @@
         </template>
       </div>
 
-      <!-- The advisor and agents' changes are MySQL/MariaDB only for now (#546). -->
-      <div v-if="isPostgres && (activeService === 'advisor' || activeService === 'changes')" class="tab-panel" data-test="mysql-postgres-soon">
-        <p class="gcloud-info-box">{{ t(activeService === 'advisor' ? 'databases.postgres.advisorSoon' : 'databases.postgres.changesSoon') }}</p>
+      <!-- Agents' changes are MySQL/MariaDB only for now (#546). -->
+      <div v-if="isPostgres && activeService === 'changes'" class="tab-panel" data-test="mysql-postgres-soon">
+        <p class="gcloud-info-box">{{ t('databases.postgres.changesSoon') }}</p>
       </div>
       <template v-else>
         <div v-if="activeService === 'advisor'" class="tab-panel" data-test="mysql-advisor-panel">
-          <MysqlAdvisor :profile-id="profileId" />
+          <MysqlAdvisor :profile-id="profileId" :engine="isPostgres ? 'postgres' : (overview?.server?.engine || 'mysql')" />
         </div>
 
         <div v-if="activeService === 'changes'" class="tab-panel" data-test="mysql-changes-panel">

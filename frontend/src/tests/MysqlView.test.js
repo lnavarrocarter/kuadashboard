@@ -144,7 +144,7 @@ describe('MysqlView (#532)', () => {
     expect(wrapper.get('[data-test="mysql-error"]').text()).toContain('User or password refused')
   })
 
-  it('PostgreSQL (#546): names the engine, shows deadlocks, and explains that the advisor and requests come later', async () => {
+  it('PostgreSQL (#546): names the engine, shows deadlocks and its advisor, and explains that requests come later', async () => {
     const pgOverview = { ...OVERVIEW, server: { version: '17.2', engine: 'postgres' } }
     const pgHealth = {
       ...HEALTH,
@@ -152,7 +152,9 @@ describe('MysqlView (#532)', () => {
       status: { ...HEALTH.status, slowQueries: null, deadlocks: 3, statements: false },
       slowQueries: { available: false, reason: 'statements_off', error: 'off', items: [] },
     }
-    const calls = respond(url => (url.includes('/health') ? [200, pgHealth] : url.includes('/overview') ? [200, pgOverview] : [200, {}]))
+    const advice = { findings: [{ id: 'pg_dead_rows', severity: 'high', category: 'tables', params: {}, count: 1, items: [{ schema: 'shop', table: 'events', deadRows: 30000 }], truncated: false, suggestions: ['VACUUM (ANALYZE) "shop"."events"'] }], passed: [], sources: [], server: { engine: 'postgres', version: '17.2' }, recording: true, coverage: { samples: 3, since: 0 } }
+    const recorded = { recording: true, workload: { samples: 3, enough: true, rates: { qps: 4.5 }, peak: { threadsConnected: 7, threadsRunning: 2 }, series: [], digests: [{ digest: 'q1', schema: null, text: 'SELECT * FROM t WHERE id = $1', calls: 10, avgMs: 1, share: 1, examinedPerSent: 3, noIndexCalls: 0 }], restarts: 0 } }
+    const calls = respond(url => (url.includes('/health') ? [200, pgHealth] : url.includes('/overview') ? [200, pgOverview] : url.includes('/advisor') ? [200, advice] : url.includes('/workload') ? [200, recorded] : [200, {}]))
     const wrapper = mountView({ profileId: 'pg1', activeService: 'health' })
     await flushPromises()
     expect(wrapper.get('[data-test="mysql-server"]').text()).toBe('PostgreSQL 17.2')
@@ -160,8 +162,14 @@ describe('MysqlView (#532)', () => {
     expect(wrapper.text()).toContain('pg_stat_statements is not installed')
     await wrapper.setProps({ activeService: 'advisor' })
     await flushPromises()
-    expect(wrapper.get('[data-test="mysql-postgres-soon"]').text()).toContain('advisor reads MySQL and MariaDB')
-    expect(calls.some(call => call.url.includes('/advisor'))).toBe(false)
+    expect(wrapper.find('[data-test="mysql-postgres-soon"]').exists()).toBe(false)
+    expect(calls.some(call => call.url.includes('/advisor'))).toBe(true)
+    expect(wrapper.get('[data-test="mysql-advisor-finding-pg_dead_rows"]').text()).toContain('Dead rows')
+    expect(wrapper.text()).toContain('Transactions per second')
+    expect(wrapper.get('[data-test="mysql-advisor-digests"]').text()).not.toContain('Calls without index')
+    await wrapper.setProps({ activeService: 'changes' })
+    await flushPromises()
+    expect(wrapper.get('[data-test="mysql-postgres-soon"]').text()).toContain('PostgreSQL')
   })
 
   it('shows levels 2 and 3 as Pro on Free and keeps a level already saved (#558)', async () => {

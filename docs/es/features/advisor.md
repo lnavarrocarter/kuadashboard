@@ -80,6 +80,20 @@ El usuario de lectura necesita los permisos del nivel 1 (`PROCESS`, `SELECT` sob
 
 Cada hallazgo puede traer las sentencias que lo corregirían, como `ALTER TABLE … DROP INDEX`, `OPTIMIZE TABLE` o `SET PERSIST`. KUA no las ejecuta. Revísalas antes: un índice puede servir a una consulta que el advisor no vio, y un ajuste del servidor afecta a todas las bases de datos de ese servidor. Los agentes de IA leen los mismos hallazgos con `database_advisor` y la carga con `database_workload` (nivel 1), solo de los esquemas que la conexión les permite usar.
 
+## Advisor PostgreSQL
+
+Para una conexión PostgreSQL, **Databases → Advisor** corre sus propias revisiones sobre los catálogos y las estadísticas de la base. El usuario de lectura solo necesita `pg_monitor`. Para ver cuánto avanzó una secuencia, también necesita `USAGE` o `SELECT` sobre esa secuencia.
+
+| Categoría | Revisiones |
+| --- | --- |
+| Índices | Índices B-tree redundantes, índices inválidos que dejó un `CREATE INDEX CONCURRENTLY` fallido, índices sin scans en al menos una semana de estadísticas (nunca los primarios, únicos o de restricciones) |
+| Tablas | Tablas sin clave primaria, muchas filas muertas que `VACUUM` no ha recuperado, secuencias cerca de su máximo o del máximo de la columna que alimentan |
+| Configuración | Autovacuum apagado (en el servidor o en una tabla), conexiones cerca de `max_connections`, sentencias lentas fuera del log, `pg_stat_statements` ausente, `fsync`, `synchronous_commit` o `full_page_writes` apagados en producción, tasa de aciertos de caché bajo 99%, sentencias que se desbordan a archivos temporales |
+| Consultas | Tablas grandes leídas más con scans secuenciales que por índice, sentencias que se llevan un quinto del tiempo o más, deadlocks |
+| Disponibilidad | IDs de transacción cerca de dar la vuelta (wraparound), reinicios del servidor |
+
+**Registrar carga** funciona igual que en MySQL. Muestrea los contadores de la base (transacciones, bloques, archivos temporales, deadlocks), sus sesiones activas y, si `pg_stat_statements` está instalada, las sentencias que esa extensión normaliza (constantes reemplazadas por `$1`, `$2`…). Se dejan fuera las sentencias de utilidad, que podrían llevar valores. Las sugerencias como `DROP INDEX CONCURRENTLY`, `VACUUM (ANALYZE)` o `ALTER SYSTEM SET` son para que tú las revises; KUA no las ejecuta.
+
 ## Análisis programado
 
 Debajo de los hallazgos, **Análisis programado** hace que KUA analice ese alcance por su cuenta, así el historial y las alertas de postura avanzan aunque nadie tenga el resumen abierto: cada 6, 12 o 24 horas en Pro, y también cada hora en Team. Un análisis programado llama a la misma ruta que el resumen, así sus resultados coinciden con un escaneo manual.
