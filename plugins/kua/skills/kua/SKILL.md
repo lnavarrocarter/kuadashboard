@@ -17,6 +17,9 @@ with the signal state of each resource. Nothing is sent anywhere but this comput
 - A tool says KUA is not reachable: KUA is closed. Ask the user to open it; do not guess data.
 - A tool answers `AGENTS_DISABLED`: the user turned agents off in KUA's tray panel. Tell them where
   to turn it back on; do not try another way around it.
+- An answer says `DESKTOP_REQUIRED`: only the KUA desktop app can do that. Examples are raising
+  what agents may do, exporting secrets, or undoing a database change. Ask the user to do it in
+  KUA. Do not call the KUA API another way, edit KUA's files, or ask for its token.
 
 ## Read before acting
 
