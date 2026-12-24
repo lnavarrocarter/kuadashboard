@@ -25,6 +25,7 @@ const { getStore } = require('../lib/credentialStore');
 const auditLog     = require('../lib/auditLog');
 const { providerIds } = require('../lib/providers');
 const { desktopGate, guardMysqlPolicy } = require('../lib/desktopGate');
+const { profileDeleted } = require('../lib/profileEvents');
 
 const router = express.Router();
 
@@ -164,13 +165,16 @@ router.put('/profiles/:id', async (req, res) => {
 router.delete('/profiles/:id', async (req, res) => {
   try {
     const store  = getStore();
+    const profile = await store.getProfile(req.params.id);
     const result = await store.deleteProfile(req.params.id);
     if (!result) return res.status(404).json({ error: 'Profile not found' });
     auditLog.log({
       category: 'envManager', action: 'Credential profile deleted',
       resource: req.params.id, level: 'warning',
     });
-    res.json({ success: true });
+    // What is kept apart from the vault goes with it: a database connection's requests are cancelled (#556).
+    const cleanup = profileDeleted({ id: req.params.id, provider: profile?.provider || null });
+    res.json({ success: true, ...(cleanup.cancelled ? { cancelledRequests: cleanup.cancelled } : {}) });
   } catch (err) { handleErr(res, err); }
 });
 

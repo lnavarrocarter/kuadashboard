@@ -69,7 +69,7 @@ Todas leen, excepto `apply_application_change`, que aplica un cambio de KUApps q
 | `explain_query` (nivel 2) | El plan de un SELECT, como la tabla clásica de EXPLAIN |
 | `run_read_query` (nivel 2) | Un SELECT, SHOW, DESCRIBE o EXPLAIN revisado: solo lectura, límites de filas y tamaño, columnas sensibles enmascaradas |
 | `preview_database_change` (nivel 3) | Propone un cambio: KUA lo ensaya, lo deshace y espera a que lo apruebes en la app de escritorio |
-| `get_database_change` | El estado de un cambio propuesto: pendiente, aplicado, abortado, fallido, rechazado, vencido o desconocido |
+| `get_database_change` | El estado de un cambio propuesto: pendiente, aplicado, abortado, fallido, rechazado, vencido, cancelado (se eliminó su conexión) o desconocido |
 
 Las herramientas del Advisor y de logs aceptan `format` (`markdown` por defecto, o `json` para los datos crudos) y `lang` (`en` o `es`). `profile` acepta el id o el nombre de un perfil de KUA, o el nombre de un perfil de la CLI de AWS o de una configuración de gcloud de este equipo (por ejemplo `prod`), así el agente puede trabajar antes de agregar el perfil a KUA. Se puede omitir cuando hay un solo perfil de ese proveedor.
 
@@ -137,7 +137,7 @@ La conexión necesita un segundo usuario de MySQL para escribir (**Cambios aprob
 
 Lo que KUA no revisa: las filas que cambian por cascadas (se listan, no se cuentan), qué filas agrega un `INSERT` o `REPLACE` (solo cuántas), los triggers y cascadas que los usuarios no ven, y una columna cuyo nombre oculta un valor sensible. Estas protecciones valen frente a un agente que usa KUA por MCP. Un programa que corre como tú en este computador no puede ampliar la configuración de la conexión ni aprobar un cambio sin la app de escritorio (ver [Lo que solo hace la app de escritorio](#lo-que-solo-hace-la-app-de-escritorio)), pero puede leer tus archivos igual que tú.
 
-Una solicitud espera 24 horas y luego vence; como máximo esperan 20 por conexión. Cada paso queda en el audit log (categoría MySQL): pedido, rechazado por KUA, aplicado, abortado, fallido y rechazado, con quién pidió y quién aprobó, nunca los valores.
+Una solicitud espera 24 horas y luego vence; como máximo esperan 20 por conexión. Eliminar una conexión cancela sus solicitudes en espera (la confirmación dice cuántas) y olvida su historial de carga y el deshacer de sus cambios y de las ediciones del visor; nada puede aprobar una solicitud cuya conexión ya no existe. Cada paso queda en el audit log (categoría MySQL): pedido, rechazado por KUA, aplicado, abortado, fallido, rechazado y cancelado, con quién pidió y quién aprobó, nunca los valores.
 
 ### Cambiar KUApps desde un agente
 

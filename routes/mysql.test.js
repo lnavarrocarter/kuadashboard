@@ -739,3 +739,52 @@ test('plans (#558): on Free an agent lists connections with the level-1 limit, a
     assert.deepEqual([body.code, body.required], ['PLAN_REQUIRED', 'pro']);
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
+
+test('a deleted connection (#556): forgetConnection cancels its requests and drops its undo, workload and cache; orphans stop being pending', async () => {
+  const { memoryUndoStore } = require('../lib/mysql/undoStore');
+  const undo = memoryUndoStore();
+  const plans = [
+    { id: 'c1', profileId: 'gone', status: 'pending' },
+    { id: 'c2', profileId: 'orphan', status: 'pending' },
+    { id: 'c3', profileId: 'kept', status: 'pending' },
+  ];
+  const forgotten = [];
+  const changes = {
+    list: ({ status } = {}) => plans.filter(plan => !status || plan.status === status),
+    forgetConnection: id => { let cancelled = 0; for (const plan of plans) if (plan.profileId === id && plan.status === 'pending') { plan.status = 'cancelled'; cancelled += 1; } return { cancelled }; },
+    cancelOrphans: ids => { for (const plan of plans) if (plan.status === 'pending' && !ids.includes(plan.profileId)) plan.status = 'cancelled'; },
+  };
+  undo.save('u1', { kind: 'viewer-edits', profileId: 'gone', edits: [] });
+  undo.save('u2', { kind: 'viewer-edits', profileId: 'kept', edits: [] });
+  let reads = 0;
+  const router = createMysqlRouter({
+    audit: null, changes, undo,
+    workload: { store: { forget: id => forgotten.push(id) } },
+    listConnections: async () => [{ id: 'gone' }, { id: 'kept' }],
+    resolveProfile: async () => profileOf(),
+    createClient: () => ({ engine: 'mysql', session: async () => null }),
+    overview: async () => { reads += 1; return { schemas: { available: true, items: [] } }; },
+  });
+  const app = express();
+  app.use(express.json());
+  app.use('/api/cloud/mysql', router);
+  const server = await new Promise(resolve => { const instance = app.listen(0, () => resolve(instance)); });
+  const base = `http://127.0.0.1:${server.address().port}/api/cloud/mysql`;
+  try {
+    await fetch(`${base}/overview`, { headers: { 'X-Profile-Id': 'gone' } });
+    await fetch(`${base}/overview`, { headers: { 'X-Profile-Id': 'gone' } });
+    assert.equal(reads, 1, 'the structure is cached');
+
+    assert.deepEqual(router.forgetConnection('gone'), { cancelled: 1 });
+    assert.equal(undo.load('u1'), null);
+    assert.ok(undo.load('u2'), 'another connection keeps its undo');
+    assert.deepEqual(forgotten, ['gone']);
+    await fetch(`${base}/overview`, { headers: { 'X-Profile-Id': 'gone' } });
+    assert.equal(reads, 2, 'its cached structure is gone');
+
+    // The list of pending requests no longer shows the one orphaned before this fix.
+    const listed = await (await fetch(`${base}/changes?status=pending`)).json();
+    assert.deepEqual(listed.changes.map(plan => plan.id), ['c3']);
+    assert.deepEqual(router.forgetConnection(''), { cancelled: 0 });
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
