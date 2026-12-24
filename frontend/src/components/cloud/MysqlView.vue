@@ -88,54 +88,7 @@
             <template v-else-if="schemaDetail">
               <p v-if="!selectedTable" class="empty-row">{{ t('mysql.pickTable') }}</p>
               <template v-else>
-                <h3 class="my-detail-title" data-test="mysql-table-title">{{ selectedSchema }}.{{ selectedTable }}
-                  <small v-if="selectedTableInfo">{{ selectedTableInfo.engine || '' }} {{ selectedTableInfo.collation || '' }}</small>
-                </h3>
-                <SectionState :section="schemaDetail.columns" name="columns" />
-                <table v-if="schemaDetail.columns.available && tableColumns.length" class="cloud-table" data-test="mysql-columns">
-                  <thead><tr><th>#</th><th>{{ t('mysql.col.name') }}</th><th>{{ t('mysql.col.type') }}</th><th>{{ t('mysql.col.nullable') }}</th><th>{{ t('mysql.col.key') }}</th><th>{{ t('mysql.col.default') }}</th><th>{{ t('mysql.col.extra') }}</th></tr></thead>
-                  <tbody>
-                    <tr v-for="column in tableColumns" :key="column.name">
-                      <td class="mono-xs">{{ column.position }}</td>
-                      <td class="fw-medium">{{ column.name }}</td>
-                      <td class="mono-xs">{{ column.type }}</td>
-                      <td>{{ column.nullable ? t('mysql.yes') : t('mysql.no') }}</td>
-                      <td>{{ column.key || '—' }}</td>
-                      <td class="mono-xs">{{ column.default ?? '—' }}</td>
-                      <td class="mono-xs">{{ column.extra || '—' }}</td>
-                    </tr>
-                  </tbody>
-                </table>
-                <h4>{{ t('mysql.indexes') }}</h4>
-                <SectionState :section="schemaDetail.indexes" name="indexes" />
-                <table v-if="schemaDetail.indexes.available && tableIndexes.length" class="cloud-table" data-test="mysql-indexes">
-                  <thead><tr><th>{{ t('mysql.col.name') }}</th><th>{{ t('mysql.col.columns') }}</th><th>{{ t('mysql.col.unique') }}</th><th>{{ t('mysql.col.type') }}</th><th>{{ t('mysql.col.cardinality') }}</th></tr></thead>
-                  <tbody>
-                    <tr v-for="index in tableIndexes" :key="index.name">
-                      <td class="fw-medium">{{ index.name }}</td>
-                      <td class="mono-xs">{{ index.columns.join(', ') }}</td>
-                      <td>{{ index.unique ? t('mysql.yes') : t('mysql.no') }}</td>
-                      <td>{{ index.type }}</td>
-                      <td>{{ index.cardinality ?? '—' }}</td>
-                    </tr>
-                  </tbody>
-                </table>
-                <p v-else-if="schemaDetail.indexes.available" class="text-dim" data-test="mysql-no-indexes">{{ t('mysql.empty.tableIndexes') }}</p>
-                <h4>{{ t('mysql.foreignKeys') }}</h4>
-                <table v-if="schemaDetail.foreignKeys.available && tableForeignKeys.length" class="cloud-table" data-test="mysql-foreign-keys">
-                  <thead><tr><th>{{ t('mysql.col.name') }}</th><th>{{ t('mysql.col.columns') }}</th><th>{{ t('mysql.col.references') }}</th><th>{{ t('mysql.col.onUpdate') }}</th><th>{{ t('mysql.col.onDelete') }}</th></tr></thead>
-                  <tbody>
-                    <tr v-for="fk in tableForeignKeys" :key="fk.name">
-                      <td class="fw-medium">{{ fk.name }}</td>
-                      <td class="mono-xs">{{ fk.columns.join(', ') }}</td>
-                      <td class="mono-xs">{{ fk.references.schema }}.{{ fk.references.table }} ({{ fk.references.columns.join(', ') }})</td>
-                      <td>{{ fk.onUpdate }}</td>
-                      <td>{{ fk.onDelete }}</td>
-                    </tr>
-                  </tbody>
-                </table>
-                <p v-else-if="schemaDetail.foreignKeys.available" class="text-dim" data-test="mysql-no-foreign-keys">{{ t('mysql.empty.tableForeignKeys') }}</p>
-                <SectionState v-else :section="schemaDetail.foreignKeys" name="foreignKeys" />
+                <MysqlTableStructure :detail="schemaDetail" :schema="selectedSchema" :table="selectedTable" :info="selectedTableInfo" />
               </template>
             </template>
           </section>
@@ -252,6 +205,7 @@ import MysqlAdvisor from './MysqlAdvisor.vue'
 import MysqlDataViewer from './MysqlDataViewer.vue'
 import MysqlSqlEditor from './MysqlSqlEditor.vue'
 import MysqlChanges from './MysqlChanges.vue'
+import MysqlTableStructure from './MysqlTableStructure.vue'
 
 // MySQL / MariaDB (#532): structure and health of the selected connection, read-only. The rows
 // of a table are never read here. Sections the user may not read say so.
@@ -315,9 +269,6 @@ const sectionCount = section => (section?.available ? section.items.length : t('
 const totals = computed(() => (overview.value?.tables?.items || []).reduce((sum, table) => ({ data: sum.data + (table.dataBytes || 0), index: sum.index + (table.indexBytes || 0) }), { data: 0, index: 0 }))
 const tablesOf = schema => (overview.value?.tables?.items || []).filter(table => table.schema === schema)
 const selectedTableInfo = computed(() => tablesOf(selectedSchema.value).find(table => table.name === selectedTable.value) || null)
-const tableColumns = computed(() => (schemaDetail.value?.columns?.items || []).filter(column => column.table === selectedTable.value))
-const tableIndexes = computed(() => (schemaDetail.value?.indexes?.items || []).filter(index => index.table === selectedTable.value))
-const tableForeignKeys = computed(() => (schemaDetail.value?.foreignKeys?.items || []).filter(fk => fk.table === selectedTable.value))
 // The diagram takes plain lists; a section that could not be read draws without it.
 const erSchema = computed(() => (schemaDetail.value ? {
   schema: schemaDetail.value.schema,

@@ -94,6 +94,16 @@ PostgreSQL connections (PostgreSQL 13+, Amazon RDS and Aurora PostgreSQL, Cloud 
 
 Official references: [predefined roles](https://www.postgresql.org/docs/current/predefined-roles.html), [SSL support](https://www.postgresql.org/docs/current/libpq-ssl.html) and [pg_stat_statements](https://www.postgresql.org/docs/current/pgstatstatements.html).
 
+## Workspace
+
+**Databases → Workspace** is the first section of the tab: every database connection in one tree on the left, and what you open in tabs on the right.
+
+- **Tree:** connections by group, then schemas (system schemas last), then tables and views with their estimated rows. A connection is read only when you open it; the dot says whether it answered (green) or failed (red, with the reason and a retry). The filter at the top finds tables in every connection already opened.
+- **Tabs:** a click on a table opens its data in the viewer, fixed to that table. Right-click a table for its structure, a new query on it or to copy its name; a schema for a new query or its ER diagram; a connection for a new query, its health, a refresh or to edit it. Double-click a connection to start a query. The open tabs, the one in front and the expanded tree are kept on this computer and come back when you open KUA again; each query tab keeps its own draft.
+- **Shortcuts:** Ctrl+P finds a table in any loaded connection (Enter opens the data, Shift+Enter the structure), Ctrl+S reviews the pending changes of the data tab in front, Ctrl+W closes the tab and Ctrl+Tab moves to the next one. A tab with pending changes asks before it closes.
+
+Pending changes live only in the open tab: they are not kept when KUA quits.
+
 ## Data viewer
 
 **Databases → Data** shows the rows of a table, for MySQL, MariaDB and PostgreSQL connections. Choose a schema and a table. The grid pages through the rows (50 to 500 per page) in key order. Click a column to sort by it, click it again to reverse the order. Add filters per column (`=`, `≠`, `<`, `>`, contains, starts with, is NULL). Click a cell to see its whole value, with JSON laid out. Long text is cut at 2,000 characters and binary values are shown as short hex. **CSV** and **JSON** export the page you see.

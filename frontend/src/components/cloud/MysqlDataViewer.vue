@@ -1,14 +1,15 @@
 <template>
   <div class="dv" data-test="data-viewer" @keydown="onKeydown">
     <div class="dv-bar">
-      <label class="dv-field">
+      <span v-if="locked" class="dv-locked mono-xs" data-test="data-locked">{{ schema }}.{{ table }}</span>
+      <label v-if="!locked" class="dv-field">
         <span>{{ t('databases.data.schema') }}</span>
         <select v-model="schema" class="ctrl-select" :disabled="hasPending" data-test="data-schema" @change="chooseSchema">
           <option value="" disabled>{{ t('databases.data.chooseSchema') }}</option>
           <option v-for="name in schemaNames" :key="name" :value="name">{{ name }}</option>
         </select>
       </label>
-      <label class="dv-field dv-grow">
+      <label v-if="!locked" class="dv-field dv-grow">
         <span>{{ t('databases.data.table') }}</span>
         <select v-model="table" class="ctrl-select" :disabled="!schema || hasPending" data-test="data-table" @change="chooseTable">
           <option value="" disabled>{{ t('databases.data.chooseTable') }}</option>
@@ -216,7 +217,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { createIcons, icons } from 'lucide'
 import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
@@ -227,7 +228,12 @@ const props = defineProps({
   schemas: { type: Array, default: () => [] },
   tables: { type: Array, default: () => [] },
   engine: { type: String, default: 'mysql' },
+  // A workspace tab (#560) opens one table and keeps it: no schema or table picker.
+  initialSchema: { type: String, default: '' },
+  initialTable: { type: String, default: '' },
+  locked: { type: Boolean, default: false },
 })
+const emit = defineEmits(['pending'])
 
 const { t } = useI18n()
 const { apiFetch } = useApi()
@@ -686,6 +692,17 @@ function exportPage(format) {
   URL.revokeObjectURL(link.href)
 }
 
+// The workspace warns before a tab with pending changes closes.
+watch(pending, count => emit('pending', count), { immediate: true })
+onMounted(() => {
+  if (!props.initialSchema || !props.initialTable) return
+  schema.value = props.initialSchema
+  table.value = props.initialTable
+  chooseTable()
+})
+// Ctrl+S from the workspace, when the focus is outside the grid.
+function save() { if (hasPending.value && !review.value) openPreview() }
+
 // Another connection: start again.
 watch(() => props.profileId, () => {
   schema.value = ''
@@ -694,7 +711,7 @@ watch(() => props.profileId, () => {
 })
 watch([page, filters, selected, formView, review, lastApplied, () => pending.value, longEdit], () => nextTick(() => createIcons({ icons })), { deep: true })
 
-defineExpose({ state, buildEdits: () => buildEdits(page.value, state) })
+defineExpose({ state, save, buildEdits: () => buildEdits(page.value, state) })
 </script>
 
 <style scoped>
@@ -751,6 +768,7 @@ defineExpose({ state, buildEdits: () => buildEdits(page.value, state) })
 .dv-pending i, .dv-applied i { width: 16px; height: 16px; }
 .dv-confirm { width: 160px; }
 .dv-review { width: min(860px, 94vw); }
+.dv-locked { align-self: center; color: var(--text-dim); }
 .dv-counts { display: flex; gap: 8px; margin: 8px 0; }
 .dv-count { font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--border); }
 .dv-count.upd { border-color: var(--yellow); }

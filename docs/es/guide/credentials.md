@@ -94,6 +94,16 @@ Las conexiones PostgreSQL (PostgreSQL 13+, Amazon RDS y Aurora PostgreSQL, Cloud
 
 Referencias oficiales: [roles predefinidos](https://www.postgresql.org/docs/current/predefined-roles.html), [soporte SSL](https://www.postgresql.org/docs/current/libpq-ssl.html) y [pg_stat_statements](https://www.postgresql.org/docs/current/pgstatstatements.html).
 
+## Espacio de trabajo
+
+**Databases → Espacio de trabajo** es la primera sección de la pestaña: todas las conexiones de bases de datos en un árbol a la izquierda, y lo que abres en pestañas a la derecha.
+
+- **Árbol:** las conexiones por grupo, luego los esquemas (los del sistema al final) y luego las tablas y vistas con sus filas estimadas. Una conexión se lee solo cuando la abres; el punto dice si respondió (verde) o falló (rojo, con el motivo y un botón para reintentar). El filtro de arriba busca tablas en todas las conexiones ya abiertas.
+- **Pestañas:** un clic en una tabla abre sus datos en el visor, fijo en esa tabla. Con clic derecho sobre una tabla ves su estructura, abres una consulta sobre ella o copias su nombre; sobre un esquema, abres una consulta o su diagrama ER; sobre una conexión, abres una consulta, su salud, la actualizas o la editas. Doble clic en una conexión abre una consulta. Las pestañas abiertas, la que está al frente y el árbol expandido se guardan en este equipo y vuelven al abrir KUA otra vez; cada pestaña de consulta guarda su propio borrador.
+- **Atajos:** Ctrl+P busca una tabla en cualquier conexión cargada (Enter abre los datos, Shift+Enter la estructura), Ctrl+S revisa los cambios pendientes de la pestaña de datos que está al frente, Ctrl+W cierra la pestaña y Ctrl+Tab pasa a la siguiente. Una pestaña con cambios pendientes pregunta antes de cerrarse.
+
+Los cambios pendientes viven solo en la pestaña abierta: no se guardan al cerrar KUA.
+
 ## Visor de datos
 
 **Databases → Datos** muestra las filas de una tabla en conexiones MySQL, MariaDB y PostgreSQL. Elige un esquema y una tabla. La grilla pagina las filas (de 50 a 500 por página) en el orden de la clave. Haz clic en una columna para ordenar por ella, y otra vez para invertir el orden. Agrega filtros por columna (`=`, `≠`, `<`, `>`, contiene, empieza con, es NULL). Haz clic en una celda para ver su valor completo, con el JSON ordenado. El texto largo se corta a 2.000 caracteres y los valores binarios se muestran como hex corto. **CSV** y **JSON** exportan la página que ves.
