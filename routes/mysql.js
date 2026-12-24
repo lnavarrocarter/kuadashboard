@@ -90,29 +90,40 @@ async function resolveMysqlProfile(profileId, store = getStore()) {
   return profileFromKeys(keys);
 }
 
+/** host:port items (comma-separated) after the first one, deduplicated; IPv6 in brackets. */
+function hostList(first, more, defaultPort, what) {
+  const items = [first, ...String(more || '').split(',')].map(item => item.trim()).filter(Boolean).map(item => {
+    const match = /^\[?([^\]\s]+?)\]?(?::(\d{1,5}))?$/.exec(item);
+    if (!match) throw Object.assign(new Error(`"${item.slice(0, 80)}" is not a host:port of a ${what}`), { kind: 'invalid_profile' });
+    return { host: match[1], port: Number(match[2] || defaultPort) };
+  });
+  const unique = [...new Map(items.map(item => [`${item.host}:${item.port}`, item])).values()];
+  if (unique.length > 10) throw Object.assign(new Error(`A connection lists at most 10 ${what}s`), { kind: 'invalid_profile' });
+  return unique;
+}
+
 /**
- * Redis behind Sentinel (#547): MYSQL_HOST and MYSQL_PORT name the first sentinel, DB_REDIS_SENTINELS
- * more of them (host:port, comma-separated), DB_REDIS_MASTER the master's name. The sentinels answer
- * where the master is; KUA connects to it as to any server. Cluster arrives in a later step.
+ * Redis topologies (#547). Sentinel: MYSQL_HOST and MYSQL_PORT name the first sentinel,
+ * DB_REDIS_SENTINELS more of them (host:port, comma-separated), DB_REDIS_MASTER the master's name; the
+ * sentinels answer where the master is. Cluster: MYSQL_HOST and MYSQL_PORT name a first node,
+ * DB_REDIS_NODES more seeds; KUA asks them for the masters and their slots, and database 0 only.
  */
 function redisTopologyFromKeys(keys) {
   const mode = String(keys.DB_REDIS_MODE || 'standalone').toLowerCase();
   if (mode === 'standalone') return null;
-  if (mode === 'cluster') throw Object.assign(new Error('Redis Cluster connections arrive in a later step of #547'), { kind: 'invalid_profile' });
-  if (mode !== 'sentinel') throw Object.assign(new Error('DB_REDIS_MODE must be "standalone" or "sentinel"'), { kind: 'invalid_profile' });
+  if (!['sentinel', 'cluster'].includes(mode)) throw Object.assign(new Error('DB_REDIS_MODE must be "standalone", "sentinel" or "cluster"'), { kind: 'invalid_profile' });
+  if (mode === 'cluster') {
+    if (keys.MYSQL_SOCKET) throw Object.assign(new Error('A Redis Cluster connection uses host names, not a Unix socket'), { kind: 'invalid_profile' });
+    if (keys.DB_TRANSPORT && keys.DB_TRANSPORT !== 'direct') throw Object.assign(new Error('A Redis Cluster connection cannot go through an SSH tunnel or a proxy yet: its nodes are other addresses'), { kind: 'invalid_profile' });
+    if (keys.MYSQL_DATABASE && String(keys.MYSQL_DATABASE) !== '0') throw Object.assign(new Error('Redis Cluster has database 0 only'), { kind: 'invalid_profile' });
+    return { cluster: { seeds: hostList(`${keys.MYSQL_HOST}:${keys.MYSQL_PORT || 6379}`, keys.DB_REDIS_NODES, 6379, 'cluster node') } };
+  }
   const master = String(keys.DB_REDIS_MASTER || '').trim();
   if (!master || master.length > 200 || /\s/.test(master)) throw Object.assign(new Error('A Sentinel connection needs DB_REDIS_MASTER, the name the sentinels give the master'), { kind: 'invalid_profile' });
   if (keys.MYSQL_SOCKET) throw Object.assign(new Error('A Sentinel connection uses host names, not a Unix socket'), { kind: 'invalid_profile' });
   if (keys.DB_TRANSPORT && keys.DB_TRANSPORT !== 'direct') throw Object.assign(new Error('A Sentinel connection cannot go through an SSH tunnel or a proxy yet: the master it answers is another address'), { kind: 'invalid_profile' });
-  const sentinels = [`${keys.MYSQL_HOST}:${keys.MYSQL_PORT || 26379}`, ...String(keys.DB_REDIS_SENTINELS || '').split(',')]
-    .map(item => item.trim()).filter(Boolean).map(item => {
-      const match = /^\[?([^\]\s]+?)\]?(?::(\d{1,5}))?$/.exec(item);
-      if (!match) throw Object.assign(new Error(`"${item.slice(0, 80)}" is not a host:port of a sentinel`), { kind: 'invalid_profile' });
-      return { host: match[1], port: Number(match[2] || 26379) };
-    });
-  const unique = [...new Map(sentinels.map(item => [`${item.host}:${item.port}`, item])).values()];
-  if (unique.length > 10) throw Object.assign(new Error('A Sentinel connection lists at most 10 sentinels'), { kind: 'invalid_profile' });
-  return { master, sentinels: unique, user: keys.DB_REDIS_SENTINEL_USER || null, password: keys.DB_REDIS_SENTINEL_PASSWORD || '' };
+  const sentinels = hostList(`${keys.MYSQL_HOST}:${keys.MYSQL_PORT || 26379}`, keys.DB_REDIS_SENTINELS, 26379, 'sentinel');
+  return { sentinel: { master, sentinels, user: keys.DB_REDIS_SENTINEL_USER || null, password: keys.DB_REDIS_SENTINEL_PASSWORD || '' } };
 }
 
 /** A connection from its keys, stored or typed in the connect dialog and not yet saved (#544). */
@@ -129,7 +140,7 @@ function profileFromKeys(keys) {
   if (!['verify', 'verify-ca', 'off'].includes(tls)) throw Object.assign(new Error('MYSQL_TLS must be "verify", "verify-ca" or "off"'), { kind: 'invalid_profile' });
   return {
     engine,
-    ...(engine === 'redis' ? { db, ...(redisTopology ? { sentinel: redisTopology } : {}) } : {}),
+    ...(engine === 'redis' ? { db, ...(redisTopology || {}) } : {}),
     host: keys.MYSQL_HOST || 'localhost',
     socket: keys.MYSQL_SOCKET || null,
     // An SSH tunnel or a proxy in front of the server (#545); null connects directly.
@@ -184,7 +195,7 @@ const POLICY_HINT = 'The user can change it in KUA → MySQL → Overview; do no
 const DIALOG_KEYS = ['DB_ENGINE', 'MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYSQL_SOCKET', 'MYSQL_DATABASE', 'MYSQL_TLS', 'MYSQL_CA_PEM', 'MYSQL_ENVIRONMENT',
   'MYSQL_AI_LEVEL', 'MYSQL_AGENT_SCHEMAS', 'MYSQL_MASK_COLUMNS', 'MYSQL_WRITE_USER', 'MYSQL_ALLOW_DDL', 'MYSQL_WORKLOAD',
   'DB_TRANSPORT', 'DB_SSH_HOST', 'DB_SSH_PORT', 'DB_SSH_USER', 'DB_SSH_HOST_KEY', 'DB_PROXY_HOST', 'DB_PROXY_PORT', 'DB_PROXY_USER',
-  'DB_REDIS_MODE', 'DB_REDIS_MASTER', 'DB_REDIS_SENTINELS', 'DB_REDIS_SENTINEL_USER'];
+  'DB_REDIS_MODE', 'DB_REDIS_MASTER', 'DB_REDIS_SENTINELS', 'DB_REDIS_SENTINEL_USER', 'DB_REDIS_NODES'];
 const DIALOG_SECRETS = ['MYSQL_PASSWORD', 'MYSQL_WRITE_PASSWORD', 'DB_SSH_PASSWORD', 'DB_SSH_PRIVATE_KEY', 'DB_SSH_PASSPHRASE', 'DB_PROXY_PASSWORD', 'DB_REDIS_SENTINEL_PASSWORD'];
 
 function createMysqlRouter({
@@ -287,12 +298,13 @@ function createMysqlRouter({
       }
       const profile = profileFromKeys(keys);
       const started = now();
-      const result = await createClient(profile).session(async (query, server) => {
+      const client = createClient(profile);
+      const result = await client.session(async (query, server) => {
         const latencyMs = now() - started;
         if (profile.engine === 'redis') {
           // A Redis user's "grants": who it is (ACL WHOAMI), and the database it opens.
           const user = await query('ACL', 'WHOAMI').catch(() => null);
-          return { version: server.version, engine: server.engine, latencyMs, grants: [...(user ? [`user ${user}`] : []), `db ${profile.db}`, ...(server.sentinel ? [`master ${server.sentinel} via Sentinel`] : [])], performanceSchema: null };
+          return { version: server.version, engine: server.engine, latencyMs, grants: [...(user ? [`user ${user}`] : []), `db ${profile.db}`, ...(server.sentinel ? [`master ${server.sentinel} via Sentinel`] : []), ...(client.session.cluster ? [`cluster, ${(await client.session.cluster.topology()).length} masters`] : [])], performanceSchema: null };
         }
         if (server.engine === 'postgres') {
           // A PostgreSQL user's "grants": the roles it belongs to (pg_monitor shows others' activity).

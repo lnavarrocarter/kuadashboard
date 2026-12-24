@@ -57,6 +57,26 @@ describe('RedisView (#547)', () => {
     expect(wrapper.find('[data-test="redis-no-writer"]').exists()).toBe(false)
   })
 
+  it('a cluster shows its masters, their slots and the node of each slow entry', async () => {
+    const cluster = {
+      ...OVERVIEW, server: { ...OVERVIEW.server, mode: 'cluster', masters: 2, databases: 1 }, keyspace: [{ db: 0, name: 'db0', keys: 30, expires: 0, avgTtlMs: null }],
+      nodes: [{ address: '10.0.0.1:6379', slots: 8192, keys: 14, usedBytes: 1024, maxBytes: null, clients: 3, connectedReplicas: 1 }, { address: '10.0.0.2:6379', slots: 8192, keys: 16, usedBytes: 2048, maxBytes: null, clients: 2, connectedReplicas: 1 }],
+    }
+    const health = { ...HEALTH, slowlog: { ...HEALTH.slowlog, items: [{ ...HEALTH.slowlog.items[0], node: '10.0.0.1:6379' }, { ...HEALTH.slowlog.items[0], node: '10.0.0.2:6379' }] } }
+    respond(url => (url.includes('/overview') ? [200, cluster] : url.includes('/health') ? [200, health] : [200, {}]))
+    const wrapper = mount(RedisView, { props: { profileId: 'r1', activeService: 'overview' } })
+    await flushPromises()
+    expect(wrapper.get('[data-test="redis-server"]').text()).toContain('cluster of 2 masters')
+    const rows = wrapper.findAll('[data-test="redis-nodes"] tbody tr')
+    expect(rows).toHaveLength(2)
+    expect(rows[1].text()).toContain('10.0.0.2:6379')
+    expect(rows[1].text()).toContain('8,192')
+    await wrapper.setProps({ activeService: 'health' })
+    await flushPromises()
+    expect(wrapper.findAll('[data-test="redis-slowlog"] tbody tr')).toHaveLength(2)
+    expect(wrapper.get('[data-test="redis-slowlog"]').text()).toContain('10.0.0.2:6379')
+  })
+
   it('walks keys with SCAN pages that follow the cursor, never asking for values', async () => {
     const pages = {
       0: { keys: [{ name: 'user:1', type: 'string', ttlMs: -1, bytes: 56 }, { name: 'user:2', type: 'hash', ttlMs: 30000, bytes: 2048 }], cursor: '17', done: false },

@@ -580,7 +580,19 @@ test('Redis behind Sentinel (#547): the sentinels, the master name and its own p
   const profile = await resolve(base);
   assert.deepEqual(profile.sentinel, { master: 'mymaster', sentinels: [{ host: 's1.lan', port: 26379 }, { host: 's2.lan', port: 26380 }, { host: 'fd00::3', port: 26379 }], user: null, password: 'sp' });
   assert.equal((await resolve({ ...base, DB_REDIS_MODE: 'standalone' })).sentinel, undefined);
-  for (const bad of [{ DB_REDIS_MASTER: '' }, { DB_REDIS_MODE: 'cluster' }, { DB_REDIS_MODE: 'other' }, { DB_TRANSPORT: 'ssh' }, { MYSQL_SOCKET: '/tmp/r.sock' }, { DB_REDIS_SENTINELS: 'a b:1' }]) {
+  for (const bad of [{ DB_REDIS_MASTER: '' }, { DB_REDIS_MODE: 'other' }, { DB_TRANSPORT: 'ssh' }, { MYSQL_SOCKET: '/tmp/r.sock' }, { DB_REDIS_SENTINELS: 'a b:1' }]) {
+    await assert.rejects(resolve({ ...base, ...bad }), { kind: 'invalid_profile' }, JSON.stringify(bad));
+  }
+});
+
+test('Redis Cluster (#547): seed nodes and database 0 only; no tunnel or socket', async () => {
+  const base = { DB_ENGINE: 'redis', DB_REDIS_MODE: 'cluster', MYSQL_HOST: 'n1.lan', MYSQL_PORT: '7000', DB_REDIS_NODES: 'n2.lan:7001, n1.lan:7000', MYSQL_PASSWORD: 'pw', MYSQL_TLS: 'off' };
+  const resolve = keys => resolveMysqlProfile('c', { getRawKeys: async () => keys });
+  const profile = await resolve(base);
+  assert.deepEqual(profile.cluster, { seeds: [{ host: 'n1.lan', port: 7000 }, { host: 'n2.lan', port: 7001 }] });
+  assert.equal(profile.db, 0);
+  assert.equal(profile.sentinel, undefined);
+  for (const bad of [{ MYSQL_DATABASE: '3' }, { DB_TRANSPORT: 'proxy' }, { MYSQL_SOCKET: '/tmp/r.sock' }, { DB_REDIS_NODES: 'x y' }]) {
     await assert.rejects(resolve({ ...base, ...bad }), { kind: 'invalid_profile' }, JSON.stringify(bad));
   }
 });

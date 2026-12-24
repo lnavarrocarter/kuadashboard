@@ -190,6 +190,28 @@ describe('DatabaseConnectModal (#544)', () => {
     expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys).toMatchObject({ DB_ENGINE: 'redis', DB_REDIS_MODE: 'sentinel', MYSQL_HOST: 's1.lan', DB_REDIS_MASTER: 'mymaster', DB_REDIS_SENTINELS: 's2.lan:26379', DB_REDIS_SENTINEL_PASSWORD: 'sp' })
   })
 
+  it('Redis Cluster (#547): seed nodes go to their own key, and there is no database or socket to pick', async () => {
+    const calls = respond(call => (call.url === '/api/cloud/mysql/test' ? [200, { ok: true, version: '7.4.1', engine: 'redis', latencyMs: 2, grants: ['cluster, 3 masters'], writer: null }] : [200, {}]))
+    const wrapper = mountModal()
+    await flushPromises()
+    await wrapper.get('[data-test="db-name"]').setValue('Cache cluster')
+    await wrapper.get('[data-test="db-engine-redis"]').trigger('click')
+    await wrapper.get('[data-test="db-database"]').setValue('3')
+    await wrapper.get('[data-test="db-redis-mode-cluster"]').trigger('click')
+    expect(wrapper.find('[data-test="db-database"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="db-socket"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="db-redis-master"]').exists()).toBe(false)
+    await wrapper.get('[data-test="db-host"]').setValue('n1.lan')
+    await wrapper.get('[data-test="db-redis-nodes"]').setValue('n2.lan:6379, n3.lan:6379')
+    await wrapper.get('[data-test="db-connect-button"]').trigger('click')
+    await flushPromises()
+    const keys = calls.find(call => call.url === '/api/cloud/mysql/test').body.keys
+    expect(keys).toMatchObject({ DB_ENGINE: 'redis', DB_REDIS_MODE: 'cluster', MYSQL_HOST: 'n1.lan', DB_REDIS_NODES: 'n2.lan:6379, n3.lan:6379' })
+    // The 3 typed before the switch does not go: a blank key is left out on create.
+    expect(keys.MYSQL_DATABASE || '').toBe('')
+    expect(keys.DB_REDIS_MASTER || '').toBe('')
+  })
+
   it('plans (#558): on Free, levels 2 and 3 show as Pro and a saved level 3 is kept with a note', async () => {
     respond(call => {
       if (call.url === '/api/system/plan') return [200, { plan: 'free', features: { agents: false }, limits: {} }]

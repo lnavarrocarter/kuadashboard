@@ -4,7 +4,7 @@
       <h2>
         <i data-lucide="layers"></i>
         {{ overview?.server?.engine === 'valkey' ? 'Valkey' : t('databases.redis.title') }}
-        <small v-if="overview?.server" data-test="redis-server">{{ overview.server.version }} · {{ overview.server.mode }}<template v-if="overview.server.role"> · {{ overview.server.role }}</template><template v-if="overview.server.sentinel"> · {{ t('databases.redis.viaSentinel', { name: overview.server.sentinel }) }}</template></small>
+        <small v-if="overview?.server" data-test="redis-server">{{ overview.server.version }} · {{ overview.server.mode }}<template v-if="overview.server.role"> · {{ overview.server.role }}</template><template v-if="overview.server.sentinel"> · {{ t('databases.redis.viaSentinel', { name: overview.server.sentinel }) }}</template><template v-if="overview.server.masters"> · {{ t('databases.redis.clusterOf', { n: overview.server.masters }) }}</template></small>
       </h2>
       <span v-if="readAt" class="text-dim mono-xs">{{ t('mysql.readAt', { when: new Date(readAt).toLocaleTimeString() }) }}</span>
       <button class="btn sm" type="button" :disabled="loading" data-test="redis-refresh" @click="refresh">
@@ -48,6 +48,18 @@
             <tr v-if="!overview.keyspace.length"><td colspan="5" class="text-dim">{{ t('databases.redis.emptyKeyspace') }}</td></tr>
           </tbody>
         </table>
+        <template v-if="overview.nodes?.length">
+          <h4>{{ t('databases.redis.nodes') }}</h4>
+          <table class="cloud-table" data-test="redis-nodes">
+            <thead><tr><th>{{ t('databases.redis.node') }}</th><th>{{ t('databases.redis.slots') }}</th><th>{{ t('databases.redis.keys') }}</th><th>{{ t('databases.redis.memory') }}</th><th>{{ t('databases.redis.clients') }}</th><th>{{ t('databases.redis.replicas') }}</th></tr></thead>
+            <tbody>
+              <tr v-for="node in overview.nodes" :key="node.address">
+                <td class="mono-xs">{{ node.address }}</td><td>{{ node.slots.toLocaleString() }}</td><td>{{ node.keys.toLocaleString() }}</td>
+                <td>{{ bytes(node.usedBytes) }}<template v-if="node.maxBytes"> / {{ bytes(node.maxBytes) }}</template></td><td>{{ node.clients ?? '—' }}</td><td>{{ node.connectedReplicas ?? '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </template>
       </template>
 
       <section v-if="policy" class="rd-policy" data-test="redis-policy">
@@ -168,8 +180,8 @@
         <table v-else-if="health.slowlog.items.length" class="cloud-table" data-test="redis-slowlog">
           <thead><tr><th>{{ t('databases.redis.when') }}</th><th>{{ t('databases.redis.command') }}</th><th>{{ t('databases.redis.args') }}</th><th>{{ t('databases.redis.duration') }}</th><th>{{ t('databases.redis.clientName') }}</th></tr></thead>
           <tbody>
-            <tr v-for="entry in health.slowlog.items" :key="entry.id">
-              <td class="mono-xs">{{ new Date(entry.at).toLocaleString() }}</td><td class="mono-xs">{{ entry.command }}</td><td>{{ entry.args }}</td><td>{{ usLabel(entry.durationUs) }}</td><td class="mono-xs">{{ entry.client || '—' }}</td>
+            <tr v-for="entry in health.slowlog.items" :key="`${entry.node || ''}-${entry.id}`">
+              <td class="mono-xs">{{ new Date(entry.at).toLocaleString() }}<small v-if="entry.node" class="text-dim"> · {{ entry.node }}</small></td><td class="mono-xs">{{ entry.command }}</td><td>{{ entry.args }}</td><td>{{ usLabel(entry.durationUs) }}</td><td class="mono-xs">{{ entry.client || '—' }}</td>
             </tr>
           </tbody>
         </table>
