@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { completionContext, expandSnippet, formatSql, highlight, splitStatements, statementAt, SNIPPETS } from '../utils/sqlText'
+import { completionContext, expandSnippet, formatSql, highlight, splitStatements, statementAt, SNIPPETS, writeKind } from '../utils/sqlText'
 
 describe('SQL text (#560)', () => {
   it('splits statements at top-level semicolons only', () => {
@@ -45,5 +45,15 @@ describe('SQL text (#560)', () => {
 
   it('expands snippets with names from the catalog', () => {
     expect(expandSnippet(SNIPPETS.find(item => item.label === 'cnt'), { table: 'orders' })).toBe('SELECT count(*)\nFROM orders')
+  })
+})
+
+describe('writeKind (#560)', () => {
+  it('tells a write by its first word, after comments', () => {
+    expect(writeKind('-- fix the city\nUPDATE customers SET city = 1')).toBe('update')
+    expect(writeKind('/* note */ delete from t')).toBe('delete')
+    expect(writeKind('  insert into t values (1)')).toBe('insert')
+    expect(writeKind('SELECT * FROM updates')).toBe(null)
+    expect(writeKind('WITH x AS (SELECT 1) DELETE FROM t')).toBe(null)
   })
 })

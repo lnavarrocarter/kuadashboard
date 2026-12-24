@@ -24,7 +24,29 @@ export const SNIPPETS = [
   { label: 'grp', detail: 'GROUP BY with count', body: 'SELECT ${column}, count(*) AS n\nFROM ${table}\nGROUP BY ${column}\nORDER BY n DESC\nLIMIT 50' },
   { label: 'joi', detail: 'JOIN two tables', body: 'SELECT a.*, b.*\nFROM ${table} a\nJOIN ${other} b ON b.${column} = a.id\nLIMIT 100' },
   { label: 'exp', detail: 'EXPLAIN a SELECT', body: 'EXPLAIN SELECT *\nFROM ${table}\nWHERE ${column} = ' },
+  { label: 'ins', detail: 'INSERT INTO … VALUES (reviewed)', body: 'INSERT INTO ${table} (${column})\nVALUES ()' },
+  { label: 'upd', detail: 'UPDATE … SET … WHERE (reviewed)', body: 'UPDATE ${table}\nSET ${column} = \nWHERE id = ' },
+  { label: 'del', detail: 'DELETE FROM … WHERE (reviewed)', body: 'DELETE FROM ${table}\nWHERE id = ' },
 ]
+
+/** 'insert', 'update' or 'delete' when the statement writes (its first word, after comments). */
+export function writeKind(sql) {
+  const text = String(sql || '')
+  let i = 0
+  // Skip spaces and comments one at a time: linear, whatever the text.
+  for (;;) {
+    while (i < text.length && /\s/.test(text[i])) i++
+    if (text.startsWith('--', i) || text[i] === '#') {
+      const end = text.indexOf('\n', i)
+      i = end < 0 ? text.length : end + 1
+    } else if (text.startsWith('/*', i)) {
+      const end = text.indexOf('*/', i + 2)
+      i = end < 0 ? text.length : end + 2
+    } else break
+  }
+  const word = /^(insert|update|delete)\b/i.exec(text.slice(i, i + 7))
+  return word ? word[1].toLowerCase() : null
+}
 
 /** Lexes SQL into tokens: word, string, ident (quoted), number, comment, punct, space. */
 export function lex(text, engine = 'mysql') {

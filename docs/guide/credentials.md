@@ -128,12 +128,19 @@ When the connection has a write user and the table has a primary or unique key, 
 
 ## SQL editor
 
-**Databases → SQL** runs your own read-only statements on a MySQL, MariaDB or PostgreSQL connection, in the KUA desktop app.
+**Databases → SQL** runs your own statements on a MySQL, MariaDB or PostgreSQL connection, in the KUA desktop app.
 
 - Choose the schema: names without a schema resolve there (MySQL `USE`, PostgreSQL `search_path`).
 - **Ctrl+Enter** runs the statement under the cursor, or the selected text. **Ctrl+Shift+Enter** runs every statement in order and stops at the first error, with one result tab each. Results show in a grid with the row count and the time; click a cell to see its whole value, and export the result to CSV or JSON.
 - Completion (as you type, or **Ctrl+Space**) offers the schema's tables, the columns of the tables in the statement (also after an alias: `o.`), keywords and snippets: `sel`, `selw`, `cnt`, `grp`, `joi`, `exp`. **Shift+Alt+F** formats the SQL, **Ctrl+/** comments lines.
 - The text you are writing and a history of the last 100 statements are kept per connection on this computer only. **History** lists them with their result; click one to load it.
-- It reads only: `SELECT`, `WITH`, `SHOW`, `DESCRIBE`, `EXPLAIN` (and `TABLE`, `VALUES` on PostgreSQL), one statement at a time, in a read-only transaction with the viewer's user and time limit, up to 500 rows. Change rows in **Data**, where each change is reviewed before it is applied.
+- Reads run as written: `SELECT`, `WITH`, `SHOW`, `DESCRIBE`, `EXPLAIN` (and `TABLE`, `VALUES` on PostgreSQL), one statement at a time, in a read-only transaction with the viewer's user and time limit, up to 500 rows.
+- **Writes are reviewed first.** One `INSERT`, `UPDATE` or `DELETE` on one table with a primary or unique key opens a review instead of running:
+  - KUA locks and reads the rows the statement touches, runs it as the connection's write user and rolls it back. The review shows how many rows change, the rows before and after (changed cells marked), the rows deleted or inserted, and warns when there is no `WHERE`.
+  - **Apply** runs it again and keeps it only if it touches as many rows as the review showed; otherwise nothing changes and you review it again. On a production connection you type the table name, as in the viewer.
+  - **Undo** puts the rows back exactly, with the viewer's checks: a row someone changed since is not overwritten. An `INSERT` can be undone when KUA knows the new keys (PostgreSQL always; MySQL when the key is in the values, or for one row with an auto-increment key); otherwise the review says there is no undo.
+  - Not accepted, because KUA could not undo them exactly: joins and several tables, `UPDATE … FROM`, `DELETE … USING`, `ORDER BY`/`LIMIT` in a write, upserts (`ON DUPLICATE KEY`, `ON CONFLICT`), `REPLACE`, `IGNORE`, changing a key column, and more than 500 rows. DDL, `CALL` and `LOAD` run from another client.
+  - **Run all** stops at a write: run it on its own with **Ctrl+Enter**. The snippets `ins`, `upd` and `del` start one.
+  - The preview really runs the statement, so triggers fire and sequences or auto-increment counters may advance even though the rows are rolled back.
 - On PostgreSQL, KUA also refuses the functions a read-only transaction does not stop, such as `pg_terminate_backend`, `pg_sleep`, `pg_advisory_lock`, `pg_read_file` and `dblink`. A function written by the database's users still runs, and the transaction still refuses its writes.
 - AI agents never run statements here. The audit log records the kind of statement, the row count and the time, never the SQL or the values.

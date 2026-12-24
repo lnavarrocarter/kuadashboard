@@ -48,6 +48,7 @@ const postgresReads = require('../lib/postgres/structure');
 const { readCell, readRows, tableFromSchema } = require('../lib/databases/rows');
 const { applyEdits, newUndoId, previewEdits } = require('../lib/databases/edits');
 const { runConsoleQuery } = require('../lib/databases/console');
+const { parseWriteStatement, runSqlWrite } = require('../lib/databases/sqlWrites');
 const { memoryUndoStore } = require('../lib/mysql/undoStore');
 
 // The engine of a connection (#546): MySQL and MariaDB share one client; PostgreSQL has its own.
@@ -425,10 +426,13 @@ function createMysqlRouter({
     if (typeof schemaName !== 'string' || typeof tableName !== 'string' || !tableName) throw Object.assign(new Error('Choose a schema and a table'), { kind: 'invalid_request' });
     const profile = await resolveProfile(req.get('X-Profile-Id') || '');
     const client = createClient(profile);
-    const cacheKey = `${req.get('X-Profile-Id') || ''}\u0000schema:${schemaName}`;
-    const hit = cache.get(cacheKey);
-    const described = hit && now() - hit.at < STRUCTURE_CACHE_MS ? hit.body : await readsOf(client).schema(client.session, schemaName);
+    const described = await describeSchema(req, client, schemaName);
     return { profile, client, table: tableFromSchema(described, tableName) };
+  }
+  // The structure of a schema, from the Schemas section's cache when it is fresh.
+  async function describeSchema(req, client, schemaName) {
+    const hit = cache.get(`${req.get('X-Profile-Id') || ''}\u0000schema:${schemaName}`);
+    return hit && now() - hit.at < STRUCTURE_CACHE_MS ? hit.body : readsOf(client).schema(client.session, schemaName);
   }
 
   // The read user is meant not to read rows: say which user lacks what, and how to fix it.
@@ -490,6 +494,69 @@ function createMysqlRouter({
       const shown = viewerError(error);
       // The server refused the statement itself (syntax, unknown column): the person's to fix.
       fail(res, shown.kind === 'failed' && error.serverMessage ? Object.assign(shown, { kind: 'query_failed' }) : shown);
+    }
+  });
+
+  // Writes from the SQL editor (#560): one INSERT, UPDATE or DELETE on one keyed table, reviewed
+  // like the viewer's edits. The preview runs the statement and rolls it back, so the person sees
+  // the rows it touches; apply runs it again and commits only if it touches as many rows.
+  async function sqlWriteContext(req) {
+    const profile = await resolveProfile(req.get('X-Profile-Id') || '');
+    const client = createClient(profile);
+    const engine = engineName(client);
+    if (!profile.writer?.user) throw Object.assign(new Error('This connection has no write user: add one in its AI agents tab to change rows'), { kind: 'no_writer' });
+    const parsed = parseWriteStatement(engine, req.body?.sql);
+    const chosen = typeof req.body?.schema === 'string' && req.body.schema ? req.body.schema.slice(0, 128) : null;
+    // Unqualified names: the editor's schema, then public on PostgreSQL (the search_path KUA sets).
+    const candidates = [...new Set(parsed.schema ? [parsed.schema] : [chosen, engine === 'postgres' ? 'public' : null].filter(Boolean))];
+    if (!candidates.length) throw Object.assign(new Error('Choose a schema, or name the table with its schema'), { kind: 'invalid_request' });
+    for (const schemaName of candidates) {
+      const described = await describeSchema(req, client, schemaName);
+      const names = [...new Set((described?.columns?.items || []).map(column => column.table))];
+      // MySQL compares table names as the server's file system does; KUA accepts any case.
+      const name = names.find(item => item === parsed.table) || (engine === 'mysql' ? names.find(item => item.toLowerCase() === parsed.table.toLowerCase()) : null);
+      if (name) return { profile, client, engine, parsed, schema: chosen, table: tableFromSchema(described, name) };
+    }
+    throw Object.assign(new Error(`Table ${parsed.schema ? `${parsed.schema}.` : ''}${parsed.table} was not found in ${candidates.join(' or ')}`), { kind: 'not_found' });
+  }
+  const sqlWriteError = error => {
+    const shown = viewerError(error);
+    return shown.kind === 'failed' && error.serverMessage ? Object.assign(shown, { kind: 'query_failed' }) : shown;
+  };
+
+  router.post('/data/sql/preview', async (req, res) => {
+    if (!viewerGate(req, res, 'preview a change from the SQL editor')) return;
+    try {
+      const { profile, client, engine, parsed, schema, table } = await sqlWriteContext(req);
+      const answer = await runSqlWrite(client.writeSession, engine, { parsed, table, schema, mode: 'preview' });
+      record(req, 'Database write previewed', { source: 'sql', schema: table.schema, table: table.name, op: answer.op, rows: answer.rows });
+      res.set('Cache-Control', 'no-store');
+      res.json({ ...answer, schema: table.schema, table: table.name, primaryKey: table.primaryKey, writer: profile.writer.user, production: Boolean(profile.policy?.production) });
+    } catch (error) {
+      if (error.kind === 'invalid_query') record(req, 'Database write refused', { source: 'sql', reason: 'invalid_query' }, 'warning');
+      fail(res, sqlWriteError(error));
+    }
+  });
+
+  router.post('/data/sql/apply', async (req, res) => {
+    if (!viewerGate(req, res, 'apply a change from the SQL editor')) return;
+    let context = null;
+    try {
+      context = await sqlWriteContext(req);
+      const { profile, client, engine, parsed, schema, table } = context;
+      const expect = Number(req.body?.expect);
+      if (!Number.isInteger(expect) || expect < 0) throw Object.assign(new Error('Review the change before applying it'), { kind: 'invalid_request' });
+      if (profile.policy?.production && String(req.body.confirm || '') !== table.name) {
+        throw Object.assign(new Error(`This is a production connection: type the table name (${table.name}) to apply`), { kind: 'confirm_required' });
+      }
+      const { inverse, ...answer } = await runSqlWrite(client.writeSession, engine, { parsed, table, schema, mode: 'apply', expect });
+      const undoId = inverse.length ? newUndoId() : null;
+      if (undoId) undo.save(undoId, { kind: 'viewer-edits', profileId: req.get('X-Profile-Id') || '', schema: table.schema, table: table.name, edits: inverse, at: new Date(now()).toISOString() });
+      record(req, 'Database rows edited', { source: 'sql', schema: table.schema, table: table.name, [answer.op]: answer.rows, undo: undoId });
+      res.json({ op: answer.op, rows: answer.rows, schema: table.schema, table: table.name, undoId });
+    } catch (error) {
+      record(req, 'Database edit refused', { source: 'sql', ...(context ? { schema: context.table.schema, table: context.table.name } : {}), reason: error.kind || 'failed' }, 'warning');
+      fail(res, sqlWriteError(error));
     }
   });
 

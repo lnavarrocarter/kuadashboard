@@ -128,12 +128,19 @@ Cuando la conexión tiene un usuario de escritura y la tabla tiene clave primari
 
 ## Editor SQL
 
-**Databases → SQL** ejecuta tus propias sentencias de solo lectura en una conexión MySQL, MariaDB o PostgreSQL, en la app de escritorio de KUA.
+**Databases → SQL** ejecuta tus propias sentencias en una conexión MySQL, MariaDB o PostgreSQL, en la app de escritorio de KUA.
 
 - Elige el esquema: los nombres sin esquema se resuelven ahí (`USE` en MySQL, `search_path` en PostgreSQL).
 - **Ctrl+Enter** ejecuta la sentencia bajo el cursor, o el texto seleccionado. **Ctrl+Shift+Enter** ejecuta cada sentencia en orden y se detiene en el primer error, con una pestaña de resultado por sentencia. Los resultados se ven en una grilla con la cantidad de filas y el tiempo; haz clic en una celda para ver su valor completo, y exporta el resultado a CSV o JSON.
 - El autocompletado (al escribir, o con **Ctrl+Espacio**) ofrece las tablas del esquema, las columnas de las tablas de la sentencia (también después de un alias: `o.`), palabras clave y fragmentos: `sel`, `selw`, `cnt`, `grp`, `joi`, `exp`. **Shift+Alt+F** formatea el SQL y **Ctrl+/** comenta líneas.
 - El texto que escribes y un historial de las últimas 100 sentencias se guardan por conexión, solo en este equipo. **Historial** las lista con su resultado; haz clic en una para cargarla.
-- Solo lee: `SELECT`, `WITH`, `SHOW`, `DESCRIBE`, `EXPLAIN` (y `TABLE`, `VALUES` en PostgreSQL), una sentencia a la vez, en una transacción de solo lectura con el usuario y el límite de tiempo del visor, hasta 500 filas. Las filas se cambian en **Datos**, donde cada cambio se revisa antes de aplicarse.
+- Las lecturas se ejecutan tal cual: `SELECT`, `WITH`, `SHOW`, `DESCRIBE`, `EXPLAIN` (y `TABLE`, `VALUES` en PostgreSQL), una sentencia a la vez, en una transacción de solo lectura con el usuario y el límite de tiempo del visor, hasta 500 filas.
+- **Las escrituras se revisan primero.** Un `INSERT`, `UPDATE` o `DELETE` sobre una tabla con clave primaria o única abre una revisión en vez de ejecutarse:
+  - KUA bloquea y lee las filas que toca la sentencia, la ejecuta con el usuario de escritura de la conexión y la revierte. La revisión muestra cuántas filas cambian, las filas antes y después (con las celdas cambiadas marcadas), las filas borradas o insertadas, y avisa cuando no hay `WHERE`.
+  - **Aplicar** la ejecuta de nuevo y solo la conserva si toca la misma cantidad de filas que mostró la revisión; si no, no cambia nada y vuelves a revisarla. En una conexión de producción escribes el nombre de la tabla, como en el visor.
+  - **Deshacer** devuelve las filas exactamente, con las comprobaciones del visor: una fila que otra persona cambió después no se sobrescribe. Un `INSERT` se puede deshacer cuando KUA conoce las claves nuevas (siempre en PostgreSQL; en MySQL cuando la clave va en los valores, o para una fila con clave autoincremental); si no, la revisión dice que no habrá deshacer.
+  - No se aceptan, porque KUA no podría deshacerlos exactamente: joins y varias tablas, `UPDATE … FROM`, `DELETE … USING`, `ORDER BY`/`LIMIT` en una escritura, upserts (`ON DUPLICATE KEY`, `ON CONFLICT`), `REPLACE`, `IGNORE`, cambiar una columna de la clave y más de 500 filas. El DDL, `CALL` y `LOAD` se ejecutan desde otro cliente.
+  - **Ejecutar todo** se detiene en una escritura: ejecútala sola con **Ctrl+Enter**. Los fragmentos `ins`, `upd` y `del` empiezan una.
+  - La vista previa ejecuta de verdad la sentencia, así que los triggers se disparan y las secuencias o contadores de autoincremento pueden avanzar aunque las filas se reviertan.
 - En PostgreSQL, KUA además rechaza las funciones que una transacción de solo lectura no detiene, como `pg_terminate_backend`, `pg_sleep`, `pg_advisory_lock`, `pg_read_file` y `dblink`. Una función escrita por los usuarios de la base sí se ejecuta, y la transacción igual rechaza sus escrituras.
 - Los agentes de IA nunca ejecutan sentencias aquí. El registro de auditoría anota el tipo de sentencia, la cantidad de filas y el tiempo, nunca el SQL ni los valores.

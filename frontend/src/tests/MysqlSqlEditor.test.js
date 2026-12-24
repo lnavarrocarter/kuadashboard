@@ -116,4 +116,81 @@ describe('MysqlSqlEditor (#560)', () => {
     await flushPromises()
     expect(wrapper.find('[data-test="sql-desktop"]').exists()).toBe(true)
   })
+
+  const PREVIEW = (extra = {}) => ({
+    op: 'update', rows: 2, schema: 'tienda', table: 'customers', primaryKey: ['id'], columns: ['id', 'email'], writer: 'kua_rw', production: false, undo: true, noWhere: false,
+    before: [['1', 'ana@example.com'], ['2', 'bea@example.com']], after: [['2', 'x@example.com'], ['1', 'x@example.com']], ...extra,
+  })
+  const writes = calls => calls.filter(call => call.url.includes('/data/sql/') || call.url.endsWith('/edits/undo'))
+
+  it('reviews a write before applying it, applies it at the reviewed count, and undoes it', async () => {
+    const calls = respond(call => {
+      if (call.url.endsWith('/data/sql/preview')) return [200, PREVIEW()]
+      if (call.url.endsWith('/data/sql/apply')) return [200, { op: 'update', rows: 2, schema: 'tienda', table: 'customers', undoId: 'u1' }]
+      if (call.url.endsWith('/edits/undo')) return [200, { counts: { update: 2 } }]
+      return [200, ANSWER()]
+    })
+    const wrapper = mountEditor()
+    await flushPromises()
+    const input = wrapper.get('[data-test="sql-input"]')
+    await input.setValue("UPDATE customers SET email = 'x@example.com' WHERE id IN (1, 2)")
+    await input.trigger('keydown', { key: 'Enter', ctrlKey: true })
+    await flushPromises()
+    expect(writes(calls).map(call => call.url.split('/mysql/')[1])).toEqual(['data/sql/preview'])
+    expect(queries(calls)).toHaveLength(0)
+    expect(wrapper.get('[data-test="sql-review-count"]').text()).toBe('Updates 2 rows')
+    // The after rows are matched to the before rows by key: only the email changed.
+    const after = wrapper.get('[data-test="sql-review-after"]').findAll('tbody tr')
+    expect(after[0].findAll('td').map(cell => cell.classes().includes('sq-changed'))).toEqual([false, true])
+
+    await wrapper.get('[data-test="sql-review-apply"]').trigger('click')
+    await flushPromises()
+    expect(calls.find(call => call.url.endsWith('/data/sql/apply')).body).toEqual({ sql: "UPDATE customers SET email = 'x@example.com' WHERE id IN (1, 2)", schema: 'tienda', expect: 2 })
+    expect(wrapper.find('[data-test="sql-review"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="sql-written-text"]').text()).toBe('2 rows updated in tienda.customers')
+
+    await wrapper.get('[data-test="sql-undo"]').trigger('click')
+    await flushPromises()
+    expect(calls.find(call => call.url.endsWith('/edits/undo')).body).toEqual({ undoId: 'u1' })
+    expect(wrapper.find('[data-test="sql-undone"]').exists()).toBe(true)
+  })
+
+  it('asks for the table name on production and reviews again when the rows changed', async () => {
+    let applied = 0
+    const calls = respond(call => {
+      if (call.url.endsWith('/data/sql/preview')) return [200, PREVIEW({ op: 'delete', rows: 1, production: true, noWhere: false, before: [['3', 'c@example.com']], after: [] })]
+      if (call.url.endsWith('/data/sql/apply')) { applied += 1; return [409, { error: 'The statement now touches 2 rows, not the 1 the review showed', code: 'row_changed' }] }
+      return [200, ANSWER()]
+    })
+    const wrapper = mountEditor()
+    await flushPromises()
+    await wrapper.get('[data-test="sql-input"]').setValue('DELETE FROM customers WHERE id = 3')
+    await wrapper.get('[data-test="sql-run"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="sql-review-deleted"]').text()).toContain('c@example.com')
+    expect(wrapper.get('[data-test="sql-review-apply"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="sql-review-confirm"]').setValue('customers')
+    await wrapper.get('[data-test="sql-review-apply"]').trigger('click')
+    await flushPromises()
+    expect(applied).toBe(1)
+    expect(calls.find(call => call.url.endsWith('/data/sql/apply')).body.confirm).toBe('customers')
+    expect(wrapper.get('[data-test="sql-review-error"]').text()).toContain('now touches 2 rows')
+    expect(wrapper.get('[data-test="sql-review-apply"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="sql-review-again"]').trigger('click')
+    await flushPromises()
+    expect(calls.filter(call => call.url.endsWith('/data/sql/preview'))).toHaveLength(2)
+    expect(wrapper.get('[data-test="sql-review-confirm"]').element.value).toBe('customers')
+  })
+
+  it('runs writes one at a time: Run all stops at a write without sending it', async () => {
+    const calls = respond(() => [200, ANSWER()])
+    const wrapper = mountEditor()
+    await flushPromises()
+    await wrapper.get('[data-test="sql-input"]').setValue('SELECT 1; DELETE FROM customers; SELECT 2')
+    await wrapper.get('[data-test="sql-run-all"]').trigger('click')
+    await flushPromises()
+    expect(queries(calls).map(call => call.body.sql)).toEqual(['SELECT 1'])
+    expect(writes(calls)).toHaveLength(0)
+    expect(wrapper.get('[data-test="sql-error"]').text()).toContain('A write runs on its own')
+  })
 })

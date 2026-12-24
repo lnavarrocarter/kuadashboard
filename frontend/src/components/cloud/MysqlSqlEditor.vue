@@ -80,6 +80,20 @@
               </template>
             </div>
             <p v-if="result.error" class="alert-error sq-error" role="alert" data-test="sql-error">{{ result.error }}</p>
+            <div v-else-if="result.write" class="sq-written" data-test="sql-written">
+              <i data-lucide="check"></i>
+              <span data-test="sql-written-text">{{ t(`databases.sql.write.done.${result.write.op}`, { n: result.write.rows, table: `${result.write.schema}.${result.write.table}` }) }}</span>
+              <span class="sq-spacer"></span>
+              <template v-if="result.write.undoId && !result.write.undone">
+                <input v-if="result.write.production" v-model="result.write.undoConfirm" class="ctrl-input sq-confirm" :placeholder="result.write.table" data-test="sql-undo-confirm" />
+                <button class="btn sm" type="button" :disabled="result.write.undoing || (result.write.production && result.write.undoConfirm !== result.write.table)" data-test="sql-undo" @click="undoWrite(result)">
+                  <i data-lucide="rotate-ccw"></i> {{ t('databases.sql.write.undo') }}
+                </button>
+              </template>
+              <span v-else-if="result.write.undone" class="text-dim" data-test="sql-undone">{{ t('databases.sql.write.undone') }}</span>
+              <span v-else class="text-dim">{{ t('databases.sql.write.noUndo') }}</span>
+              <p v-if="result.write.undoError" class="alert-error" role="alert">{{ result.write.undoError }}</p>
+            </div>
             <div v-else-if="result.answer" class="sq-grid-wrap">
               <table class="cloud-table sq-grid" data-test="sql-grid">
                 <thead><tr><th class="sq-num">#</th><th v-for="(column, index) in result.answer.columns" :key="index" :title="column.table ? `${column.table}.${column.name}` : column.name">{{ column.name }}</th></tr></thead>
@@ -124,6 +138,49 @@
         <div v-if="!shownHistory.length" class="empty-row">{{ t('databases.sql.noHistory') }}</div>
       </aside>
     </div>
+
+    <!-- A write: the rows it touches, from a run KUA rolled back, before it is applied -->
+    <div v-if="review" class="modal-overlay" data-test="sql-review" @click.self="closeReview">
+      <div class="modal-box sq-review" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <span><i data-lucide="eye"></i> {{ t('databases.sql.write.title', { op: review.answer.op.toUpperCase(), table: `${review.answer.schema}.${review.answer.table}` }) }}</span>
+          <button class="btn-close" :aria-label="t('common.cancel')" @click="closeReview">✕</button>
+        </div>
+        <div class="modal-body">
+          <pre class="sq-review-sql">{{ review.sql }}</pre>
+          <p data-test="sql-review-count"><strong>{{ t(`databases.sql.write.count.${review.answer.op}`, { n: review.answer.rows }) }}</strong></p>
+          <p class="text-dim">{{ t('databases.sql.write.hint', { user: review.answer.writer }) }}</p>
+          <p v-if="review.answer.noWhere" class="alert-error" data-test="sql-review-nowhere">{{ t('databases.sql.write.noWhere') }}</p>
+          <p v-if="!review.answer.undo && review.answer.rows" class="gcloud-info-box" data-test="sql-review-noundo">{{ t(review.answer.op === 'insert' ? 'databases.sql.write.noUndoInsert' : 'databases.sql.write.noUndoRows') }}</p>
+          <template v-for="part in reviewParts" :key="part.id">
+            <h4 class="sq-review-h">{{ t(`databases.sql.write.${part.id}`) }}<small v-if="review.answer.rows > part.rows.length" class="text-dim"> · {{ t('databases.sql.write.first', { n: part.rows.length }) }}</small></h4>
+            <div class="sq-grid-wrap sq-review-grid">
+              <table class="cloud-table sq-grid" :data-test="`sql-review-${part.id}`">
+                <thead><tr><th v-for="column in review.answer.columns" :key="column">{{ column }}</th></tr></thead>
+                <tbody>
+                  <tr v-for="(row, rowIndex) in part.rows" :key="rowIndex" :class="`sq-row-${part.id}`">
+                    <td v-for="(value, columnIndex) in row" :key="columnIndex" :class="['sq-cell', { 'sq-null': value === null, 'sq-changed': part.changed?.[rowIndex]?.[columnIndex] }]">{{ value === null ? 'NULL' : value }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </template>
+          <label v-if="review.answer.production" class="field-label sq-review-confirm">
+            <span>{{ t('databases.edit.typeTable', { table: review.answer.table }) }}</span>
+            <input v-model="review.confirm" class="ctrl-input" :placeholder="review.answer.table" data-test="sql-review-confirm" />
+          </label>
+          <p v-if="review.error" class="alert-error" role="alert" data-test="sql-review-error">{{ review.error }}</p>
+        </div>
+        <div class="modal-footer">
+          <button class="btn" type="button" data-test="sql-review-cancel" @click="closeReview">{{ t('common.cancel') }}</button>
+          <button v-if="review.stale" class="btn" type="button" data-test="sql-review-again" :disabled="review.busy" @click="previewWrite(review.sql)">{{ t('databases.sql.write.again') }}</button>
+          <button class="btn primary" type="button" data-test="sql-review-apply"
+            :disabled="review.busy || review.stale || !review.answer.rows || (review.answer.production && review.confirm !== review.answer.table)" @click="applyWrite">
+            {{ t('databases.sql.write.apply', { n: review.answer.rows }) }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -133,7 +190,7 @@ import { createIcons, icons } from 'lucide'
 import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
 import { prettyValue } from '../../utils/dataEdits'
-import { KEYWORDS, SNIPPETS, completionContext, expandSnippet, formatSql, highlight, splitStatements, statementAt } from '../../utils/sqlText'
+import { KEYWORDS, SNIPPETS, completionContext, expandSnippet, formatSql, highlight, splitStatements, statementAt, writeKind } from '../../utils/sqlText'
 
 const props = defineProps({
   profileId: { type: String, required: true },
@@ -261,13 +318,15 @@ async function runOne(sql) {
 
 async function run(list) {
   if (!list.length || running.value) return
+  // One write on its own opens its review; among several statements, it stops the run.
+  if (list.length === 1 && writeKind(list[0])) return previewWrite(list[0])
   running.value = true
   cell.value = null
   closeSuggest()
   const out = []
   try {
     for (const sql of list) {
-      const one = await runOne(sql)
+      const one = writeKind(sql) ? { sql, error: t('databases.sql.write.alone') } : await runOne(sql)
       out.push(one)
       results.value = [...out]
       activeResult.value = out.length - 1
@@ -275,6 +334,68 @@ async function run(list) {
       if (one.error) break
     }
   } finally { running.value = false }
+}
+
+
+// ── Writes (#560): reviewed from a run KUA rolls back, then applied as the write user ──
+const review = ref(null) // { sql, schema, answer, confirm, error, stale, busy }
+const post = (path, body) => apiFetch(path, { method: 'POST', headers: { 'X-Profile-Id': props.profileId, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+const reviewParts = computed(() => {
+  const answer = review.value?.answer
+  if (!answer) return []
+  if (answer.op === 'insert') return answer.after.length ? [{ id: 'inserted', rows: answer.after }] : []
+  if (answer.op === 'delete') return [{ id: 'deleted', rows: answer.before }]
+  // The after rows, matched to the before rows by key, with the changed cells marked.
+  const keyAt = (answer.primaryKey || []).map(name => answer.columns.indexOf(name))
+  const keyOf = row => JSON.stringify(keyAt.map(index => row[index]))
+  const before = new Map(answer.before.map(row => [keyOf(row), row]))
+  const changed = answer.after.map(row => row.map((value, index) => before.has(keyOf(row)) && before.get(keyOf(row))[index] !== value))
+  return [{ id: 'before', rows: answer.before }, { id: 'after', rows: answer.after, changed }]
+})
+async function previewWrite(sql) {
+  closeSuggest()
+  const current = { sql, schema: schema.value, answer: review.value?.sql === sql ? review.value.answer : null, confirm: review.value?.sql === sql ? review.value.confirm : '', error: '', stale: false, busy: true }
+  running.value = true
+  try {
+    const answer = await post('/api/cloud/mysql/data/sql/preview', { sql, schema: schema.value })
+    needsDesktop.value = false
+    review.value = { ...current, answer, busy: false }
+  } catch (err) {
+    review.value = null
+    if (err.details?.code === 'DESKTOP_REQUIRED') needsDesktop.value = true
+    results.value = [{ sql, error: err.details?.code === 'DESKTOP_REQUIRED' ? t('databases.sql.desktopOnly') : err.message }]
+    activeResult.value = 0
+  } finally { running.value = false }
+}
+function closeReview() { if (!review.value?.busy) review.value = null }
+async function applyWrite() {
+  const current = review.value
+  if (!current || current.busy) return
+  current.busy = true
+  current.error = ''
+  try {
+    const done = await post('/api/cloud/mysql/data/sql/apply', { sql: current.sql, schema: current.schema, expect: current.answer.rows, ...(current.answer.production ? { confirm: current.confirm } : {}) })
+    remember({ sql: current.sql, schema: current.schema, at: new Date().toISOString(), ok: true, rows: done.rows, ms: 0 })
+    results.value = [{ sql: current.sql, write: reactive({ ...done, production: current.answer.production, undoConfirm: '', undone: false, undoing: false, undoError: '' }) }]
+    activeResult.value = 0
+    review.value = null
+  } catch (err) {
+    current.error = err.message
+    // The rows changed since the review: it has to be looked at again.
+    current.stale = err.details?.code === 'row_changed'
+    current.busy = false
+  }
+}
+async function undoWrite(result) {
+  const write = result.write
+  write.undoing = true
+  write.undoError = ''
+  try {
+    await post('/api/cloud/mysql/data/edits/undo', { undoId: write.undoId, ...(write.production ? { confirm: write.undoConfirm } : {}) })
+    write.undone = true
+  } catch (err) {
+    write.undoError = err.message
+  } finally { write.undoing = false }
 }
 
 function runCurrent() {
@@ -447,12 +568,23 @@ onBeforeUnmount(() => { stopResize(); clearTimeout(draftTimer); write(draftKey()
 watch(() => props.profileId, () => { Object.keys(columnsBySchema).forEach(key => delete columnsBySchema[key]); loadDraft() })
 watch(schemaNames, names => { if (!names.includes(schema.value)) schema.value = defaultSchema() })
 watch(schema, name => loadColumns(name), { immediate: true })
-watch([results, activeResult, historyOpen, () => history.value.length, needsDesktop], () => nextTick(() => createIcons({ icons })), { deep: true })
+watch([results, activeResult, historyOpen, () => history.value.length, needsDesktop, review], () => nextTick(() => createIcons({ icons })), { deep: true })
 
 defineExpose({ text, run, runCurrent, runAll })
 </script>
 
 <style scoped>
+.sq-written { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px; border: 1px solid var(--border); border-radius: 6px; }
+.sq-written :deep(svg) { width: 16px; height: 16px; color: #3fb950; }
+.sq-confirm { width: 160px; }
+.sq-review { width: min(1000px, 95vw); }
+.sq-review-sql { margin: 0 0 8px; padding: 8px; background: var(--bg-panel); border-radius: 4px; white-space: pre-wrap; font-size: 12px; max-height: 140px; overflow: auto; }
+.sq-review-h { margin: 12px 0 4px; font-size: 12.5px; }
+.sq-review-grid { max-height: 220px; }
+.sq-row-deleted td { text-decoration: line-through; opacity: .8; }
+.sq-row-inserted td { color: #3fb950; }
+.sq-changed { background: rgba(14, 157, 232, .18); font-weight: 600; }
+.sq-review-confirm { display: grid; gap: 4px; margin-top: 12px; }
 .sq { display: grid; gap: 10px; font-variant-ligatures: none; }
 .sq-bar { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
 .sq-field { display: grid; gap: 4px; font-size: 12px; color: var(--text-dim); min-width: 160px; }
