@@ -53,6 +53,14 @@ contextBridge.exposeInMainWorld('kuaElectron', {
     return ipcRenderer.invoke('kua:desktop-token');
   },
 
+  /**
+   * How many data-viewer changes are not saved yet (#565), so quitting KUA asks before it
+   * discards them. Hiding the window to the tray never asks.
+   */
+  setPendingChanges(count, lang) {
+    ipcRenderer.send('app:pending-changes', { count: Number(count) || 0, lang: lang === 'es' ? 'es' : 'en' });
+  },
+
   /** Current OS platform */
   platform() {
     return process.platform;

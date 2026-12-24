@@ -102,7 +102,7 @@ Official references: [predefined roles](https://www.postgresql.org/docs/current/
 - **Tabs:** a click on a table opens its data in the viewer, fixed to that table. Right-click a table for its structure, a new query on it or to copy its name; a schema for a new query or its ER diagram; a connection for a new query, its health, a refresh or to edit it. Double-click a connection to start a query. The open tabs, the one in front and the expanded tree are kept on this computer and come back when you open KUA again; each query tab keeps its own draft.
 - **Shortcuts:** Ctrl+P finds a table in any loaded connection (Enter opens the data, Shift+Enter the structure), Ctrl+S reviews the pending changes of the data tab in front, Ctrl+W closes the tab and Ctrl+Tab moves to the next one. A tab with pending changes asks before it closes.
 
-Pending changes live only in the open tab: they are not kept when KUA quits.
+Pending changes live only in the open tab: they are not kept when KUA quits. In the desktop app, quitting with pending changes (from the menu, the tray, installing an update or closing the window when it does not go to the tray) asks first: **Stay** keeps KUA running, **Quit and discard** quits. Hiding the window to the tray never asks, because nothing is lost.
 
 ## Data viewer
 

@@ -102,7 +102,7 @@ Referencias oficiales: [roles predefinidos](https://www.postgresql.org/docs/curr
 - **Pestañas:** un clic en una tabla abre sus datos en el visor, fijo en esa tabla. Con clic derecho sobre una tabla ves su estructura, abres una consulta sobre ella o copias su nombre; sobre un esquema, abres una consulta o su diagrama ER; sobre una conexión, abres una consulta, su salud, la actualizas o la editas. Doble clic en una conexión abre una consulta. Las pestañas abiertas, la que está al frente y el árbol expandido se guardan en este equipo y vuelven al abrir KUA otra vez; cada pestaña de consulta guarda su propio borrador.
 - **Atajos:** Ctrl+P busca una tabla en cualquier conexión cargada (Enter abre los datos, Shift+Enter la estructura), Ctrl+S revisa los cambios pendientes de la pestaña de datos que está al frente, Ctrl+W cierra la pestaña y Ctrl+Tab pasa a la siguiente. Una pestaña con cambios pendientes pregunta antes de cerrarse.
 
-Los cambios pendientes viven solo en la pestaña abierta: no se guardan al cerrar KUA.
+Los cambios pendientes viven solo en la pestaña abierta: no se guardan al cerrar KUA. En la app de escritorio, salir con cambios pendientes (desde el menú, la bandeja, al instalar una actualización o al cerrar la ventana cuando no va a la bandeja) pregunta antes: **Quedarme** mantiene KUA abierto y **Salir y descartar** sale. Ocultar la ventana en la bandeja nunca pregunta, porque no se pierde nada.
 
 ## Visor de datos
 
