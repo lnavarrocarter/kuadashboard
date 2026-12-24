@@ -53,9 +53,16 @@
               <small v-else class="text-dim">{{ t('databases.connect.stringHint') }}</small>
             </template>
             <template v-else>
+              <div v-if="isRedis" class="field-label">
+                <span class="db-label">{{ t('databases.redis.mode') }}</span>
+                <div class="db-seg" data-test="db-redis-modes">
+                  <button v-for="mode in ['standalone', 'sentinel']" :key="mode" type="button" :class="['db-seg-btn', { active: form.redisMode === mode }]" :data-test="`db-redis-mode-${mode}`" @click="form.redisMode = mode">{{ t(`databases.redis.modes.${mode}`) }}</button>
+                </div>
+                <small class="text-dim">{{ t(`databases.redis.modeHint.${form.redisMode}`) }}</small>
+              </div>
               <div class="db-row">
                 <label class="field-label db-grow">
-                  <span class="db-label">{{ t('databases.connect.host') }} <span class="db-required">*</span></span>
+                  <span class="db-label">{{ t(isSentinel ? 'databases.redis.firstSentinel' : 'databases.connect.host') }} <span class="db-required">*</span></span>
                   <input v-model="form.host" class="ctrl-input" placeholder="127.0.0.1" :disabled="Boolean(form.socket)" data-test="db-host" />
                 </label>
                 <div class="field-label db-port">
@@ -67,6 +74,28 @@
                   </div>
                 </div>
               </div>
+              <template v-if="isSentinel">
+                <div class="db-row">
+                  <label class="field-label db-grow">
+                    <span class="db-label">{{ t('databases.redis.master') }} <span class="db-required">*</span></span>
+                    <input v-model="form.redisMaster" class="ctrl-input" placeholder="mymaster" autocomplete="off" data-test="db-redis-master" />
+                  </label>
+                  <label class="field-label db-grow">
+                    <span class="db-label">{{ t('databases.redis.moreSentinels') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+                    <input v-model="form.redisSentinels" class="ctrl-input code-input" placeholder="10.0.0.2:26379, 10.0.0.3:26379" data-test="db-redis-sentinels" />
+                  </label>
+                </div>
+                <div class="db-row">
+                  <label class="field-label db-grow">
+                    <span class="db-label">{{ t('databases.redis.sentinelUser') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+                    <input v-model="form.sentinelUser" class="ctrl-input" autocomplete="off" data-test="db-redis-sentinel-user" />
+                  </label>
+                  <label class="field-label db-grow">
+                    <span class="db-label">{{ t('databases.redis.sentinelPassword') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+                    <input v-model="form.sentinelPassword" class="ctrl-input" type="password" autocomplete="new-password" :placeholder="stored.DB_REDIS_SENTINEL_PASSWORD ? t('databases.connect.keepPassword') : ''" data-test="db-redis-sentinel-password" />
+                  </label>
+                </div>
+              </template>
               <div class="db-row">
                 <label class="field-label db-grow">
                   <span class="db-label">{{ t('databases.connect.user') }} <span v-if="!isRedis" class="db-required">*</span><small v-else class="text-dim">{{ t('databases.connect.optional') }}</small></span>
@@ -317,9 +346,11 @@ const blank = () => ({
   environment: 'development', level: '0', agentSchemas: '', maskColumns: '', writeUser: '', writePassword: '', allowDdl: false,
   transport: 'direct', sshHost: '', sshPort: '', sshUser: '', sshAuth: 'password', sshPassword: '', sshPrivateKey: '', sshPassphrase: '', sshHostKey: '',
   proxyHost: '', proxyPort: '', proxyUser: '', proxyPassword: '',
+  // Redis behind Sentinel (#547): the host and port are the first sentinel's.
+  redisMode: 'standalone', redisMaster: '', redisSentinels: '', sentinelUser: '', sentinelPassword: '',
 })
 const form = reactive(blank())
-const NO_SECRETS = () => ({ MYSQL_PASSWORD: false, MYSQL_WRITE_PASSWORD: false, DB_SSH_PASSWORD: false, DB_SSH_PRIVATE_KEY: false, DB_SSH_PASSPHRASE: false, DB_PROXY_PASSWORD: false })
+const NO_SECRETS = () => ({ MYSQL_PASSWORD: false, MYSQL_WRITE_PASSWORD: false, DB_SSH_PASSWORD: false, DB_SSH_PRIVATE_KEY: false, DB_SSH_PASSPHRASE: false, DB_PROXY_PASSWORD: false, DB_REDIS_SENTINEL_PASSWORD: false })
 const stored = reactive(NO_SECRETS())
 let original = {}
 const activeTab = ref('main')
@@ -333,11 +364,12 @@ const saveError = ref('')
 
 const isEdit = computed(() => Boolean(props.profileId))
 const busy = computed(() => testing.value || saving.value)
-const defaultPort = computed(() => ENGINES.find(engine => engine.id === form.engine)?.port || 3306)
+const defaultPort = computed(() => (form.engine === 'redis' && form.redisMode === 'sentinel' ? 26379 : ENGINES.find(engine => engine.id === form.engine)?.port || 3306))
 const groups = computed(() => [...new Set(envStore.profiles.map(profile => profile.category).filter(Boolean))].sort())
 const isRedis = computed(() => form.engine === 'redis')
+const isSentinel = computed(() => isRedis.value && form.redisMode === 'sentinel')
 // A Redis server may have no user: the default one (#547).
-const canTest = computed(() => Boolean((form.host.trim() || form.socket.trim()) && (form.user.trim() || isRedis.value) && !stringError.value))
+const canTest = computed(() => Boolean((form.host.trim() || form.socket.trim()) && (form.user.trim() || isRedis.value) && (!isSentinel.value || form.redisMaster.trim()) && !stringError.value))
 const canSave = computed(() => Boolean(form.name.trim() && canTest.value))
 
 function chooseEngine(id) {
@@ -383,7 +415,14 @@ function keysOf() {
     MYSQL_WRITE_USER: form.writeUser.trim(),
     MYSQL_ALLOW_DDL: form.allowDdl ? 'true' : 'false',
     DB_TRANSPORT: form.transport,
+    ...(isRedis.value ? {
+      DB_REDIS_MODE: form.redisMode,
+      DB_REDIS_MASTER: isSentinel.value ? form.redisMaster.trim() : '',
+      DB_REDIS_SENTINELS: isSentinel.value ? form.redisSentinels.trim() : '',
+      DB_REDIS_SENTINEL_USER: isSentinel.value ? form.sentinelUser.trim() : '',
+    } : {}),
   }
+  if (isSentinel.value && form.sentinelPassword) keys.DB_REDIS_SENTINEL_PASSWORD = form.sentinelPassword
   if (form.transport === 'ssh') {
     Object.assign(keys, { DB_SSH_HOST: form.sshHost.trim(), DB_SSH_PORT: String(form.sshPort || '').trim(), DB_SSH_USER: form.sshUser.trim(), DB_SSH_HOST_KEY: form.sshHostKey })
     if (form.sshAuth === 'password' && form.sshPassword) Object.assign(keys, { DB_SSH_PASSWORD: form.sshPassword, ...(stored.DB_SSH_PRIVATE_KEY ? { DB_SSH_PRIVATE_KEY: '', DB_SSH_PASSPHRASE: '' } : {}) })
@@ -395,7 +434,7 @@ function keysOf() {
   }
   if (form.password) keys.MYSQL_PASSWORD = form.password
   if (form.writePassword) keys.MYSQL_WRITE_PASSWORD = form.writePassword
-  if (!isEdit.value) return Object.fromEntries(Object.entries(keys).filter(([key, value]) => value !== '' && !(key === 'DB_TRANSPORT' && value === 'direct')))
+  if (!isEdit.value) return Object.fromEntries(Object.entries(keys).filter(([key, value]) => value !== '' && !(key === 'DB_TRANSPORT' && value === 'direct') && !(key === 'DB_REDIS_MODE' && value === 'standalone')))
   return Object.fromEntries(Object.entries(keys).filter(([key, value]) => String(original[key] ?? '') !== value))
 }
 
@@ -472,10 +511,12 @@ async function load() {
       sshHost: settings.DB_SSH_HOST || '', sshPort: settings.DB_SSH_PORT || '', sshUser: settings.DB_SSH_USER || '', sshHostKey: settings.DB_SSH_HOST_KEY || '',
       sshAuth: data.stored?.DB_SSH_PRIVATE_KEY ? 'key' : 'password',
       proxyHost: settings.DB_PROXY_HOST || '', proxyPort: settings.DB_PROXY_PORT || '', proxyUser: settings.DB_PROXY_USER || '',
+      redisMode: String(settings.DB_REDIS_MODE || '').toLowerCase() === 'sentinel' ? 'sentinel' : 'standalone',
+      redisMaster: settings.DB_REDIS_MASTER || '', redisSentinels: settings.DB_REDIS_SENTINELS || '', sentinelUser: settings.DB_REDIS_SENTINEL_USER || '',
     })
     savedLevel.value = form.level
     // What the form shows for a key that was never stored counts as unchanged.
-    for (const [key, value] of Object.entries({ MYSQL_TLS: form.tls, MYSQL_ENVIRONMENT: form.environment, MYSQL_AI_LEVEL: form.level, MYSQL_ALLOW_DDL: form.allowDdl ? 'true' : 'false', DB_ENGINE: form.engine, DB_TRANSPORT: form.transport })) {
+    for (const [key, value] of Object.entries({ MYSQL_TLS: form.tls, MYSQL_ENVIRONMENT: form.environment, MYSQL_AI_LEVEL: form.level, MYSQL_ALLOW_DDL: form.allowDdl ? 'true' : 'false', DB_ENGINE: form.engine, DB_TRANSPORT: form.transport, ...(form.engine === 'redis' ? { DB_REDIS_MODE: form.redisMode } : {}) })) {
       if (original[key] === undefined) original[key] = value
     }
   } catch (error) {

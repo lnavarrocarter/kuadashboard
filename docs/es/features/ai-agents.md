@@ -135,7 +135,7 @@ Además, para los agentes:
 
 El ensayo corre con el usuario de escritura en una transacción que se revierte, con triggers y cascadas incluidos, y muestra hasta 5 filas antes y después, enmascaradas. Al aprobar se revisa la sentencia otra vez. Se aborta si las filas cambiaron desde el ensayo, si un `UPDATE` daría otros valores o si toca otra cantidad de filas. Los cambios aplicados guardan cómo deshacerse, sellado como en el visor de datos. Deshacer es una nueva solicitud, y se aborta si esas filas se escribieron otra vez desde entonces.
 
-**Redis y Valkey en niveles 1 a 3.** Las conexiones Redis y Valkey ofrecen todos los niveles. Cluster y Sentinel llegan en una etapa posterior de #547.
+**Redis y Valkey en niveles 1 a 3.** Las conexiones Redis y Valkey ofrecen todos los niveles. Una conexión puede ser un servidor o un maestro detrás de Sentinel: el diálogo de conexión pide el host y puerto del primer sentinel, más sentinels, el nombre del maestro y el usuario y contraseña propios de los sentinels. KUA pregunta a los sentinels dónde está el maestro y se conecta a él. Las conexiones Sentinel todavía no pueden usar túnel SSH ni proxy. Cluster llega en una etapa posterior de #547.
 - `describe_database` sin `schema` entrega el servidor, la memoria, los clientes y el keyspace. Con `schema` `db0`, `db1`… entrega una primera página de nombres de claves, agrupados por prefijo.
 - `database_health` entrega el slow log por nombre de comando y duración, nunca sus argumentos, más un resumen de los clientes (nunca sus direcciones) y los eventos de latencia.
 - `list_redis_keys` recorre el keyspace con `SCAN` y se detiene en su cantidad, y su cursor sigue desde ahí. Nunca se usa `KEYS`.

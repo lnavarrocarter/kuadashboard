@@ -172,6 +172,24 @@ describe('DatabaseConnectModal (#544)', () => {
     expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys).toMatchObject({ DB_ENGINE: 'redis', MYSQL_HOST: 'cache.example.lan', MYSQL_DATABASE: '3', MYSQL_TLS: 'verify', MYSQL_WRITE_USER: 'kua_rw' })
   })
 
+  it('Redis behind Sentinel (#547): the first sentinel, the master name and its password go to their own keys', async () => {
+    const calls = respond(call => (call.url === '/api/cloud/mysql/test' ? [200, { ok: true, version: '7.4.1', engine: 'redis', latencyMs: 2, grants: ['db 0', 'master mymaster via Sentinel'], writer: null }] : [200, {}]))
+    const wrapper = mountModal()
+    await flushPromises()
+    await wrapper.get('[data-test="db-name"]').setValue('Cache HA')
+    await wrapper.get('[data-test="db-engine-redis"]').trigger('click')
+    await wrapper.get('[data-test="db-redis-mode-sentinel"]').trigger('click')
+    expect(wrapper.get('[data-test="db-port"]').attributes('placeholder')).toBe('26379')
+    await wrapper.get('[data-test="db-host"]').setValue('s1.lan')
+    expect(wrapper.get('[data-test="db-connect-button"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="db-redis-master"]').setValue('mymaster')
+    await wrapper.get('[data-test="db-redis-sentinels"]').setValue('s2.lan:26379')
+    await wrapper.get('[data-test="db-redis-sentinel-password"]').setValue('sp')
+    await wrapper.get('[data-test="db-connect-button"]').trigger('click')
+    await flushPromises()
+    expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys).toMatchObject({ DB_ENGINE: 'redis', DB_REDIS_MODE: 'sentinel', MYSQL_HOST: 's1.lan', DB_REDIS_MASTER: 'mymaster', DB_REDIS_SENTINELS: 's2.lan:26379', DB_REDIS_SENTINEL_PASSWORD: 'sp' })
+  })
+
   it('plans (#558): on Free, levels 2 and 3 show as Pro and a saved level 3 is kept with a note', async () => {
     respond(call => {
       if (call.url === '/api/system/plan') return [200, { plan: 'free', features: { agents: false }, limits: {} }]

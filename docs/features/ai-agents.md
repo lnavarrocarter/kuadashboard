@@ -135,7 +135,7 @@ On top of that, for agents:
 
 The rehearsal runs with the write user in a transaction that rolls back, triggers and cascades included, and shows up to 5 rows before and after, masked. Approving checks the statement again. It aborts if the rows changed since the rehearsal, if an `UPDATE` would give other values, or if it touches another number of rows. Applied changes keep an undo, sealed like the data viewer's. The undo is a new request, and it aborts if those rows were written again since.
 
-**Redis and Valkey at levels 1 to 3.** Redis and Valkey connections offer every level. Cluster and Sentinel come in a later step of #547.
+**Redis and Valkey at levels 1 to 3.** Redis and Valkey connections offer every level. A connection can be one server or a master behind Sentinel: the connect dialog takes the first sentinel's host and port, more sentinels, the master's name and the sentinels' own user and password. KUA asks the sentinels where the master is and connects to it. Sentinel connections cannot use an SSH tunnel or a proxy yet. Cluster comes in a later step of #547.
 - `describe_database` without `schema` gives the server, memory, clients and keyspace. With `schema` `db0`, `db1`… it gives a first page of key names, grouped by prefix.
 - `database_health` gives the slow log by command name and duration, never its arguments, plus a summary of clients (never their addresses) and latency events.
 - `list_redis_keys` walks the keyspace with `SCAN` and stops at its count, and its cursor continues from there. `KEYS` is never used.

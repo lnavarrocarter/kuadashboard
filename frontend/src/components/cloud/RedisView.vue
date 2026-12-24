@@ -4,7 +4,7 @@
       <h2>
         <i data-lucide="layers"></i>
         {{ overview?.server?.engine === 'valkey' ? 'Valkey' : t('databases.redis.title') }}
-        <small v-if="overview?.server" data-test="redis-server">{{ overview.server.version }} · {{ overview.server.mode }}<template v-if="overview.server.role"> · {{ overview.server.role }}</template></small>
+        <small v-if="overview?.server" data-test="redis-server">{{ overview.server.version }} · {{ overview.server.mode }}<template v-if="overview.server.role"> · {{ overview.server.role }}</template><template v-if="overview.server.sentinel"> · {{ t('databases.redis.viaSentinel', { name: overview.server.sentinel }) }}</template></small>
       </h2>
       <span v-if="readAt" class="text-dim mono-xs">{{ t('mysql.readAt', { when: new Date(readAt).toLocaleTimeString() }) }}</span>
       <button class="btn sm" type="button" :disabled="loading" data-test="redis-refresh" @click="refresh">
