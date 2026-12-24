@@ -14,6 +14,7 @@
  *   POST /changes {sql, reason}   preview a write an agent proposes (level 3) and store it as a plan
  *   GET /changes, /changes/:id    the plans, newest first (?status=pending)
  *   POST /changes/:id/reject      close a pending plan without running it
+ *   POST /changes/:id/revert      propose the undo of an applied UPDATE/DELETE (desktop app only, #539)
  *
  * There is no route that applies a change: a person approves it in the KUA desktop app, which
  * asks the server through its IPC channel (server.js), out of reach of anything that speaks HTTP.
@@ -31,6 +32,7 @@
  * not in answers, logs or errors. Only /query reads the rows of a user table.
  */
 
+const { desktopGate } = require('../lib/desktopGate');
 const express = require('express');
 const { getStore } = require('../lib/credentialStore');
 const { createMysqlClient } = require('../lib/mysql/client');
@@ -217,9 +219,13 @@ function createMysqlRouter({
     // program using the KUA API, and is shown as one (lib/agentPlanGuard.js guards it as an agent).
     const requesterOf = req => (isAgent(req) ? 'mcp' : 'api');
     // An agent reads only the plans of connections that still allow it level 3.
+    // An undo (revertOf) holds the table's real values and is the person's own: agents never see it.
     const agentMayRead = async plan => {
+      if (plan.revertOf) return false;
       try { return (await resolveProfile(plan.profileId)).policy.level >= 3; } catch { return false; }
     };
+    // Its statement is shown only to the desktop app (the browser build sees that it exists).
+    const shown = (req, plan) => (plan.sealed && desktopGate.allows(req) ? changes.reveal(plan) : plan);
     router.post('/changes', async (req, res) => {
       try {
         res.json(await changes.preview({ profileId: req.get('X-Profile-Id') || '', sql: req.body?.sql, reason: req.body?.reason, actor: requesterOf(req) }));
@@ -237,14 +243,17 @@ function createMysqlRouter({
           const allowed = await Promise.all(plans.map(agentMayRead));
           plans = plans.filter((_, index) => allowed[index]);
         }
-        res.json({ changes: plans });
+        res.json({ changes: plans.map(plan => shown(req, plan)) });
       } catch (error) { fail(res, error); }
     });
     router.get('/changes/:id', async (req, res) => {
       try {
         const plan = changes.get(req.params.id);
-        if (isAgent(req) && !(await agentMayRead(plan))) throw Object.assign(new Error(`This connection no longer lets agents request changes. ${POLICY_HINT}`), { kind: 'policy' });
-        res.json(plan);
+        if (isAgent(req) && !(await agentMayRead(plan))) {
+          if (plan.revertOf) throw Object.assign(new Error(`No MySQL change "${req.params.id}"`), { kind: 'not_found' });
+          throw Object.assign(new Error(`This connection no longer lets agents request changes. ${POLICY_HINT}`), { kind: 'policy' });
+        }
+        res.json(shown(req, plan));
       } catch (error) { fail(res, error); }
     });
     // Rejecting is the person's decision too: from the KUA UI.
@@ -253,6 +262,15 @@ function createMysqlRouter({
         if (isAgent(req)) throw Object.assign(new Error('Only the user rejects a change, in KUA → MySQL → Requests'), { kind: 'policy' });
         res.json(changes.reject(req.params.id, { by: 'ui' }));
       } catch (error) { fail(res, error); }
+    });
+    // Undoing a change is the person's decision, in the desktop app: the undo carries the rows as
+    // they were. It is a new plan, approved like any other.
+    router.post('/changes/:id/revert', async (req, res) => {
+      try {
+        if (isAgent(req)) throw Object.assign(new Error('Only the user undoes a change, in KUA → MySQL → Requests'), { kind: 'policy' });
+        if (!desktopGate.require(req, res, 'undo a MySQL change')) return;
+        res.json(changes.reveal(await changes.revert(req.params.id)));
+      } catch (error) { fail(res, readError(error)); }
     });
   }
 

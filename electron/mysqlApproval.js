@@ -13,18 +13,28 @@ const UNSAFE_TEXT = new RegExp(UNSAFE_CHARS);
 const UNSAFE_TEXT_ALL = new RegExp(UNSAFE_CHARS, 'g');
 // writeStatement.js refuses longer statements, so the dialog always shows all of it.
 const MAX_SHOWN_SQL = 4000;
+// The undo of a change (#539) is written by KUA from the rows it kept, and may be long: the dialog
+// shows its start; KUA → MySQL → Requests shows all of it.
+const MAX_SHOWN_UNDO = 1500;
 
 const sha256 = text => crypto.createHash('sha256').update(text).digest('hex');
 const oneLine = text => String(text || '').replace(UNSAFE_TEXT_ALL, '').replace(/\s+/g, ' ').trim();
 
 function approvalDialog(plan) {
   const rows = plan.kind === 'ddl' ? 'not counted (DDL)' : String(plan.expectedRows ?? 'unknown');
-  const requester = plan.requestedBy === 'mcp' ? 'an AI agent (MCP)' : 'a program using the KUA API';
+  const requester = plan.revertOf ? 'you, in KUA' : plan.requestedBy === 'mcp' ? 'an AI agent (MCP)' : 'a program using the KUA API';
+  const undo = Boolean(plan.revertOf);
+  const shownSql = undo && plan.sql.length > MAX_SHOWN_UNDO
+    ? `${plan.sql.slice(0, MAX_SHOWN_UNDO).replace(UNSAFE_TEXT_ALL, '?')}
+… (${plan.sql.length - MAX_SHOWN_UNDO} more characters: see all of it in KUA → MySQL → Requests)`
+    : undo ? plan.sql.replace(UNSAFE_TEXT_ALL, '?') : plan.sql;
   const reason = oneLine(plan.reason).slice(0, 200);
   const extra = [
     ...(plan.cascades?.length ? [`Foreign keys also change: ${plan.cascades.map(cascade => cascade.table).join(', ')} (not counted).`] : []),
     ...(plan.triggers?.length ? [`Triggers run: ${plan.triggers.map(trigger => trigger.name).join(', ')} (not rehearsed).`] : []),
     ...(plan.kind === 'ddl' ? ['DDL commits at once and cannot be rolled back. Back up the table first.'] : []),
+    ...(plan.ddlImpact ? [`Online DDL (estimate): ${String(plan.ddlImpact.algorithm).toUpperCase()}, lock ${plan.ddlImpact.lock}${plan.ddlImpact.rebuild ? ', rebuilds the table' : ''}.`] : []),
+    ...(undo ? [`This undoes change ${plan.revertOf}: KUA wrote it from the rows as they were before that change.`] : []),
   ];
   const detail = [
     `Environment: ${plan.environment === 'production' ? 'PRODUCTION' : 'not production'}`,
@@ -32,15 +42,15 @@ function approvalDialog(plan) {
     `Risk: ${plan.risk?.level || 'unknown'}`,
     ...extra,
     '',
-    'Statement, exactly as it runs:',
-    plan.sql,
+    undo ? 'Statement KUA wrote:' : 'Statement, exactly as it runs:',
+    shownSql,
     '',
-    `Requested by ${requester}.${reason ? ` Its reason, not checked by KUA: "${reason}"` : ''}`,
+    `Requested by ${requester}.${reason && !undo ? ` Its reason, not checked by KUA: "${reason}"` : ''}`,
   ];
   return {
     type: 'warning',
-    title: 'Apply a MySQL change',
-    message: `Apply this ${(plan.ddl || plan.kind).toUpperCase()} to ${oneLine(plan.table.schema)}.${oneLine(plan.table.name)}?`,
+    title: undo ? 'Undo a MySQL change' : 'Apply a MySQL change',
+    message: `${undo ? 'Undo with' : 'Apply'} this ${(plan.ddl || plan.kind).toUpperCase()} ${undo ? 'on' : 'to'} ${oneLine(plan.table.schema)}.${oneLine(plan.table.name)}?`,
     detail: detail.join('\n'),
     buttons: ['Cancel', 'Apply change'],
     defaultId: 0,
@@ -63,7 +73,9 @@ async function approveMysqlChange({ sender, senderUrl, backendUrl, window, planI
   if (found.error) return found;
   const plan = found.plan;
   if (plan.status !== 'pending') return { plan };
-  if (typeof plan.sql !== 'string' || plan.sql.length > MAX_SHOWN_SQL || UNSAFE_TEXT.test(plan.sql.replace(/[\t\n\r]/g, ' '))) {
+  // An agent's statement is shown whole and in plain text, or not at all. KUA's own undo may hold
+  // any value of the table: its start is shown, with unsafe characters replaced.
+  if (typeof plan.sql !== 'string' || (!plan.revertOf && (plan.sql.length > MAX_SHOWN_SQL || UNSAFE_TEXT.test(plan.sql.replace(/[\t\n\r]/g, ' '))))) {
     return { error: 'This change cannot be shown whole: reject it', code: 'invalid' };
   }
   const { response } = await showMessageBox(window, approvalDialog(plan));

@@ -70,6 +70,7 @@
  *               @aws-sdk/credential-providers
  */
 
+const { guardMysqlPolicy } = require('../lib/desktopGate');
 const express      = require('express');
 function lexLogGroupName(value) {
   const raw = String(value || '');
@@ -5285,10 +5286,13 @@ router.post('/secrets/:name/import-selected', async (req, res) => {
     if (targetProfileId) {
       const existing = await store.getProfile(targetProfileId);
       if (!existing) return res.status(404).json({ error: 'Target profile not found' });
+      // A secret's keys can raise a MySQL agent policy too: only the desktop app does that (#539).
+      if (!guardMysqlPolicy(req, res, await store.getRawKeys(targetProfileId), keys)) return;
       await store.updateProfile(targetProfileId, { keys });
       res.json({ merged: true, profileId: targetProfileId, keysImported: Object.keys(keys).length });
     } else {
       const name = targetProfileName || `Secret: ${secretName}`;
+      if (!guardMysqlPolicy(req, res, null, keys)) return;
       const profile = await store.createProfile({ name, provider: 'generic', category: 'Secrets Manager', keys });
       res.json({ created: true, profileId: profile.id, keysImported: Object.keys(keys).length });
     }
@@ -5335,11 +5339,14 @@ router.post('/secrets/:name/import-to-profile', async (req, res) => {
       // Merge into existing profile
       const existing = await store.getProfile(targetProfileId);
       if (!existing) return res.status(404).json({ error: 'Target profile not found' });
+      // A secret's keys can raise a MySQL agent policy too: only the desktop app does that (#539).
+      if (!guardMysqlPolicy(req, res, await store.getRawKeys(targetProfileId), keys)) return;
       await store.updateProfile(targetProfileId, { keys });
       res.json({ merged: true, profileId: targetProfileId, keysImported: Object.keys(keys).length });
     } else {
       // Create new generic profile from the secret
       const name = targetProfileName || `Secret: ${secretName}`;
+      if (!guardMysqlPolicy(req, res, null, keys)) return;
       const profile = await store.createProfile({ name, provider: 'generic', category: 'Secrets Manager', keys });
       res.json({ created: true, profileId: profile.id, keysImported: Object.keys(keys).length });
     }

@@ -30,6 +30,9 @@ const { summarizeTaskProgress } = require('./taskbarProgress');
 const { buildTrayStatus, parseTrayAction, panelPosition } = require('./trayStatus');
 const { openLinkTarget } = require('./openLink');
 const { approveMysqlChange } = require('./mysqlApproval');
+// Actions only the desktop app may take (lib/desktopGate.js, #539): a new token at each launch,
+// given to the server over the fork IPC channel and to the KUA window through the preload.
+const DESKTOP_TOKEN = require('crypto').randomBytes(32).toString('base64url');
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
@@ -147,6 +150,7 @@ async function forkBackend() {
       silent: true,   // capture stdout/stderr so we can detect readiness
     });
     listenToBackend(backendProcess);
+    backendProcess.send({ type: 'kua:desktop-token', token: DESKTOP_TOKEN });
 
     backendProcess.stdout.on('data', chunk => {
       const text = chunk.toString();
@@ -222,7 +226,7 @@ function backendRequest(method, requestPath, payload, { timeout = 1500 } = {}) {
       path: requestPath,
       method,
       timeout,
-      headers: { Accept: 'application/json', ...(data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}) },
+      headers: { Accept: 'application/json', 'X-KUA-Desktop-Token': DESKTOP_TOKEN, ...(data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}) },
     }, response => {
       let body = '';
       response.setEncoding('utf8');
@@ -730,6 +734,13 @@ function listenToBackend(child) {
     done?.(message);
   });
 }
+
+// Only the KUA window, showing the KUA server, gets the token.
+ipcMain.handle('kua:desktop-token', event => {
+  let sameOrigin = false;
+  try { sameOrigin = new URL(event.senderFrame?.url).origin === new URL(BACKEND_URL).origin; } catch { /* not a URL */ }
+  return mainWindow && event.sender === mainWindow.webContents && sameOrigin ? DESKTOP_TOKEN : null;
+});
 
 ipcMain.handle('mysql:approve-change', (event, planId) => {
   const { dialog } = require('electron');

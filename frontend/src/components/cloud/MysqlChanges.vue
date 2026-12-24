@@ -19,13 +19,16 @@
         <span class="badge" :class="`my-risk-${plan.risk?.level}`">{{ t(`mysql.changes.risk.${plan.risk?.level || 'medium'}`) }}</span>
         <span v-if="plan.environment === 'production'" class="badge my-prod">{{ t('mysql.policy.production') }}</span>
         <span class="badge">{{ t(`mysql.changes.status.${plan.status}`) }}</span>
-        <span class="text-dim my-meta">{{ connectionName(plan.profileId) }} · {{ t(plan.requestedBy === 'mcp' ? 'mysql.changes.byAgent' : 'mysql.changes.byApi') }} · {{ when(plan.createdAt) }}</span>
+        <span class="text-dim my-meta">{{ connectionName(plan.profileId) }} · {{ t(plan.revertOf ? 'mysql.changes.byYou' : plan.requestedBy === 'mcp' ? 'mysql.changes.byAgent' : 'mysql.changes.byApi') }} · {{ when(plan.createdAt) }}</span>
       </header>
       <p v-if="plan.reason" class="my-reason"><span class="text-dim">{{ t('mysql.changes.reasonLabel') }}</span> {{ plan.reason }}</p>
-      <pre class="mono-xs my-sql" data-test="mysql-change-sql">{{ plan.sql }}</pre>
+      <p v-if="plan.revertOf" class="my-reason" data-test="mysql-change-revert-of">{{ t('mysql.changes.revertOf', { id: plan.revertOf }) }}</p>
+      <pre v-if="typeof plan.sql === 'string'" class="mono-xs my-sql" data-test="mysql-change-sql">{{ plan.sql }}</pre>
+      <p v-else class="text-dim my-hint" data-test="mysql-change-sealed">{{ t('mysql.changes.sealed') }}</p>
 
       <ul class="my-facts">
         <li v-if="plan.kind !== 'ddl'">{{ t('mysql.changes.expectedRows', { count: plan.expectedRows ?? '—' }) }}</li>
+        <li v-if="plan.ddlImpact" :class="{ 'my-warn': plan.ddlImpact.algorithm === 'copy' || plan.ddlImpact.lock !== 'none' }" data-test="mysql-change-online">{{ online(plan.ddlImpact) }}</li>
         <li v-if="plan.tableInfo">{{ t('mysql.changes.tableSize', { rows: plan.tableInfo.rowsEstimate ?? '—', size: bytes((plan.tableInfo.dataBytes || 0) + (plan.tableInfo.indexBytes || 0)) }) }}</li>
         <li v-for="reason in plan.risk?.reasons || []" :key="reason" class="my-warn">{{ t(`mysql.changes.reason.${reason}`) }}</li>
         <li v-for="note in plan.notes || []" :key="note" class="my-warn">{{ t(`mysql.changes.note.${note}`) }}</li>
@@ -55,6 +58,15 @@
         {{ t('mysql.changes.applied', { count: plan.affectedRows ?? 0 }) }}<span v-if="plan.binlog"> · binlog {{ plan.binlog.file }}:{{ plan.binlog.position }}</span>
       </p>
       <p v-else-if="plan.error" class="alert-error" data-test="mysql-change-outcome">{{ plan.error }}</p>
+
+      <footer v-if="plan.status === 'applied' && plan.undo" class="my-actions" data-test="mysql-change-undo">
+        <template v-if="plan.undo.available">
+          <button v-if="canApprove" type="button" class="btn" :disabled="busy === plan.id" :data-test="`mysql-change-revert-${plan.id}`" @click="revert(plan)">{{ t('mysql.changes.undo') }}</button>
+          <span class="text-dim my-hint">{{ t('mysql.changes.undoHint', { count: plan.undo.rows }) }}<template v-if="!canApprove"> {{ t('mysql.changes.desktopOnly') }}</template></span>
+        </template>
+        <span v-else class="text-dim my-hint">{{ t(`mysql.changes.undoUnavailable.${plan.undo.reason}`) }}</span>
+        <span v-if="plan.revertedBy" class="text-dim my-hint">{{ t('mysql.changes.undoneBy', { id: plan.revertedBy }) }}</span>
+      </footer>
 
       <footer v-if="plan.status === 'pending'" class="my-actions">
         <template v-if="canApprove">
@@ -102,6 +114,16 @@ function bytes(value) {
   return `${(value / 1024 ** power).toFixed(power ? 1 : 0)} ${units[power]}`
 }
 const when = iso => (iso ? new Date(iso).toLocaleString() : '')
+function online(impact) {
+  const values = { algorithm: t(`mysql.changes.algorithm.${impact.algorithm}`), lock: t(`mysql.changes.lock.${impact.lock}`) }
+  if (impact.enforced) {
+    return t('mysql.changes.onlineEnforced', {
+      algorithm: impact.enforced.algorithm ? impact.enforced.algorithm.toUpperCase() : values.algorithm,
+      lock: impact.enforced.lock ? impact.enforced.lock.toUpperCase() : values.lock,
+    })
+  }
+  return t('mysql.changes.online', { ...values, rebuild: impact.rebuild ? t('mysql.changes.onlineRebuild') : '' })
+}
 
 async function load() {
   loading.value = true
@@ -144,6 +166,23 @@ async function reject(plan) {
     error.value = e.message
   } finally {
     busy.value = ''
+  }
+}
+
+// Undo (#539): KUA proposes the statement that restores the rows; it is approved like any other.
+async function revert(plan) {
+  busy.value = plan.id
+  error.value = ''
+  try {
+    const created = await apiFetch(`/api/cloud/mysql/changes/${encodeURIComponent(plan.id)}/revert`, { method: 'POST', headers: { 'X-Profile-Id': plan.profileId } })
+    statusFilter.value = 'pending'
+    await load()
+    shared.refresh()
+    if (created?.id) approve(created)
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    if (busy.value === plan.id) busy.value = ''
   }
 }
 

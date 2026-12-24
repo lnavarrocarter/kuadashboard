@@ -29,6 +29,7 @@
  *   npm install @google-cloud/resource-manager @google-cloud/container @google-cloud/run @google-cloud/compute
  */
 
+const { guardMysqlPolicy } = require('../lib/desktopGate');
 const express  = require('express');
 const { createDatastoreReader } = require('../lib/gcpDatastore');
 const { createKmsReader } = require('../lib/gcpKms');
@@ -1262,10 +1263,13 @@ router.post('/secrets/:name/import-selected', async (req, res) => {
     if (targetProfileId) {
       const existing = await store.getProfile(targetProfileId);
       if (!existing) return res.status(404).json({ error: 'Target profile not found' });
+      // A secret's keys can raise a MySQL agent policy too: only the desktop app does that (#539).
+      if (!guardMysqlPolicy(req, res, await store.getRawKeys(targetProfileId), keys)) return;
       await store.updateProfile(targetProfileId, { keys });
       res.json({ merged: true, profileId: targetProfileId, keysImported: Object.keys(keys).length });
     } else {
       const name = targetProfileName || `Secret: ${req.params.name}`;
+      if (!guardMysqlPolicy(req, res, null, keys)) return;
       const profile = await store.createProfile({ name, provider: 'generic', category: 'Secret Manager', keys });
       res.json({ created: true, profileId: profile.id, keysImported: Object.keys(keys).length });
     }

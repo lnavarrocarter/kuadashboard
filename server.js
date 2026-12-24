@@ -534,6 +534,8 @@ const mysqlChanges = (() => {
     resolveProfile: id => resolveMysqlProfile(id),
     createClient: profile => createMysqlClient(profile),
     store: createFileStore(require('path').join(require('./lib/account/account').resolveDataDir(), 'mysql-changes.json')),
+    // The undo of applied changes, sealed (#539): it carries the rows as they were.
+    undo: require('./lib/mysql/undoStore').createUndoStore({ directory: require('path').join(require('./lib/account/account').resolveDataDir(), 'mysql-undo') }),
     audit: auditLog,
   });
 })();
@@ -542,11 +544,13 @@ app.use('/api/cloud/mysql',   providerGuard('mysql'), require('./routes/mysql').
 // approved in its native dialog. Nothing reachable over HTTP can send on this channel.
 if (typeof process.send === 'function') {
   process.on('message', message => {
+    // The desktop app's token for actions only it may take (lib/desktopGate.js, #539).
+    if (message?.type === 'kua:desktop-token') { require('./lib/desktopGate').desktopGate.setToken(message.token); return; }
     if (!['mysql:get-change', 'mysql:apply-change'].includes(message?.type) || typeof message.planId !== 'string') return;
     const reply = body => { try { process.send({ type: `${message.type}:result`, requestId: message.requestId, ...body }); } catch { /* the app closed */ } };
     if (!providerActive('mysql')) return reply({ error: 'The MySQL plugin is turned off', code: 'PLUGIN_DISABLED' });
     const run = message.type === 'mysql:get-change'
-      ? async () => mysqlChanges.get(message.planId)
+      ? async () => mysqlChanges.reveal(mysqlChanges.get(message.planId))
       : () => require('./lib/auditContext').runAs('ui', () => mysqlChanges.apply(message.planId, { approvedBy: 'desktop', sqlHash: String(message.sqlHash || '') }));
     run().then(plan => reply({ plan }), error => reply({ error: error.message, code: error.kind || 'failed' }));
   });

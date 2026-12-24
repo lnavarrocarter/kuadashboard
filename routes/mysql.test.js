@@ -307,3 +307,32 @@ test('changes: previewed over HTTP, rejected only by the user, never applied ove
     assert.equal((await subject.request(`/changes/${plan.id}/reject`, { 'X-Profile-Id': 'p1' }, {})).body.rejectedBy, 'ui');
   } finally { await subject.close(); }
 });
+
+test('undo of a change: the desktop app asks for it; agents never see it (#539)', async () => {
+  const TOKEN = 'route-test-desktop-token-0123456789abcdef';
+  require('../lib/desktopGate').desktopGate.setToken(TOKEN);
+  const desktop = require('../lib/desktopGate').desktopGate;
+  assert.ok(desktop.allows({ headers: { 'x-kua-desktop-token': TOKEN } }), 'this test owns the token');
+  const applied = { id: 'a1', profileId: 'p1', status: 'applied', requestedBy: 'mcp', sql: 'DELETE FROM shop.orders WHERE id = 1', undo: { available: true, rows: 1 } };
+  const undo = { id: 'u1', profileId: 'p1', status: 'pending', requestedBy: 'ui', revertOf: 'a1', sealed: true };
+  const reverted = [];
+  const changes = {
+    list: () => [applied, undo],
+    get: id => ({ a1: applied, u1: undo })[id] || (() => { throw Object.assign(new Error('No MySQL change'), { kind: 'not_found' }); })(),
+    reveal: plan => (plan.sealed ? { ...plan, sql: "INSERT INTO shop.orders VALUES (1, 'old')" } : plan),
+    revert: async id => { reverted.push(id); return undo; },
+  };
+  const subject = await serve({ resolveProfile: async () => profileOf({ policy: policyOf(3) }), changes });
+  try {
+    assert.deepEqual((await subject.request('/changes', AGENT)).body.changes.map(plan => plan.id), ['a1'], 'an agent does not list undos');
+    assert.equal((await subject.request('/changes/u1', AGENT)).status, 404);
+    assert.equal((await subject.request('/changes/a1/revert', AGENT, {})).status, 403, 'an agent cannot ask for an undo');
+    const browser = await subject.request('/changes/a1/revert', { 'X-Profile-Id': 'p1' }, {});
+    assert.deepEqual([browser.status, browser.body.code], [403, 'DESKTOP_REQUIRED']);
+    assert.deepEqual(reverted, []);
+    assert.equal((await subject.request('/changes/u1', {})).body.sql, undefined, 'without the desktop app the values stay sealed');
+    const asked = await subject.request('/changes/a1/revert', { 'X-KUA-Desktop-Token': TOKEN }, {});
+    assert.deepEqual([asked.status, asked.body.revertOf, asked.body.sql], [200, 'a1', "INSERT INTO shop.orders VALUES (1, 'old')"]);
+    assert.equal((await subject.request('/changes/u1', { 'X-KUA-Desktop-Token': TOKEN })).body.sql, "INSERT INTO shop.orders VALUES (1, 'old')");
+  } finally { await subject.close(); }
+});

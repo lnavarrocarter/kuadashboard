@@ -45,6 +45,14 @@ contextBridge.exposeInMainWorld('kuaElectron', {
     return ipcRenderer.invoke('mysql:approve-change', String(planId));
   },
 
+  /**
+   * The token for actions only the desktop app may take (#539): raising what AI agents may do,
+   * exporting secrets. Null outside the KUA window.
+   */
+  desktopToken() {
+    return ipcRenderer.invoke('kua:desktop-token');
+  },
+
   /** Current OS platform */
   platform() {
     return process.platform;
