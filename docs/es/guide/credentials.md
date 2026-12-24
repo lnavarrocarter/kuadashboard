@@ -102,3 +102,16 @@ Referencias oficiales: [roles predefinidos](https://www.postgresql.org/docs/curr
 - KUA lee las filas con el usuario de escritura de la conexión si tiene uno, y si no con el de lectura, siempre en una transacción de solo lectura. El usuario de lectura recomendado arriba no puede leer filas, a propósito. Agrega un usuario de escritura en la pestaña **Agentes de IA**, o da al usuario de lectura `SELECT` en las tablas que quieras ver.
 - El registro de auditoría anota qué tabla viste y cuántas filas, nunca sus valores.
 - Una tabla sin clave primaria ni única se puede leer, pero el orden de sus filas entre páginas no está garantizado.
+
+### Editar filas
+
+Cuando la conexión tiene un usuario de escritura y la tabla tiene clave primaria o única, la grilla se puede editar. Nada se escribe hasta que aplicas.
+
+- **Doble clic** en una celda, o selecciónala y presiona **Enter**, para editarla en el lugar. **Tab** pasa a la celda siguiente, **Esc** cancela. El texto largo, los valores con varias líneas y el JSON se abren en el editor bajo la grilla; el JSON se valida antes de guardarlo. **NULL** deja la celda seleccionada en NULL. **Formulario** muestra la fila seleccionada como campos.
+- **+ Fila** agrega una fila; las columnas que dejas vacías toman su valor por defecto, y el servidor llena las columnas autoincrementales y de identidad. **Borrar** marca las filas seleccionadas (clic en el número de fila, Ctrl para sumar más). **Revertir** deshace la celda o las filas seleccionadas, **Ctrl+Z** el último cambio.
+- Las celdas editadas se ven amarillas, las filas nuevas verdes y las borradas rojas y tachadas. La barra de abajo cuenta las filas con cambios pendientes; paginar, ordenar y filtrar esperan a que los apliques o descartes.
+- **Revisar y aplicar** (o **Ctrl+S**) muestra las sentencias exactas con sus valores. KUA las ejecuta en una sola transacción con el usuario de escritura. Cada actualización y borrado verifica que la fila siga como la viste (texto, números, fechas y JSON, comparados exactamente); si alguien la cambió entretanto, no se aplica nada y puedes descartar y recargar.
+- En una conexión marcada como producción, escribes el nombre de la tabla para aplicar.
+- **Deshacer** en la confirmación deja las filas como estaban, también las borradas, completas. El deshacer se guarda cifrado en tu equipo durante 30 días.
+- Un valor largo se carga completo antes de editarlo, así nunca se escribe de vuelta un valor cortado. Las columnas binarias y generadas, y las tablas sin clave, quedan en solo lectura.
+- La edición es solo para ti en la app de escritorio: los agentes de IA nunca escriben filas por el visor. El registro de auditoría anota la tabla y cuántas filas se actualizaron, agregaron y borraron, nunca sus valores. Si la base de datos rechaza un cambio (una clave foránea, un valor duplicado), ves su propio mensaje.
