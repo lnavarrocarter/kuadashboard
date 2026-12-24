@@ -547,12 +547,13 @@ const mysqlWorkload = (() => {
   try {
     const { createWorkloadStore } = require('./lib/mysql/workload');
     const { createWorkloadSampler } = require('./lib/mysql/workloadSampler');
-    const { listWorkloadTargets, resolveMysqlProfile } = require('./routes/mysql');
+    const { createDatabaseClient, listWorkloadTargets, resolveMysqlProfile } = require('./routes/mysql');
     const store = createWorkloadStore(require('./lib/apm/database').getApmDatabase().db);
     const sampler = createWorkloadSampler({
       listTargets: () => listWorkloadTargets(),
       resolveProfile: id => resolveMysqlProfile(id),
-      createClient: profile => require('./lib/mysql/client').createMysqlClient(profile),
+      // Each connection's own engine: PostgreSQL ones sample with their own client (#546).
+      createClient: profile => createDatabaseClient(profile),
       store,
       active: () => providerActive('mysql'),
     });

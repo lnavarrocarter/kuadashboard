@@ -49,6 +49,8 @@ const { readCell, readRows, tableFromSchema } = require('../lib/databases/rows')
 const { applyEdits, newUndoId, previewEdits } = require('../lib/databases/edits');
 const { runConsoleQuery } = require('../lib/databases/console');
 const { parseWriteStatement, runSqlWrite } = require('../lib/databases/sqlWrites');
+const { evaluatePostgresAdvisor, readPostgresAdvisorFacts } = require('../lib/postgres/advisor');
+const { POSTGRES_COUNTERS } = require('../lib/postgres/workload');
 const { runAgentRead } = require('../lib/postgres/agentRead');
 const { memoryUndoStore } = require('../lib/mysql/undoStore');
 
@@ -117,8 +119,8 @@ async function listWorkloadTargets(store = getStore()) {
   const targets = [];
   for (const profile of profiles) {
     const keys = (await store.getRawKeys(profile.id)) || {};
-    // Workload sampling reads MySQL counters; PostgreSQL has its own sampler to come (#546).
-    if (engineOf(keys) === 'mysql' && ['1', 'true', 'yes', 'on'].includes(String(keys.MYSQL_WORKLOAD || '').toLowerCase()) && (keys.MYSQL_HOST || keys.MYSQL_SOCKET) && keys.MYSQL_USER) targets.push(profile.id);
+    // Each engine samples its own counters (lib/postgres/workload.js for PostgreSQL, #546).
+    if (['1', 'true', 'yes', 'on'].includes(String(keys.MYSQL_WORKLOAD || '').toLowerCase()) && (keys.MYSQL_HOST || keys.MYSQL_SOCKET) && keys.MYSQL_USER) targets.push(profile.id);
   }
   return targets;
 }
@@ -157,6 +159,7 @@ function createMysqlRouter({
   health = readHealth,
   postgres = { overview: postgresReads.readOverview, schema: postgresReads.readSchema, health: postgresReads.readHealth },
   advisorFacts = readAdvisorFacts,
+  postgresAdvisor = { facts: readPostgresAdvisorFacts, evaluate: evaluatePostgresAdvisor },
   workload = null,
   undo = memoryUndoStore(),
   now = () => Date.now(),
@@ -618,9 +621,9 @@ function createMysqlRouter({
   };
   // An agent sees only the schemas its connection lets it use.
   const scopeFor = (req, profile) => (isAgent(req) && profile.agentSchemas ? profile.agentSchemas : null);
-  const summaryFor = (profileId, window, schemas) => {
+  const summaryFor = (profileId, window, schemas, engine = 'mysql') => {
     if (!workload) return null;
-    const summary = summarizeWorkload(workload.store.read(profileId, window));
+    const summary = summarizeWorkload(workload.store.read(profileId, window), engine === 'postgres' ? { counters: POSTGRES_COUNTERS } : {});
     if (!schemas) return summary;
     return { ...summary, digests: summary.digests.filter(digest => !digest.schema || schemas.includes(String(digest.schema).toLowerCase())), tables: summary.tables.filter(table => schemas.includes(String(table.schema).toLowerCase())) };
   };
@@ -635,7 +638,7 @@ function createMysqlRouter({
       const profileId = req.get('X-Profile-Id') || '';
       const profile = await profileFor(req, 1);
       const window = windowOf(req);
-      const summary = summaryFor(profileId, window, scopeFor(req, profile));
+      const summary = summaryFor(profileId, window, scopeFor(req, profile), profile.engine);
       const { latest, ...rest } = summary || {};
       res.json({ ...recordingOf(profileId, profile), window: { hours: window.hours }, ...(summary ? { workload: { ...rest, latestAt: latest?.takenAt ?? null, digestsReason: latest?.digestsReason ?? null } } : {}), policy: profile.policy });
     } catch (error) { fail(res, readError(error)); }
@@ -646,16 +649,17 @@ function createMysqlRouter({
     try {
       const profileId = req.get('X-Profile-Id') || '';
       const profile = await profileFor(req, 1);
-      requireMysqlFamily(profile, 'The advisor');
+      const isPostgres = profile.engine === 'postgres';
       const hit = factsCache.get(profileId);
-      let facts = hit && req.query.refresh !== '1' && now() - hit.at < ADVISOR_CACHE_MS ? hit.facts : null;
+      let facts = hit && hit.engine === profile.engine && req.query.refresh !== '1' && now() - hit.at < ADVISOR_CACHE_MS ? hit.facts : null;
       if (!facts) {
-        facts = await advisorFacts(createClient(profile).session);
-        factsCache.set(profileId, { at: now(), facts });
+        facts = await (isPostgres ? postgresAdvisor.facts : advisorFacts)(createClient(profile).session);
+        factsCache.set(profileId, { at: now(), engine: profile.engine, facts });
       }
       const window = windowOf(req);
       const schemas = scopeFor(req, profile);
-      const report = evaluateAdvisor({ facts, workload: summaryFor(profileId, window, schemas), production: profile.policy.production, schemas });
+      // PostgreSQL (#546): its own checks on its catalogs and statistics (lib/postgres/advisor.js).
+      const report = (isPostgres ? postgresAdvisor.evaluate : evaluateAdvisor)({ facts, workload: summaryFor(profileId, window, schemas, profile.engine), production: profile.policy.production, schemas });
       if (isAgent(req)) record(req, 'MySQL advisor read', { findings: report.findings.length, hours: window.hours });
       res.json({ ...report, ...recordingOf(profileId, profile), window: { hours: window.hours }, readAt: new Date(now()).toISOString(), policy: profile.policy });
     } catch (error) { fail(res, readError(error)); }
@@ -666,7 +670,7 @@ function createMysqlRouter({
     try {
       if (isAgent(req)) throw Object.assign(new Error('Only the user records the workload, in KUA → MySQL → Advisor'), { kind: 'policy' });
       if (!workload?.sampler) throw Object.assign(new Error('Workload recording is not available'), { kind: 'not_found' });
-      requireMysqlFamily(await resolveProfile(req.get('X-Profile-Id') || ''), 'Workload recording');
+      await resolveProfile(req.get('X-Profile-Id') || '');
       res.json(await workload.sampler.sampleNow(req.get('X-Profile-Id')));
     } catch (error) { fail(res, readError(error)); }
   });
@@ -692,10 +696,11 @@ function createMysqlRouter({
     try { undo.removeWhere?.(record => record?.kind === 'viewer-edits' && record.profileId === id); } catch { /* best effort */ }
     try { workload?.store?.forget(id); } catch { /* best effort */ }
     for (const key of cache.keys()) if (key.startsWith(`${id}\u0000`)) cache.delete(key);
+    factsCache.delete(id);
     return result;
   };
 
   return router;
 }
 
-module.exports = { createMysqlRouter, listMysqlConnections, listWorkloadTargets, profileFromKeys, resolveMysqlProfile };
+module.exports = { createDatabaseClient, createMysqlRouter, listMysqlConnections, listWorkloadTargets, profileFromKeys, resolveMysqlProfile };
