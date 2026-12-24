@@ -188,7 +188,7 @@
               <label class="field-label db-grow">
                 <span class="db-label">{{ t('mysql.policy.title') }}</span>
                 <select v-model="form.level" class="ctrl-select" data-test="db-level">
-                  <option v-for="level in ['0', '1', '2', '3']" :key="level" :value="level" :disabled="(isRedis && level > '1') || (levelLocked(level) && savedLevel !== level)">{{ level }} · {{ t(`mysql.policy.level.${level}`) }}{{ levelLocked(level) ? ' · Pro' : '' }}</option>
+                  <option v-for="level in ['0', '1', '2', '3']" :key="level" :value="level" :disabled="(isRedis && level > '2') || (levelLocked(level) && savedLevel !== level)">{{ level }} · {{ t(`mysql.policy.level.${level}`) }}{{ levelLocked(level) ? ' · Pro' : '' }}</option>
                 </select>
                 <small v-if="levelLocked(form.level)" class="text-dim" data-test="db-level-plan">{{ t('databases.plan.limited', { level: form.level }) }}</small>
               </label>
@@ -345,8 +345,8 @@ const canSave = computed(() => Boolean(form.name.trim() && canTest.value))
 
 function chooseEngine(id) {
   form.engine = id
-  // Redis connections offer levels 0 and 1 for now (#547).
-  if (id === 'redis' && Number(form.level) > 1) form.level = '1'
+  // Redis connections offer levels 0 to 2 for now (#547).
+  if (id === 'redis' && Number(form.level) > 2) form.level = '2'
 }
 function stepPort(delta) {
   const current = Number.parseInt(form.port, 10) || defaultPort.value

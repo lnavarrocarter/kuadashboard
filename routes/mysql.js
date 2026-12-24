@@ -55,6 +55,7 @@ const { runAgentRead } = require('../lib/postgres/agentRead');
 const { memoryUndoStore } = require('../lib/mysql/undoStore');
 const { createRedisClient } = require('../lib/redis/client');
 const redisReads = require('../lib/redis/reads');
+const { readValue: readRedisValue } = require('../lib/redis/values');
 const { evaluateRedisAdvisor, readRedisAdvisorFacts } = require('../lib/redis/advisor');
 
 // The engine of a connection (#546): MySQL and MariaDB share one client; PostgreSQL has its own.
@@ -170,7 +171,7 @@ function createMysqlRouter({
   schema = readSchema,
   health = readHealth,
   postgres = { overview: postgresReads.readOverview, schema: postgresReads.readSchema, health: postgresReads.readHealth },
-  redis = { overview: redisReads.readOverview, schema: redisReads.readKeyspace, health: redisReads.readHealth, scan: redisReads.scanKeys },
+  redis = { overview: redisReads.readOverview, schema: redisReads.readKeyspace, health: redisReads.readHealth, scan: redisReads.scanKeys, value: readRedisValue },
   redisAdvisor = { facts: readRedisAdvisorFacts, evaluate: evaluateRedisAdvisor },
   advisorFacts = readAdvisorFacts,
   postgresAdvisor = { facts: readPostgresAdvisorFacts, evaluate: evaluatePostgresAdvisor },
@@ -452,6 +453,24 @@ function createMysqlRouter({
     } catch (error) { fail(res, readError(error)); }
   });
 
+  // The value of one Redis key (#547, level 2), cut to a size and masked by key and field name.
+  // Like /query, every caller is held to the connection's level, whatever headers it sends.
+  router.post('/keys/value', async (req, res) => {
+    const { db, key } = req.body || {};
+    try {
+      const profile = await resolveProfile(req.get('X-Profile-Id') || '');
+      if (profile.engine !== 'redis') throw Object.assign(new Error('Key values are read from Redis connections'), { kind: 'unsupported_engine' });
+      requireLevel(profile.policy, 2);
+      const answer = await redis.value(createClient(profile).valueSession, { db: db ?? profile.db ?? 0, key }, { mode: 'agent', mask: profile.maskColumns || [] });
+      record(req, 'Redis value read', { db: answer.db, key: answer.key, type: answer.type, masked: Boolean(answer.masked) });
+      res.set('Cache-Control', 'no-store');
+      res.json({ ...answer, policy: profile.policy });
+    } catch (error) {
+      record(req, 'Redis value refused', { db: db ?? null, key: typeof key === 'string' ? key.slice(0, 200) : null, reason: error.kind || 'failed' }, 'warning');
+      fail(res, readError(error));
+    }
+  });
+
   // ── Data viewer (#557): rows of one table, read and edited by the person only ──
   // An agent with a shell could call the API without the MCP header, so these routes need the
   // desktop app's token; agents read rows through /query and request changes through /changes,
@@ -493,6 +512,21 @@ function createMysqlRouter({
       throw error;
     }
   };
+
+  // The value of one Redis key in the person's desktop viewer (#547): bigger pages, nothing masked,
+  // read with the write user when the connection has one.
+  router.post('/data/key', async (req, res) => {
+    if (!viewerGate(req, res, 'read the value of a key')) return;
+    try {
+      const profile = await resolveProfile(req.get('X-Profile-Id') || '');
+      if (profile.engine !== 'redis') throw Object.assign(new Error('Key values are read from Redis connections'), { kind: 'unsupported_engine' });
+      const client = createClient(profile);
+      const answer = await redis.value(client.viewerSession || client.valueSession, { db: req.body?.db ?? profile.db ?? 0, key: req.body?.key, cursor: req.body?.cursor }, { mode: 'person' });
+      record(req, 'Redis value viewed', { db: answer.db, key: answer.key, type: answer.type });
+      res.set('Cache-Control', 'no-store');
+      res.json({ ...answer, writer: profile.writer?.user || null, readAt: new Date(now()).toISOString() });
+    } catch (error) { fail(res, readError(error)); }
+  });
 
   router.post('/data/rows', async (req, res) => {
     if (!viewerGate(req, res, 'read the rows of a table')) return;

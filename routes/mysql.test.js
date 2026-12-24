@@ -522,6 +522,42 @@ test('Redis connections (#547): metrics, key names and the advisor at level 1; S
   } finally { await subject.close(); }
 });
 
+test('Redis values (#547, level 2): agents need level 2 and get masked first pages; the person reads pages from the desktop app', async () => {
+  const TOKEN = 'route-test-desktop-token-0123456789abcdef';
+  require('../lib/desktopGate').desktopGate.setToken(TOKEN);
+  const calls = [];
+  const audited = [];
+  const subject = await serve({
+    audit: { log: entry => audited.push(entry) },
+    resolveProfile: async id => profileOf({ id, engine: 'redis', db: 0, user: null, maskColumns: ['nickname'], policy: { level: Number(id.slice(1)), id: 'x', production: false, writeApproval: 'kua-ui' } }),
+    createClient: () => ({ engine: 'redis', session: 'read', valueSession: 'values', viewerSession: 'viewer' }),
+    redis: {
+      value: async (session, input, options) => { calls.push([session, input.db, input.key, input.cursor, options.mode, options.mask]); return { db: input.db, key: input.key, type: 'hash', items: [], done: true, masked: true }; },
+    },
+  });
+  try {
+    const agent = level => ({ 'X-Profile-Id': `l${level}`, 'X-KUA-Actor': 'mcp' });
+    const refused = await subject.request('/keys/value', agent(1), { key: 'user:1' });
+    assert.equal(refused.status, 403);
+    assert.equal(refused.body.needed, 2);
+    // Without the MCP header, a program is held to the level all the same.
+    assert.equal((await subject.request('/keys/value', { 'X-Profile-Id': 'l1' }, { key: 'user:1' })).status, 403);
+    const read = await subject.request('/keys/value', agent(2), { db: 3, key: 'user:1', cursor: '17' });
+    assert.equal(read.status, 200);
+    assert.deepEqual(calls.at(-1), ['values', 3, 'user:1', undefined, 'agent', ['nickname']]);
+    assert.ok(audited.some(entry => entry.action === 'Redis value read' && entry.details.key === 'user:1' && entry.details.masked === true));
+
+    // The viewer: the person, from the desktop app, with the write user's session.
+    assert.equal((await subject.request('/data/key', { 'X-Profile-Id': 'l0' }, { key: 'user:1' })).status, 403);
+    assert.equal((await subject.request('/data/key', { ...agent(3), 'X-KUA-Desktop-Token': TOKEN }, { key: 'user:1' })).status, 403);
+    const viewed = await subject.request('/data/key', { 'X-Profile-Id': 'l0', 'X-KUA-Desktop-Token': TOKEN }, { db: 1, key: 'user:1', cursor: '17' });
+    assert.equal(viewed.status, 200);
+    assert.deepEqual(calls.at(-1), ['viewer', 1, 'user:1', '17', 'person', undefined]);
+  } finally { await subject.close(); }
+  const sql = await serve({ resolveProfile: async id => profileOf({ id, engine: 'mysql', policy: { level: 3, id: 'x', production: false, writeApproval: 'kua-ui' } }), createClient: () => ({ engine: 'mysql' }) });
+  try { assert.equal((await sql.request('/keys/value', { 'X-Profile-Id': 'm' }, { key: 'k' })).body.code, 'unsupported_engine'); } finally { await sql.close(); }
+});
+
 test('Redis profiles: no user needed, a database number, and no workload recording (#547)', async () => {
   const keysById = {
     r: { DB_ENGINE: 'redis', MYSQL_HOST: 'cache', MYSQL_DATABASE: '3', MYSQL_PASSWORD: 'pw', MYSQL_TLS: 'off', MYSQL_WORKLOAD: 'on' },
