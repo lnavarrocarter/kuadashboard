@@ -446,7 +446,7 @@ test('PostgreSQL connections (#546): their own reads, and MySQL-only features re
     await subject.request('/overview', { 'X-Profile-Id': 'my' });
     assert.deepEqual(calls, ['pg overview postgres', 'pg schema public', 'pg health', 'mysql overview']);
 
-    for (const [path, body] of [['/query', { sql: 'SELECT 1' }], ['/explain', { sql: 'SELECT 1' }], ['/changes', { sql: 'DELETE FROM t WHERE id = 1' }]]) {
+    for (const [path, body] of [['/changes', { sql: 'DELETE FROM t WHERE id = 1' }]]) {
       const refused = await subject.request(path, { 'X-Profile-Id': 'pg' }, body);
       assert.equal(refused.status, 400, path);
       assert.equal(refused.body.code, 'unsupported_engine', path);

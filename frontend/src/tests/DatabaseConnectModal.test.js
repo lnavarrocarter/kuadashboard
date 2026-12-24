@@ -126,7 +126,7 @@ describe('DatabaseConnectModal (#544)', () => {
     expect(wrapper.vm.keysOf().DB_TRANSPORT).toBeUndefined()
   })
 
-  it('PostgreSQL (#546): its URL picks the engine and port, and agents get levels 0 and 1 only', async () => {
+  it('PostgreSQL (#546): its URL picks the engine and port, and agents get levels 0 to 2 (#546 stage 2)', async () => {
     const calls = respond(call => (call.url === '/api/cloud/mysql/test' ? [200, { ok: true, version: '17.2', engine: 'postgres', latencyMs: 3, grants: ['member of pg_monitor'], writer: null }] : [200, {}]))
     const wrapper = mountModal()
     await flushPromises()
@@ -140,11 +140,11 @@ describe('DatabaseConnectModal (#544)', () => {
 
     wrapper.vm.form.level = '3'
     await wrapper.get('[data-test="db-engine-postgres"]').trigger('click')
-    expect(wrapper.vm.form.level).toBe('1')
+    expect(wrapper.vm.form.level).toBe('2')
     await wrapper.get('[data-test="db-tab-agents"]').trigger('click')
     expect(wrapper.find('[data-test="db-postgres-levels"]').exists()).toBe(true)
     const levels = wrapper.get('[data-test="db-level"]').findAll('option')
-    expect(levels.map(option => option.attributes('disabled') !== undefined)).toEqual([false, false, true, true])
+    expect(levels.map(option => option.attributes('disabled') !== undefined)).toEqual([false, false, false, true])
 
     await wrapper.get('[data-test="db-connect-button"]').trigger('click')
     await flushPromises()

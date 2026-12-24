@@ -49,6 +49,7 @@ const { readCell, readRows, tableFromSchema } = require('../lib/databases/rows')
 const { applyEdits, newUndoId, previewEdits } = require('../lib/databases/edits');
 const { runConsoleQuery } = require('../lib/databases/console');
 const { parseWriteStatement, runSqlWrite } = require('../lib/databases/sqlWrites');
+const { runAgentRead } = require('../lib/postgres/agentRead');
 const { memoryUndoStore } = require('../lib/mysql/undoStore');
 
 // The engine of a connection (#546): MySQL and MariaDB share one client; PostgreSQL has its own.
@@ -307,7 +308,6 @@ function createMysqlRouter({
     let profile;
     try {
       profile = await resolveProfile(req.get('X-Profile-Id') || '');
-      requireMysqlFamily(profile, 'Reading rows and EXPLAIN');
       requireLevel(profile.policy, 2);
       const { answer, details } = await read(profile, req);
       record(req, action, { sql: statement, ...details });
@@ -320,6 +320,8 @@ function createMysqlRouter({
   };
 
   router.post('/explain', readRoute('MySQL query explained', async (profile, req) => {
+    // PostgreSQL (#546): its own guard, schemas and column origins (lib/postgres/agentRead.js).
+    if (profile.engine === 'postgres') return runAgentRead(createClient(profile).session, profile, { sql: req.body?.sql, mode: 'explain' });
     const parsed = parseReadStatement(req.body?.sql, { mode: 'explain' });
     const answer = await safeSession(profile, parsed, async (query, server) => {
       // MariaDB has no FORMAT=TRADITIONAL.
@@ -330,6 +332,7 @@ function createMysqlRouter({
   }));
 
   router.post('/query', readRoute('MySQL rows read', async (profile, req) => {
+    if (profile.engine === 'postgres') return runAgentRead(createClient(profile).session, profile, { sql: req.body?.sql, limit: req.body?.limit, mode: 'read' });
     const parsed = parseReadStatement(req.body?.sql, { mode: 'read', limit: req.body?.limit });
     const answer = await safeSession(profile, parsed, async (query, server) => {
       const result = await query(parsed.sql, [], {

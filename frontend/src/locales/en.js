@@ -8200,7 +8200,7 @@ export default {
   "databases.postgres.statementsOff": "pg_stat_statements is not installed in this database: add it to shared_preload_libraries and run CREATE EXTENSION pg_stat_statements to see the slowest statements.",
   "databases.postgres.advisorSoon": "The advisor reads MySQL and MariaDB for now; PostgreSQL arrives in a later step of #546.",
   "databases.postgres.changesSoon": "Agents cannot request changes on PostgreSQL connections yet; it arrives in a later step of #546.",
-  "databases.postgres.levelsSoon": "PostgreSQL connections offer levels 0 and 1 for now: reading rows (2) and requesting changes (3) arrive in a later step of #546.",
+  "databases.postgres.levelsSoon": "PostgreSQL connections offer levels 0 to 2 for now: requesting changes (3) arrives in a later step of #546.",
   "mysql.error.unsupported_engine": "Not available for this engine yet",
   'mysql.error.not_found': "Connection not found",
   'mysql.error.invalid_credentials': "User or password refused",

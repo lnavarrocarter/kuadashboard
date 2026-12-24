@@ -102,6 +102,14 @@ jobs:
         options: >-
           --health-cmd="pg_isready -U postgres"
           --health-interval=5s --health-timeout=5s --health-retries=30
+      postgres16:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: kua-it-root
+        ports: ['35416:5432']
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s --health-timeout=5s --health-retries=30
     steps:
       - uses: actions/checkout@v7
 
@@ -121,15 +129,15 @@ jobs:
 
       - name: Run the PostgreSQL integration tests
         env:
-          KUA_POSTGRES_IT: pg17=127.0.0.1:35417
+          KUA_POSTGRES_IT: pg17=127.0.0.1:35417,pg16=127.0.0.1:35416
           KUA_POSTGRES_IT_PASSWORD: kua-it-root
-        run: node --test lib/postgres/structure.integration.test.js
+        run: node --test lib/postgres/structure.integration.test.js lib/postgres/agentRead.integration.test.js
 
       - name: Run the data viewer integration tests
         env:
           KUA_MYSQL_IT: mysql84=127.0.0.1:33084,maria11=127.0.0.1:33011
           KUA_MYSQL_IT_ROOT_PASSWORD: kua-it-root
-          KUA_POSTGRES_IT: pg17=127.0.0.1:35417
+          KUA_POSTGRES_IT: pg17=127.0.0.1:35417,pg16=127.0.0.1:35416
           KUA_POSTGRES_IT_PASSWORD: kua-it-root
         run: node --test lib/databases/rows.integration.test.js lib/databases/edits.integration.test.js lib/databases/console.integration.test.js lib/databases/sqlWrites.integration.test.js
 
