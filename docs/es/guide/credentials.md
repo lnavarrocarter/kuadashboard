@@ -93,3 +93,12 @@ Las conexiones PostgreSQL (PostgreSQL 13+, Amazon RDS y Aurora PostgreSQL, Cloud
 4. Las sentencias más lentas vienen de la extensión `pg_stat_statements` cuando está instalada (`shared_preload_libraries = 'pg_stat_statements'` y luego `CREATE EXTENSION pg_stat_statements;` en la base). KUA lee solo las sentencias cuyos valores PostgreSQL reemplazó por `$1`, `$2`…: los comandos de utilidad como `ALTER ROLE … PASSWORD` nunca se leen.
 
 Referencias oficiales: [roles predefinidos](https://www.postgresql.org/docs/current/predefined-roles.html), [soporte SSL](https://www.postgresql.org/docs/current/libpq-ssl.html) y [pg_stat_statements](https://www.postgresql.org/docs/current/pgstatstatements.html).
+
+## Visor de datos
+
+**Databases → Datos** muestra las filas de una tabla en conexiones MySQL, MariaDB y PostgreSQL. Elige un esquema y una tabla. La grilla pagina las filas (de 50 a 500 por página) en el orden de la clave. Haz clic en una columna para ordenar por ella, y otra vez para invertir el orden. Agrega filtros por columna (`=`, `≠`, `<`, `>`, contiene, empieza con, es NULL). Haz clic en una celda para ver su valor completo, con el JSON ordenado. El texto largo se corta a 2.000 caracteres y los valores binarios se muestran como hex corto. **CSV** y **JSON** exportan la página que ves.
+
+- Las filas solo se muestran en la app de escritorio de KUA, y solo a ti. Un agente de IA nunca lee filas por el visor, sea cual sea el nivel de su conexión. Los agentes leen filas solo con `run_read_query`, según el nivel de la conexión.
+- KUA lee las filas con el usuario de escritura de la conexión si tiene uno, y si no con el de lectura, siempre en una transacción de solo lectura. El usuario de lectura recomendado arriba no puede leer filas, a propósito. Agrega un usuario de escritura en la pestaña **Agentes de IA**, o da al usuario de lectura `SELECT` en las tablas que quieras ver.
+- El registro de auditoría anota qué tabla viste y cuántas filas, nunca sus valores.
+- Una tabla sin clave primaria ni única se puede leer, pero el orden de sus filas entre páginas no está garantizado.

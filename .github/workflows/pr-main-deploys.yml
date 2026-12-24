@@ -125,6 +125,14 @@ jobs:
           KUA_POSTGRES_IT_PASSWORD: kua-it-root
         run: node --test lib/postgres/structure.integration.test.js
 
+      - name: Run the data viewer integration tests
+        env:
+          KUA_MYSQL_IT: mysql84=127.0.0.1:33084,maria11=127.0.0.1:33011
+          KUA_MYSQL_IT_ROOT_PASSWORD: kua-it-root
+          KUA_POSTGRES_IT: pg17=127.0.0.1:35417
+          KUA_POSTGRES_IT_PASSWORD: kua-it-root
+        run: node --test lib/databases/rows.integration.test.js
+
   docs:
     needs: tests
     runs-on: ubuntu-latest

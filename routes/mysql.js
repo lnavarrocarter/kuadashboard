@@ -45,6 +45,7 @@ const { summarizeWorkload } = require('../lib/mysql/workload');
 const { transportFromKeys } = require('../lib/databases/transport');
 const { createPostgresClient } = require('../lib/postgres/client');
 const postgresReads = require('../lib/postgres/structure');
+const { readRows, tableFromSchema } = require('../lib/databases/rows');
 
 // The engine of a connection (#546): MySQL and MariaDB share one client; PostgreSQL has its own.
 const engineOf = keys => (String(keys.DB_ENGINE || '').toLowerCase() === 'postgres' ? 'postgres' : 'mysql');
@@ -62,8 +63,8 @@ const STRUCTURE_CACHE_MS = 30 * 1000;
 const HEALTH_CACHE_MS = 10 * 1000;
 const STATUS_BY_KIND = {
   invalid_profile: 400, invalid_schema: 400, not_found: 404, invalid_credentials: 401, forbidden: 403,
+  unsupported_engine: 400, invalid_request: 400,
   // The tunnel or proxy in front of the server (#545).
-  unsupported_engine: 400,
   ssh_auth: 401, proxy_auth: 401, host_key_unknown: 409, host_key_changed: 502, ssh_failed: 502, proxy_failed: 502,
   policy: 403, schema_not_allowed: 403, invalid_query: 400, no_writer: 409, busy: 429, tls: 502, unreachable: 502, timeout: 504, failed: 502,
 };
@@ -398,6 +399,38 @@ function createMysqlRouter({
   router.get('/overview', cached(() => 'overview', STRUCTURE_CACHE_MS, client => readsOf(client).overview(client.session)));
   router.get('/schemas/:schema', cached(req => `schema:${req.params.schema}`, STRUCTURE_CACHE_MS, (client, req) => readsOf(client).schema(client.session, req.params.schema)));
   router.get('/health', cached(() => 'health', HEALTH_CACHE_MS, client => readsOf(client).health(client.session)));
+
+  // ── Data viewer (#557): the rows of one table, for the person only ────────────
+  // An agent with a shell could call the API without the MCP header, so rows are read only with
+  // the desktop app's token; agents read rows through /query, held to the connection's level.
+  router.post('/data/rows', async (req, res) => {
+    if (!personOnly(req, res)) return;
+    if (!desktopGate.require(req, res, 'read the rows of a table')) return;
+    const { schema: schemaName, table: tableName } = req.body || {};
+    try {
+      if (typeof schemaName !== 'string' || typeof tableName !== 'string' || !tableName) throw Object.assign(new Error('Choose a schema and a table'), { kind: 'invalid_request' });
+      const profile = await resolveProfile(req.get('X-Profile-Id') || '');
+      const client = createClient(profile);
+      // The catalog names the columns and the key: names in the request must be among them.
+      const cacheKey = `${req.get('X-Profile-Id') || ''}\u0000schema:${schemaName}`;
+      const hit = cache.get(cacheKey);
+      const described = hit && now() - hit.at < STRUCTURE_CACHE_MS ? hit.body : await readsOf(client).schema(client.session, schemaName);
+      const table = tableFromSchema(described, tableName);
+      let page;
+      try {
+        page = await readRows(client.viewerSession || client.session, client.engine === 'postgres' ? 'postgres' : 'mysql', table, req.body);
+      } catch (error) {
+        // The read user is meant not to read rows: say which user lacks what, and how to fix it.
+        if (error.kind !== 'forbidden') throw error;
+        throw Object.assign(new Error(profile.writer?.user
+          ? `The write user ${profile.writer.user} cannot read ${schemaName}.${tableName}: grant it SELECT on that table`
+          : `The read user of this connection cannot read the rows of ${schemaName}.${tableName}, by design. Add a write user in the connection's AI agents tab, or grant the read user SELECT on the table`), { kind: 'forbidden' });
+      }
+      record(req, 'Database rows viewed', { schema: schemaName, table: tableName, rows: page.rows.length, offset: page.offset, filters: Array.isArray(req.body.filters) ? req.body.filters.length : 0 });
+      res.set('Cache-Control', 'no-store');
+      res.json({ ...page, keyKind: table.keyKind, readAt: new Date(now()).toISOString() });
+    } catch (error) { fail(res, readError(error)); }
+  });
 
   // ── Workload and advisor (#541): level 1, never values ──────────────────────────
   const windowOf = req => {
