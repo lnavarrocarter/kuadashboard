@@ -414,7 +414,7 @@ test('connect dialog (#544): tests typed keys without saving, keeps stored passw
     const settings = await subject.request('/connection', { 'X-Profile-Id': 'p1' });
     assert.equal(settings.status, 200);
     assert.deepEqual(settings.body.settings, { DB_ENGINE: 'mariadb', MYSQL_HOST: 'db', MYSQL_USER: 'kua_ro', MYSQL_AI_LEVEL: '2', MYSQL_WRITE_USER: 'kua_rw' });
-    assert.deepEqual(settings.body.stored, { MYSQL_PASSWORD: true, MYSQL_WRITE_PASSWORD: true, DB_SSH_PASSWORD: false, DB_SSH_PRIVATE_KEY: false, DB_SSH_PASSPHRASE: false, DB_PROXY_PASSWORD: false });
+    assert.deepEqual(settings.body.stored, { MYSQL_PASSWORD: true, MYSQL_WRITE_PASSWORD: true, DB_SSH_PASSWORD: false, DB_SSH_PRIVATE_KEY: false, DB_SSH_PASSPHRASE: false, DB_PROXY_PASSWORD: false, DB_REDIS_SENTINEL_PASSWORD: false });
     assert.ok(!JSON.stringify(settings.body).includes('stored-'));
     assert.equal((await subject.request('/connection', { 'X-Profile-Id': 'missing' })).status, 404);
 
@@ -572,6 +572,17 @@ test('Redis profiles: no user needed, a database number, and no workload recordi
   await assert.rejects(resolveMysqlProfile('bad', store), { kind: 'invalid_profile' });
   assert.deepEqual(await listWorkloadTargets(store), []);
   assert.deepEqual((await listMysqlConnections(store)).map(connection => connection.engine), ['redis']);
+});
+
+test('Redis behind Sentinel (#547): the sentinels, the master name and its own password; no tunnel, socket or cluster', async () => {
+  const base = { DB_ENGINE: 'redis', DB_REDIS_MODE: 'sentinel', MYSQL_HOST: 's1.lan', DB_REDIS_MASTER: 'mymaster', DB_REDIS_SENTINELS: 's2.lan:26380, [fd00::3], s1.lan:26379', DB_REDIS_SENTINEL_PASSWORD: 'sp', MYSQL_PASSWORD: 'pw', MYSQL_TLS: 'off' };
+  const resolve = keys => resolveMysqlProfile('r', { getRawKeys: async () => keys });
+  const profile = await resolve(base);
+  assert.deepEqual(profile.sentinel, { master: 'mymaster', sentinels: [{ host: 's1.lan', port: 26379 }, { host: 's2.lan', port: 26380 }, { host: 'fd00::3', port: 26379 }], user: null, password: 'sp' });
+  assert.equal((await resolve({ ...base, DB_REDIS_MODE: 'standalone' })).sentinel, undefined);
+  for (const bad of [{ DB_REDIS_MASTER: '' }, { DB_REDIS_MODE: 'cluster' }, { DB_REDIS_MODE: 'other' }, { DB_TRANSPORT: 'ssh' }, { MYSQL_SOCKET: '/tmp/r.sock' }, { DB_REDIS_SENTINELS: 'a b:1' }]) {
+    await assert.rejects(resolve({ ...base, ...bad }), { kind: 'invalid_profile' }, JSON.stringify(bad));
+  }
 });
 
 test('data viewer (#557): the person reads rows from the desktop app; agents and other programs never', async () => {
