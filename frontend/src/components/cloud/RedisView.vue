@@ -53,12 +53,13 @@
       <section v-if="policy" class="rd-policy" data-test="redis-policy">
         <h3>{{ t('mysql.policy.title') }}</h3>
         <div class="rd-levels" role="radiogroup" :aria-label="t('mysql.policy.title')">
-          <label v-for="level in [0, 1]" :key="level" :class="['rd-level', { active: policy.level === level }]" :data-test="`redis-level-${level}`">
-            <input type="radio" name="redis-ai-level" :value="level" :checked="policy.level === level" :disabled="savingLevel" @change="setLevel(level)" />
-            <strong>{{ level }} · {{ t(`databases.redis.level.${level}`) }}</strong>
+          <label v-for="level in LEVELS" :key="level" :class="['rd-level', { active: policy.level === level, locked: levelLocked(level) }]" :data-test="`redis-level-${level}`">
+            <input type="radio" name="redis-ai-level" :value="level" :checked="policy.level === level" :disabled="savingLevel || (levelLocked(level) && policy.level !== level)" @change="setLevel(level)" />
+            <strong>{{ level }} · {{ t(`databases.redis.level.${level}`) }} <span v-if="levelLocked(level)" class="rd-pro" data-test="redis-level-pro">Pro</span></strong>
             <small>{{ t(`databases.redis.levelHint.${level}`) }}</small>
           </label>
         </div>
+        <PlanNote v-if="policy.level > 1" feature="agents" :text="t('databases.plan.limited', { level: policy.level })" />
         <p class="text-dim rd-hint">{{ t('databases.redis.levelsSoon') }}</p>
         <p v-if="levelError" class="alert-error" role="alert">{{ levelError }}</p>
       </section>
@@ -66,6 +67,7 @@
         <summary>{{ t('databases.redis.aclTitle') }}</summary>
         <p class="text-dim">{{ t('databases.redis.aclHint') }}</p>
         <pre class="mono-xs" data-test="redis-acl">{{ ACL }}</pre>
+        <p class="text-dim">{{ t('databases.redis.aclLevel2') }}</p>
       </details>
     </div>
 
@@ -84,12 +86,14 @@
         </label>
         <button class="btn sm primary" type="submit" :disabled="scanning" data-test="redis-scan">{{ scanning ? t('common.loading') : t('databases.redis.scan') }}</button>
       </form>
-      <p class="text-dim rd-hint">{{ t('databases.redis.scanHint') }}</p>
+      <p class="text-dim rd-hint">{{ t('databases.redis.scanHint') }} {{ t('databases.redis.keysHint') }}</p>
       <p v-if="scanError" class="alert-error" role="alert" data-test="redis-scan-error">{{ scanError }}</p>
+      <div :class="['rd-split', { open: Boolean(valueKey) }]">
+      <div class="rd-list">
       <table v-if="keys.length" class="cloud-table" data-test="redis-key-list">
         <thead><tr><th>{{ t('databases.redis.key') }}</th><th>{{ t('databases.redis.type') }}</th><th>TTL</th><th>{{ t('databases.redis.size') }}</th></tr></thead>
         <tbody>
-          <tr v-for="key in keys" :key="key.name">
+          <tr v-for="key in keys" :key="key.name" :class="['rd-key-row', { selected: valueKey === key.name }]" tabindex="0" :data-test="`redis-key-${key.name}`" @click="openValue(key.name)" @keydown.enter="openValue(key.name)">
             <td class="mono-xs rd-key">{{ key.name }}</td>
             <td><span class="badge">{{ key.type }}</span></td>
             <td :class="{ 'text-dim': key.ttlMs === -1 }">{{ key.ttlMs === -1 ? t('databases.redis.noTtl') : msLabel(key.ttlMs) }}</td>
@@ -101,6 +105,57 @@
       <div v-if="scanned" class="rd-more">
         <span class="text-dim" data-test="redis-scan-count">{{ t(scanDone ? 'databases.redis.scanDone' : 'databases.redis.scanPartial', { count: keys.length }) }}</span>
         <button v-if="!scanDone" class="btn sm" type="button" :disabled="scanning" data-test="redis-scan-more" @click="scan(false)">{{ t('databases.redis.more') }}</button>
+      </div>
+      </div>
+
+      <!-- The value of one key (#547, level 2): the person, in the desktop app, a page at a time -->
+      <aside v-if="valueKey" class="rd-value" data-test="redis-value">
+        <header class="rd-value-head">
+          <strong class="mono-xs rd-key">{{ valueKey }}</strong>
+          <button class="btn btn-icon sm" type="button" :title="t('mysql.refresh')" :disabled="valueLoading" data-test="redis-value-refresh" @click="openValue(valueKey, true)"><i data-lucide="refresh-cw"></i></button>
+          <button class="btn btn-icon sm" type="button" :title="t('databases.redis.value.close')" data-test="redis-value-close" @click="closeValue"><i data-lucide="x"></i></button>
+        </header>
+        <p v-if="valueNeedsDesktop" class="gcloud-info-box" data-test="redis-value-desktop">{{ t('databases.redis.value.desktopOnly') }}</p>
+        <p v-else-if="valueError" class="alert-error" role="alert" data-test="redis-value-error">{{ valueError }}</p>
+        <p v-else-if="valueLoading && !value" class="text-dim">{{ t('common.loading') }}</p>
+        <template v-if="value && !valueNeedsDesktop">
+          <div class="rd-value-meta">
+            <span class="badge">{{ value.type }}</span>
+            <span>TTL {{ value.ttlMs === -1 ? t('databases.redis.noTtl') : msLabel(value.ttlMs) }}</span>
+            <span v-if="value.bytes">{{ bytes(value.bytes) }}</span>
+            <span v-if="value.length !== undefined" data-test="redis-value-length">{{ t(value.type === 'string' ? 'databases.redis.value.lengthBytes' : 'databases.redis.value.lengthItems', { count: Number(value.length).toLocaleString() }) }}</span>
+          </div>
+          <p v-if="value.writer" class="text-dim rd-hint">{{ t('databases.redis.value.writer', { user: value.writer }) }}</p>
+
+          <template v-if="value.type === 'string'">
+            <p v-if="value.encoding === 'base64'" class="text-dim rd-hint" data-test="redis-value-binary">{{ t('databases.redis.value.binary') }}</p>
+            <pre class="rd-pre" data-test="redis-value-string">{{ stringShown }}</pre>
+            <p v-if="value.cut" class="text-dim rd-hint" data-test="redis-value-cut">{{ t('databases.redis.value.cut', { shown: bytes(LIMIT_BYTES), total: bytes(value.length) }) }}</p>
+          </template>
+
+          <table v-else-if="value.type === 'hash'" class="cloud-table" data-test="redis-value-items">
+            <thead><tr><th>{{ t('databases.redis.value.field') }}</th><th>{{ t('databases.redis.value.value') }}</th></tr></thead>
+            <tbody><tr v-for="(item, index) in value.items" :key="index"><td class="mono-xs rd-key">{{ item.field }}</td><td class="mono-xs rd-cell">{{ itemText(item) }}</td></tr></tbody>
+          </table>
+
+          <table v-else-if="['list', 'set', 'zset'].includes(value.type)" class="cloud-table" data-test="redis-value-items">
+            <thead><tr><th v-if="value.type !== 'set'">#</th><th>{{ t(value.type === 'list' ? 'databases.redis.value.value' : 'databases.redis.value.member') }}</th><th v-if="value.type === 'zset'">{{ t('databases.redis.value.score') }}</th></tr></thead>
+            <tbody><tr v-for="(item, index) in value.items" :key="index"><td v-if="value.type !== 'set'" class="text-dim">{{ item.index }}</td><td class="mono-xs rd-cell">{{ itemText(item) }}</td><td v-if="value.type === 'zset'">{{ item.score }}</td></tr></tbody>
+          </table>
+
+          <table v-else-if="value.type === 'stream'" class="cloud-table" data-test="redis-value-items">
+            <thead><tr><th>ID</th><th>{{ t('databases.redis.value.fields') }}</th></tr></thead>
+            <tbody><tr v-for="entry in value.items" :key="entry.id"><td class="mono-xs">{{ entry.id }}</td><td class="mono-xs rd-cell"><div v-for="(field, index) in entry.fields" :key="index"><span class="text-dim">{{ field.field }}</span> {{ itemText(field) }}</div></td></tr></tbody>
+          </table>
+
+          <p v-else-if="value.supported === false" class="rd-unavailable" data-test="redis-value-unsupported">{{ t('databases.redis.value.unsupported', { type: value.type }) }}</p>
+
+          <div v-if="value.items && value.type !== 'string'" class="rd-more">
+            <span class="text-dim" data-test="redis-value-count">{{ t(value.done ? 'databases.redis.value.allShown' : 'databases.redis.value.someShown', { count: value.items.length.toLocaleString() }) }}</span>
+            <button v-if="!value.done" class="btn sm" type="button" :disabled="valueLoading" data-test="redis-value-more" @click="moreValue">{{ t('databases.redis.more') }}</button>
+          </div>
+        </template>
+      </aside>
       </div>
     </div>
 
@@ -152,14 +207,16 @@
 </template>
 
 <script setup>
-// Redis and Valkey (#547): server metrics, key names and health of the selected connection, at
-// level 1. Values are never read here; reading and editing them is a later step.
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+// Redis and Valkey (#547): server metrics, key names and health of the selected connection, and the
+// value of one key for the person in the desktop app (level 2 is what agents may read).
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { createIcons, icons } from 'lucide'
 import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
 import { useEnvStore } from '../../stores/useEnvStore'
 import MysqlAdvisor from './MysqlAdvisor.vue'
+import PlanNote from '../PlanNote.vue'
+import { usePlan } from '../../composables/usePlan'
 
 const props = defineProps({
   profileId: { type: String, required: true },
@@ -170,6 +227,13 @@ const emit = defineEmits(['navigate'])
 const { t } = useI18n()
 const { apiFetch } = useApi()
 const envStore = useEnvStore()
+
+const LEVELS = [0, 1, 2]
+// Plans (#558): Free keeps agents at level 1; level 2 is Pro. A stored higher level stays.
+const planRef = shallowRef(null)
+const levelLocked = level => level > 1 && planRef.value?.value?.features?.agents === false
+// The person's viewer cuts a string at this size (lib/redis/values.js LIMITS.person).
+const LIMIT_BYTES = 512 * 1024
 
 const ACL = 'ACL SETUSER kua_ro on >password ~* resetchannels -@all +info +ping +select +scan +type +pttl +ttl +memory|usage +memory|stats +slowlog|get +slowlog|len +client|list +latency|latest +config|get +acl|whoami +dbsize'
 
@@ -190,7 +254,14 @@ const scanning = ref(false)
 const scanned = ref(false)
 const scanDone = ref(false)
 const scanError = ref('')
+const valueKey = ref('')
+const value = ref(null)
+const valueDb = ref(0)
+const valueLoading = ref(false)
+const valueError = ref('')
+const valueNeedsDesktop = ref(false)
 let sequence = 0
+let valueSequence = 0
 
 const headers = () => ({ headers: { 'X-Profile-Id': props.profileId } })
 const readAt = computed(() => (props.activeService === 'health' ? health.value?.readAt : overview.value?.readAt) || '')
@@ -282,6 +353,52 @@ async function scan(fresh) {
   }
 }
 
+// JSON is shown indented; anything else as it came, base64 included.
+const stringShown = computed(() => {
+  const text = value.value?.value ?? ''
+  if (value.value?.encoding === 'base64' || value.value?.cut || !/^\s*[[{]/.test(text)) return text
+  try { return JSON.stringify(JSON.parse(text), null, 2) } catch { return text }
+})
+const itemText = item => (item.encoding === 'base64' ? `base64:${item.value}` : item.value) + (item.cut ? ` … [${bytes(item.bytes)}]` : '')
+
+async function readValue(cursor) {
+  const current = ++valueSequence
+  valueLoading.value = true
+  valueError.value = ''
+  try {
+    const answer = await apiFetch('/api/cloud/mysql/data/key', {
+      method: 'POST',
+      headers: { 'X-Profile-Id': props.profileId, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ db: valueDb.value, key: valueKey.value, ...(cursor ? { cursor } : {}) }),
+    })
+    if (current !== valueSequence) return
+    valueNeedsDesktop.value = false
+    value.value = cursor && value.value ? { ...answer, items: [...value.value.items, ...answer.items] } : answer
+  } catch (e) {
+    if (current !== valueSequence) return
+    if (e.details?.code === 'DESKTOP_REQUIRED') valueNeedsDesktop.value = true
+    else valueError.value = e.message
+  } finally {
+    if (current === valueSequence) valueLoading.value = false
+    nextTick(() => createIcons({ icons }))
+  }
+}
+function openValue(name, again = false) {
+  if (!again && valueKey.value === name && value.value) return
+  valueKey.value = name
+  valueDb.value = scanDb.value
+  value.value = null
+  readValue()
+}
+const moreValue = () => { if (value.value?.cursor && !value.value.done) readValue(value.value.cursor) }
+function closeValue() {
+  valueSequence += 1
+  valueKey.value = ''
+  value.value = null
+  valueError.value = ''
+  valueNeedsDesktop.value = false
+}
+
 function browse(db) {
   scanDb.value = db
   scanMatch.value = ''
@@ -319,7 +436,10 @@ function reset() {
   scanned.value = false
   scanDone.value = false
   scanDb.value = 0
+  closeValue()
 }
+
+watch(() => policy.value, current => { if (current && !planRef.value) planRef.value = usePlan().plan })
 
 watch(() => props.profileId, () => {
   reset()
@@ -365,4 +485,18 @@ defineExpose({ load: loadOverview })
 .rd-grow { flex: 1; min-width: 200px; }
 .rd-key { word-break: break-all; }
 .rd-more { display: flex; gap: 12px; align-items: center; }
+.rd-pro { font-size: 10px; padding: 0 4px; border: 1px solid var(--accent); border-radius: 4px; color: var(--accent); }
+.rd-level.locked { opacity: 0.7; }
+.rd-split { display: grid; gap: 12px; align-items: start; }
+.rd-split.open { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.rd-list { display: grid; gap: 12px; min-width: 0; }
+.rd-key-row { cursor: pointer; }
+.rd-key-row:hover, .rd-key-row.selected { background: var(--bg-hover, rgba(255, 255, 255, 0.04)); }
+.rd-key-row.selected td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+.rd-value { position: sticky; top: 0; border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: grid; gap: 8px; max-height: calc(100vh - 160px); overflow: auto; background: var(--bg-panel); }
+.rd-value-head { display: flex; gap: 6px; align-items: center; }
+.rd-value-head strong { margin-right: auto; }
+.rd-value-meta { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--text-dim); }
+.rd-pre { margin: 0; padding: 8px; background: var(--bg); border-radius: 6px; white-space: pre-wrap; word-break: break-all; font-size: 12px; max-height: 60vh; overflow: auto; }
+.rd-cell { word-break: break-all; white-space: pre-wrap; }
 </style>

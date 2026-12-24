@@ -152,7 +152,7 @@ describe('DatabaseConnectModal (#544)', () => {
     expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys).toMatchObject({ DB_ENGINE: 'postgres', MYSQL_HOST: 'db.example.lan', MYSQL_DATABASE: 'shop' })
   })
 
-  it('Redis (#547): no user needed, a database number, level 1 at most, and no SQL settings', async () => {
+  it('Redis (#547): no user needed, a database number, level 2 at most, and no SQL settings', async () => {
     const calls = respond(call => (call.url === '/api/cloud/mysql/test' ? [200, { ok: true, version: '8.0.1', engine: 'valkey', latencyMs: 2, grants: ['user default', 'db 3'], writer: null }] : [200, {}]))
     const wrapper = mountModal()
     await flushPromises()
@@ -163,10 +163,10 @@ describe('DatabaseConnectModal (#544)', () => {
     await wrapper.get('[data-test="db-use-string"]').setValue(false)
     wrapper.vm.form.level = '3'
     await wrapper.get('[data-test="db-engine-redis"]').trigger('click')
-    expect(wrapper.vm.form.level).toBe('1')
+    expect(wrapper.vm.form.level).toBe('2')
     await wrapper.get('[data-test="db-tab-agents"]').trigger('click')
     const levels = wrapper.get('[data-test="db-level"]').findAll('option')
-    expect(levels.map(option => option.attributes('disabled') !== undefined)).toEqual([false, false, true, true])
+    expect(levels.map(option => option.attributes('disabled') !== undefined)).toEqual([false, false, false, true])
     for (const field of ['db-agent-schemas', 'db-mask-columns', 'db-write-user', 'db-allow-ddl']) expect(wrapper.find(`[data-test="${field}"]`).exists()).toBe(false)
     expect(wrapper.find('[data-test="db-redis-levels"]').exists()).toBe(true)
     await wrapper.get('[data-test="db-connect-button"]').trigger('click')

@@ -52,9 +52,9 @@ describe('RedisView (#547)', () => {
     expect(wrapper.get('[data-test="redis-card-hits"]').text()).toContain('50.0 %')
     expect(wrapper.get('[data-test="redis-card-evicted"]').classes()).toContain('warn')
     expect(wrapper.get('[data-test="redis-keyspace"]').text()).toContain('db3')
-    // Agents take levels 0 and 1 for Redis for now.
-    expect(wrapper.find('[data-test="redis-level-1"]').exists()).toBe(true)
-    expect(wrapper.find('[data-test="redis-level-2"]').exists()).toBe(false)
+    // Agents take levels 0 to 2 for Redis for now.
+    expect(wrapper.find('[data-test="redis-level-2"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="redis-level-3"]').exists()).toBe(false)
   })
 
   it('walks keys with SCAN pages that follow the cursor, never asking for values', async () => {
@@ -93,6 +93,65 @@ describe('RedisView (#547)', () => {
     expect(wrapper.get('[data-test="redis-slowlog"]').text()).toContain('250.0 ms')
     expect(wrapper.get('[data-test="redis-clients"]').text()).toContain('get')
     expect(wrapper.text()).toContain('cannot run LATENCY')
+  })
+})
+
+describe('Redis values (#547)', () => {
+  beforeEach(() => { setActivePinia(createPinia()); settings.lang = 'en' })
+
+  const keysPage = { keys: [{ name: 'user:1', type: 'hash', ttlMs: -1, bytes: 120 }, { name: 'config', type: 'string', ttlMs: -1, bytes: 80 }, { name: 'queue', type: 'list', ttlMs: -1, bytes: 300 }], cursor: '0', done: true }
+
+  it('a click on a key reads its value from the desktop route, and a list continues from its cursor', async () => {
+    const bodies = []
+    respond((url, options) => {
+      if (url.includes('/overview')) return [200, OVERVIEW]
+      if (url.includes('/keys')) return [200, keysPage]
+      if (url.includes('/data/key')) {
+        const body = JSON.parse(options.body)
+        bodies.push(body)
+        if (body.key === 'user:1') return [200, { db: 0, key: 'user:1', type: 'hash', ttlMs: -1, length: 2, items: [{ field: 'name', value: 'Ana' }, { field: 'email', value: 'ana@example.com' }], cursor: '0', done: true, writer: 'kua_rw' }]
+        if (body.key === 'config') return [200, { db: 0, key: 'config', type: 'string', ttlMs: -1, length: 20, value: '{"a":1,"b":[2]}', done: true }]
+        if (!body.cursor) return [200, { db: 0, key: 'queue', type: 'list', ttlMs: -1, length: 3, items: [{ index: 0, value: 'a' }, { index: 1, value: 'b' }], cursor: '2', done: false }]
+        return [200, { db: 0, key: 'queue', type: 'list', ttlMs: -1, length: 3, items: [{ index: 2, value: 'c' }], cursor: '0', done: true }]
+      }
+      return [200, {}]
+    })
+    const wrapper = mount(RedisView, { props: { profileId: 'r1', activeService: 'keys' } })
+    await flushPromises()
+    await wrapper.get('[data-test="redis-key-user:1"]').trigger('click')
+    await flushPromises()
+    expect(bodies[0]).toEqual({ db: 0, key: 'user:1' })
+    expect(wrapper.get('[data-test="redis-value-items"]').text()).toContain('ana@example.com')
+    expect(wrapper.get('[data-test="redis-value"]').text()).toContain('kua_rw')
+
+    await wrapper.get('[data-test="redis-key-config"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="redis-value-string"]').text()).toContain('"b": [')
+
+    await wrapper.get('[data-test="redis-key-queue"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="redis-value-count"]').text()).toContain('2 shown so far')
+    await wrapper.get('[data-test="redis-value-more"]').trigger('click')
+    await flushPromises()
+    expect(bodies.at(-1)).toEqual({ db: 0, key: 'queue', cursor: '2' })
+    expect(wrapper.get('[data-test="redis-value-items"]').text()).toContain('c')
+    expect(wrapper.get('[data-test="redis-value-count"]').text()).toContain('3 shown: that is all')
+    await wrapper.get('[data-test="redis-value-close"]').trigger('click')
+    expect(wrapper.find('[data-test="redis-value"]').exists()).toBe(false)
+  })
+
+  it('outside the desktop app the value says where to read it', async () => {
+    respond(url => {
+      if (url.includes('/overview')) return [200, OVERVIEW]
+      if (url.includes('/keys')) return [200, keysPage]
+      if (url.includes('/data/key')) return [403, { error: 'desktop only', code: 'DESKTOP_REQUIRED' }]
+      return [200, {}]
+    })
+    const wrapper = mount(RedisView, { props: { profileId: 'r1', activeService: 'keys' } })
+    await flushPromises()
+    await wrapper.get('[data-test="redis-key-config"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="redis-value-desktop"]').exists()).toBe(true)
   })
 })
 

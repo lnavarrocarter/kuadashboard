@@ -65,6 +65,7 @@ Todas leen, excepto `apply_application_change`, que aplica un cambio de KUApps q
 | `describe_database` (nivel 1) | Esquemas y tablas con sus tamaños; con `schema`, sus columnas, índices y claves foráneas (`table` deja una tabla). Nunca filas |
 | `database_health` (nivel 1) | Conexiones, procesos (nunca el texto de sus sentencias), esperas por bloqueos y las sentencias normalizadas más lentas |
 | `list_redis_keys` (nivel 1) | Redis y Valkey: una página de nombres de claves con tipo, TTL y tamaño, con `SCAN` (nunca `KEYS`), nunca valores |
+| `read_redis_value` (nivel 2) | Redis y Valkey: el valor de una clave, recortado a un tamaño, con claves y campos sensibles enmascarados |
 | `database_advisor` (nivel 1) | Los hallazgos del advisor MySQL con su evidencia y las sentencias sugeridas (ver [Advisor MySQL](advisor.md#advisor-mysql)) |
 | `database_workload` (nivel 1) | La carga que KUA registró mientras estaba abierto: carga, conexiones y las sentencias normalizadas que más cuestan |
 | `explain_query` (nivel 2) | El plan de un SELECT, como la tabla clásica de EXPLAIN |
@@ -134,17 +135,22 @@ Además, para los agentes:
 
 El ensayo corre con el usuario de escritura en una transacción que se revierte, con triggers y cascadas incluidos, y muestra hasta 5 filas antes y después, enmascaradas. Al aprobar se revisa la sentencia otra vez. Se aborta si las filas cambiaron desde el ensayo, si un `UPDATE` daría otros valores o si toca otra cantidad de filas. Los cambios aplicados guardan cómo deshacerse, sellado como en el visor de datos. Deshacer es una nueva solicitud, y se aborta si esas filas se escribieron otra vez desde entonces.
 
-**Redis y Valkey en nivel 1.** Por ahora las conexiones Redis y Valkey ofrecen el nivel 1. Los valores (nivel 2) y los `SET`, `DEL` y `EXPIRE` aprobados (nivel 3) llegan en una etapa posterior de #547.
+**Redis y Valkey en niveles 1 y 2.** Por ahora las conexiones Redis y Valkey ofrecen los niveles 0 a 2. Los `SET`, `DEL` y `EXPIRE` aprobados (nivel 3) llegan en una etapa posterior de #547.
 - `describe_database` sin `schema` entrega el servidor, la memoria, los clientes y el keyspace. Con `schema` `db0`, `db1`… entrega una primera página de nombres de claves, agrupados por prefijo.
 - `database_health` entrega el slow log por nombre de comando y duración, nunca sus argumentos, más un resumen de los clientes (nunca sus direcciones) y los eventos de latencia.
 - `list_redis_keys` recorre el keyspace con `SCAN` y se detiene en su cantidad, y su cursor sigue desde ahí. Nunca se usa `KEYS`.
 - `database_advisor` revisa la memoria contra `maxmemory`, las evicciones, la fragmentación, las claves grandes y las claves sin TTL de una muestra, los comandos lentos y bloqueantes, las conexiones, la persistencia y la tasa de aciertos.
+- `read_redis_value` (nivel 2, Pro o Team) lee una clave. Un string llega hasta 4 KiB; una lista, set, sorted set, hash o stream entrega sus primeros 100 elementos, cada uno de hasta 512 bytes, con el tamaño total. Los datos binarios llegan en base64. Una clave cuyo nombre parece sensible (password, token, session, email…), y los campos de hash o stream con esos nombres, llegan como `[masked]`, igual que los nombres que agregues en las columnas enmascaradas de la conexión. Los tipos de módulo (JSON, series de tiempo) no se leen.
 
-En Redis, KUA solo corre comandos de lectura: `FLUSHALL`, `FLUSHDB`, `CONFIG SET`, `DEBUG`, `KEYS`, los scripts y las lecturas de valores se rechazan antes de llegar al servidor. Dale a KUA un usuario ACL que solo pueda leer métricas y metadatos de claves:
+En la app de escritorio, un clic en una clave en Bases de datos → Claves te muestra su valor, en páginas más grandes que continúan y sin enmascarar. Lee con el usuario de escritura de la conexión cuando lo hay. Como el visor de tablas, solo funciona en la app de escritorio.
+
+En Redis, KUA solo corre comandos de lectura: `FLUSHALL`, `FLUSHDB`, `CONFIG SET`, `DEBUG`, `KEYS` y los scripts se rechazan antes de llegar al servidor. Los valores solo se leen en nivel 2, y solo con comandos acotados (`GETRANGE`, `LRANGE`, `HSCAN`, `SSCAN`, `ZRANGE`, `XRANGE` con un límite), nunca `GET` ni `HGETALL`. Dale a KUA un usuario ACL que solo pueda leer métricas y metadatos de claves:
 
 ```
 ACL SETUSER kua_ro on >password ~* resetchannels -@all +info +ping +select +scan +type +pttl +ttl +memory|usage +memory|stats +slowlog|get +slowlog|len +client|list +latency|latest +config|get +acl|whoami +dbsize
 ```
+
+Para el nivel 2, agrega las lecturas de valores acotadas: `+strlen +getrange +llen +lrange +hlen +hscan +scard +sscan +zcard +zrange +xlen +xrange`.
 
 `explain_query` es nivel 2 y no 1 porque un plan puede revelar valores: una condición sobre una fila puede volverse "Impossible WHERE", un bit a la vez. El nivel se comprueba en cada llamada a `/api/cloud/mysql/query` y `/explain`, también sin la cabecera del servidor MCP.
 
