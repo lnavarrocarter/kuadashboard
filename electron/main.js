@@ -25,7 +25,7 @@ const path        = require('path');
 const { fork }    = require('child_process');
 const { execSync } = require('child_process');
 const fs = require('fs');
-const { createDesktopLifecycle } = require('./desktopLifecycle');
+const { createDesktopLifecycle, discardPrompt } = require('./desktopLifecycle');
 const { summarizeTaskProgress } = require('./taskbarProgress');
 const { buildTrayStatus, parseTrayAction, panelPosition } = require('./trayStatus');
 const { openLinkTarget } = require('./openLink');
@@ -568,6 +568,9 @@ function createWindow() {
   });
 
   mainWindow.on('closed', () => { mainWindow = null; });
+  // A reloaded or crashed page has lost its unsaved changes: nothing is pending any more (#565).
+  mainWindow.webContents.on('did-navigate', () => desktopLifecycle?.setPendingChanges({ count: 0 }));
+  mainWindow.webContents.on('render-process-gone', () => desktopLifecycle?.setPendingChanges({ count: 0 }));
 
   // Open external links in OS browser, not in Electron window
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -751,6 +754,19 @@ ipcMain.handle('kua:desktop-token', event => {
   return mainWindow && event.sender === mainWindow.webContents && sameOrigin && pageFromKua ? DESKTOP_TOKEN : null;
 });
 
+// The window says how many data-viewer changes are unsaved, so quitting can ask first (#565).
+ipcMain.on('app:pending-changes', (event, state) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return;
+  desktopLifecycle?.setPendingChanges(state && typeof state === 'object' ? state : {});
+});
+
+async function confirmDiscardPending(pending) {
+  const { dialog } = require('electron');
+  const prompt = discardPrompt(pending);
+  const { response } = mainWindow ? await dialog.showMessageBox(mainWindow, prompt) : await dialog.showMessageBox(prompt);
+  return response === 1;
+}
+
 ipcMain.handle('mysql:approve-change', (event, planId) => {
   const { dialog } = require('electron');
   return approveMysqlChange({ sender: event.sender, senderUrl: event.senderFrame?.url, backendUrl: BACKEND_URL, window: mainWindow, planId, askBackend, showMessageBox: dialog.showMessageBox });
@@ -840,13 +856,15 @@ let updateDownloaded = false;
 
 ipcMain.on('app:install-update', () => installUpdate());
 
-function installUpdate() {
+async function installUpdate() {
   console.log('[updater] install-update requested, downloaded:', updateDownloaded);
   if (!updateDownloaded) {
     console.warn('[updater] update not yet downloaded, cannot install');
     if (mainWindow) mainWindow.webContents.send('update:error', 'La actualización no se ha descargado aún');
     return;
   }
+  // Installing quits KUA: unsaved data-viewer changes are asked about first (#565).
+  if (desktopLifecycle && !(await desktopLifecycle.confirmQuit())) return;
   try {
     const { autoUpdater } = require('electron-updater');
     desktopLifecycle?.allowQuit();
@@ -887,6 +905,7 @@ if (!hasSingleInstanceLock) {
     getWindow: () => mainWindow,
     createWindow,
     stopBackend,
+    confirmDiscard: confirmDiscardPending,
     closeToTray: preferences.closeToTray !== false,
     persistCloseToTray: saveCloseToTray,
     destroyTray: () => {

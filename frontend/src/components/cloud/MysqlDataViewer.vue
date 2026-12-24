@@ -221,6 +221,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { createIcons, icons } from 'lucide'
 import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
+import { trackPendingChanges } from '../../composables/usePendingChanges'
 import { buildEdits, cellKey, isJsonType, pendingCount, prettyValue, wholeValue } from '../../utils/dataEdits'
 
 const props = defineProps({
@@ -692,8 +693,9 @@ function exportPage(format) {
   URL.revokeObjectURL(link.href)
 }
 
-// The workspace warns before a tab with pending changes closes.
+// The workspace warns before a tab with pending changes closes, and quitting KUA asks (#565).
 watch(pending, count => emit('pending', count), { immediate: true })
+trackPendingChanges(pending)
 onMounted(() => {
   if (!props.initialSchema || !props.initialTable) return
   schema.value = props.initialSchema
