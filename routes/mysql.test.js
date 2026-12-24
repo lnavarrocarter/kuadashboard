@@ -33,7 +33,7 @@ test('profiles need a host and a user, keep TLS on by default and carry the agen
   const profile = await resolveMysqlProfile('p1', store({ MYSQL_HOST: 'db', MYSQL_PORT: '3307', MYSQL_USER: 'kua_ro', MYSQL_PASSWORD: 'pw', MYSQL_AI_LEVEL: '1' }));
   assert.deepEqual(profile, {
     host: 'db', port: 3307, user: 'kua_ro', password: 'pw', tls: 'verify', ca: null,
-    policy: { level: 1, id: 'structure', production: false, writeApproval: 'kua-ui' }, agentSchemas: null, maskColumns: [], writer: null, allowDdl: false,
+    policy: { level: 1, id: 'structure', production: false, writeApproval: 'kua-ui' }, agentSchemas: null, maskColumns: [], writer: null, allowDdl: false, workload: false,
   });
   const writable = await resolveMysqlProfile('p1', store({ MYSQL_HOST: 'db', MYSQL_USER: 'u', MYSQL_WRITE_USER: 'kua_rw', MYSQL_WRITE_PASSWORD: 'wp', MYSQL_ALLOW_DDL: 'true' }));
   assert.deepEqual([writable.writer, writable.allowDdl], [{ user: 'kua_rw', password: 'wp' }, true]);
@@ -334,5 +334,40 @@ test('undo of a change: the desktop app asks for it; agents never see it (#539)'
     const asked = await subject.request('/changes/a1/revert', { 'X-KUA-Desktop-Token': TOKEN }, {});
     assert.deepEqual([asked.status, asked.body.revertOf, asked.body.sql], [200, 'a1', "INSERT INTO shop.orders VALUES (1, 'old')"]);
     assert.equal((await subject.request('/changes/u1', { 'X-KUA-Desktop-Token': TOKEN })).body.sql, "INSERT INTO shop.orders VALUES (1, 'old')");
+  } finally { await subject.close(); }
+});
+
+test('workload and advisor: level 1, an agent sees only its schemas, only the user records or forgets (#541)', async () => {
+  const t0 = Date.UTC(2026, 11, 24, 10);
+  const sample = (at, calls) => ({ takenAt: at, uptime: 100 + at / 1000, status: { questions: String(calls * 10), threads_connected: '3' }, variables: {}, server: { engine: 'mysql' } });
+  const digests = ['shop', 'hr'].flatMap(schema => [0, 1].map(step => ({ takenAt: t0 + step * 300000, digest: `d-${schema}`, schema, text: `SELECT * FROM \`${schema}\`.\`t\` WHERE x = ?`, calls: 10 + step * 20, totalPs: 1e12 * (1 + step), rowsExamined: 1000 * (1 + step), rowsSent: 1 + step, noIndex: 10 + step * 20, tmpDisk: 0 })));
+  const calls = [];
+  const workload = {
+    store: {
+      read: () => ({ samples: [sample(t0, 1), sample(t0 + 300000, 3)], digests, tables: [] }),
+      coverage: () => ({ since: t0, samples: 2 }),
+      forget: id => calls.push(['forget', id]),
+    },
+    sampler: { lastError: () => null, sampleNow: async id => { calls.push(['sample', id]); return { ok: true }; } },
+  };
+  const facts = { server: { engine: 'mysql', version: '8.4' }, status: { uptime: '100' }, variables: { slow_query_log: 'ON', performance_schema: 'ON' }, indexes: { available: true, value: [] }, tables: { available: true, value: [] }, autoColumns: { available: true, value: [] }, indexUsage: { available: true, value: [] } };
+  let level = 1;
+  const subject = await serve({
+    resolveProfile: async () => profileOf({ policy: policyOf(level), agentSchemas: ['shop'], workload: true }),
+    workload, advisorFacts: async () => facts, now: () => t0 + 600000,
+  });
+  try {
+    const seen = (await subject.request('/workload?hours=2', AGENT)).body;
+    assert.equal(seen.recording, true);
+    assert.deepEqual(seen.workload.digests.map(digest => digest.schema), ['shop'], 'an agent sees only the schemas it may use');
+    assert.deepEqual((await subject.request('/workload', { 'X-Profile-Id': 'p1' })).body.workload.digests.map(digest => digest.schema).sort(), ['hr', 'shop'], 'the person sees all');
+    const report = (await subject.request('/advisor', AGENT)).body;
+    assert.ok(report.findings.some(item => item.id === 'full_scan_query'));
+    assert.ok(!JSON.stringify(report.findings).includes('hr'));
+    assert.equal((await subject.request('/workload/sample', AGENT, {})).status, 403);
+    assert.equal((await subject.request('/workload/sample', { 'X-Profile-Id': 'p1' }, {})).body.ok, true);
+    assert.deepEqual(calls, [['sample', 'p1']]);
+    level = 0;
+    assert.equal((await subject.request('/advisor', AGENT)).status, 403, 'level 0: nothing for agents');
   } finally { await subject.close(); }
 });

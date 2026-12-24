@@ -215,6 +215,10 @@
         </template>
       </div>
 
+      <div v-if="activeService === 'advisor'" class="tab-panel" data-test="mysql-advisor-panel">
+        <MysqlAdvisor :profile-id="profileId" />
+      </div>
+
       <div v-if="activeService === 'changes'" class="tab-panel" data-test="mysql-changes-panel">
         <MysqlChanges :profile-id="profileId" />
       </div>
@@ -229,6 +233,7 @@ import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
 import { useEnvStore } from '../../stores/useEnvStore'
 import MysqlErDiagram from './MysqlErDiagram.vue'
+import MysqlAdvisor from './MysqlAdvisor.vue'
 import MysqlChanges from './MysqlChanges.vue'
 
 // MySQL / MariaDB (#532): structure and health of the selected connection, read-only. The rows

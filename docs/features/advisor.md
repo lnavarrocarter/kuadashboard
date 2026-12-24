@@ -63,6 +63,23 @@ The first analysis of a scope is the baseline and raises no alerts. The same cha
 
 New high findings and expired acceptances also raise a **system notification** (Windows, macOS, Linux). Turn it off in **Help & Options → Options → Posture notifications**; the alerts stay in the bell. Alerts compare analyses KUA already ran: they never call a cloud provider by themselves.
 
+## MySQL advisor
+
+**MySQL → Advisor** reviews a MySQL or MariaDB connection with deterministic checks, each with its evidence:
+
+| Category | Checks |
+| --- | --- |
+| Indexes | Redundant indexes (their columns start another index), indexes not used in at least a week of server uptime |
+| Tables | InnoDB tables without a primary key, tables on another engine, free space left by deletes, `AUTO_INCREMENT` near the maximum of its type |
+| Configuration | Connections near `max_connections`, slow query log off, `performance_schema` off, relaxed durability on a production connection, temporary tables on disk, buffer pool misses |
+| Queries | Statements that read 100 rows or more per row returned without an index, statements that take a fifth of the time or more, row lock waits, joins without an index |
+
+The checks on load need **Record workload**, off for each connection until you turn it on. KUA then samples the connection every 5 minutes while it is open, never when it is closed. Each sample takes the server's counters, the normalized statements from `performance_schema` (values replaced by `?`) and the size of the tables, and never reads a row. Samples stay in KUA's local database for 30 days; **Forget history** deletes them. The window can be 1 hour, 24 hours, 7 days or 30 days. A server restart starts the counters again, and the advisor says so.
+
+The read user needs the grants of level 1 (`PROCESS`, `SELECT` on `performance_schema`, `REFERENCES` on the schemas). Without `performance_schema` (off by default on MariaDB), the checks on statements and index use are skipped, and the advisor tells you why.
+
+Each finding can carry the statements that would fix it, such as `ALTER TABLE … DROP INDEX`, `OPTIMIZE TABLE` or `SET PERSIST`. KUA does not run them. Review them first: an index can serve a query the advisor has not seen, and a server setting affects every database on that server. AI agents read the same findings with `database_advisor` and the load with `database_workload` (level 1), only for the schemas the connection lets them use.
+
 ## Scheduled analysis
 
 Below the findings, **Scheduled analysis** makes KUA analyse that scope on its own, so the history and the posture alerts keep moving while nobody has the overview open: every 6, 12 or 24 hours on Pro, and also every hour on Team. A scheduled run calls the same route as the overview, so its results match an interactive scan.

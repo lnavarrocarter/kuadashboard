@@ -1,0 +1,231 @@
+<template>
+  <div class="my-advisor" data-test="mysql-advisor">
+    <section class="my-recording" data-test="mysql-advisor-recording">
+      <div class="my-recording-head">
+        <label class="my-switch">
+          <input type="checkbox" :checked="recording" :disabled="saving" data-test="mysql-advisor-record" @change="setRecording($event.target.checked)">
+          <span>{{ t('mysql.advisor.record') }}</span>
+        </label>
+        <div class="btn-toggle-group" role="group">
+          <button v-for="option in WINDOWS" :key="option" type="button" :aria-pressed="hours === option" :class="['btn', 'sm', { active: hours === option }]"
+                  :data-test="`mysql-advisor-window-${option}`" @click="hours = option">{{ t(`mysql.advisor.window.${option}`) }}</button>
+        </div>
+        <button type="button" class="btn sm" :disabled="busy" data-test="mysql-advisor-sample" @click="sampleNow">{{ t('mysql.advisor.sampleNow') }}</button>
+        <button v-if="coverage.samples" type="button" class="btn sm" :disabled="busy" data-test="mysql-advisor-forget" @click="forget">{{ t('mysql.advisor.forget') }}</button>
+      </div>
+      <p class="text-dim my-hint">
+        {{ t(recording ? 'mysql.advisor.recordingOn' : 'mysql.advisor.recordingOff') }}
+        <template v-if="coverage.samples"> {{ t('mysql.advisor.coverage', { count: coverage.samples, since: when(coverage.since) }) }}</template>
+      </p>
+      <p v-if="lastError" class="alert-error" role="alert" data-test="mysql-advisor-sample-error">{{ t('mysql.advisor.sampleFailed', { message: lastError.message }) }}</p>
+    </section>
+
+    <p v-if="error" class="alert-error" role="alert">{{ error }}</p>
+    <p v-if="loading && !report" class="text-dim">{{ t('mysql.advisor.loading') }}</p>
+
+    <section v-if="workload?.enough" class="my-load" data-test="mysql-advisor-load">
+      <div class="my-stat"><span class="text-dim">{{ t('mysql.advisor.qps') }}</span><strong>{{ workload.rates.qps }}</strong></div>
+      <div class="my-stat"><span class="text-dim">{{ t('mysql.advisor.peakConnections') }}</span><strong>{{ workload.peak.threadsConnected }}</strong></div>
+      <div class="my-stat"><span class="text-dim">{{ t('mysql.advisor.peakRunning') }}</span><strong>{{ workload.peak.threadsRunning }}</strong></div>
+      <div v-if="workload.restarts" class="my-stat my-warn"><span class="text-dim">{{ t('mysql.advisor.restarts') }}</span><strong>{{ workload.restarts }}</strong></div>
+      <svg v-if="sparkline" class="my-spark" viewBox="0 0 200 40" preserveAspectRatio="none" role="img" :aria-label="t('mysql.advisor.qpsOverTime')">
+        <polyline :points="sparkline" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" />
+      </svg>
+    </section>
+
+    <section v-if="report" class="my-findings">
+      <h4>{{ t('mysql.advisor.findings', { count: report.findings.length }) }}</h4>
+      <p v-if="!report.findings.length" class="text-dim" data-test="mysql-advisor-clean">{{ t('mysql.advisor.clean') }}</p>
+      <article v-for="item in report.findings" :key="item.id" class="my-finding" :class="`sev-${item.severity}`" :data-test="`mysql-advisor-finding-${item.id}`">
+        <header>
+          <span class="badge" :class="`my-sev-${item.severity}`">{{ t(`mysql.advisor.severity.${item.severity}`) }}</span>
+          <strong>{{ t(`mysql.advisor.rule.${item.id}.title`, params(item)) }}</strong>
+          <span class="text-dim my-meta">{{ t(`mysql.advisor.category.${item.category}`) }}</span>
+        </header>
+        <p class="my-body">{{ t(`mysql.advisor.rule.${item.id}.body`, params(item)) }}</p>
+        <table v-if="item.items.length" class="cloud-table my-items">
+          <thead><tr><th v-for="column in columnsOf(item)" :key="column">{{ t(`mysql.advisor.field.${column}`) }}</th></tr></thead>
+          <tbody>
+            <tr v-for="(row, index) in item.items" :key="index">
+              <td v-for="column in columnsOf(item)" :key="column" :class="{ 'mono-xs': MONO.has(column) }">{{ cell(row[column], column) }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-if="item.truncated" class="text-dim my-hint">{{ t('mysql.advisor.more', { count: item.count - item.items.length }) }}</p>
+        <details v-if="item.suggestions.length" class="my-suggest">
+          <summary>{{ t('mysql.advisor.suggestions', { count: item.suggestions.length }) }}</summary>
+          <pre class="mono-xs my-sql" data-test="mysql-advisor-suggestions">{{ item.suggestions.join(';\n') }};</pre>
+          <p class="text-dim my-hint">{{ t('mysql.advisor.suggestionsHint') }}</p>
+        </details>
+      </article>
+      <ul v-if="report.sources.length" class="my-sources text-dim" data-test="mysql-advisor-sources">
+        <li v-for="source in report.sources" :key="source.id">{{ t(`mysql.advisor.source.${source.reason}`, { check: t(`mysql.advisor.sourceName.${source.id}`), days: source.days ?? 0 }) }}</li>
+      </ul>
+    </section>
+
+    <section v-if="workload?.digests?.length" class="my-digests">
+      <h4>{{ t('mysql.advisor.topStatements') }}</h4>
+      <table class="cloud-table" data-test="mysql-advisor-digests">
+        <thead><tr>
+          <th>{{ t('mysql.advisor.field.text') }}</th><th>{{ t('mysql.advisor.field.calls') }}</th><th>{{ t('mysql.advisor.field.avgMs') }}</th>
+          <th>{{ t('mysql.advisor.field.share') }}</th><th>{{ t('mysql.advisor.field.examinedPerSent') }}</th><th>{{ t('mysql.advisor.field.noIndexCalls') }}</th>
+        </tr></thead>
+        <tbody>
+          <tr v-for="digest in workload.digests.slice(0, 15)" :key="`${digest.schema}:${digest.digest}`">
+            <td class="mono-xs my-text" :title="digest.text">{{ digest.schema ? `${digest.schema} · ` : '' }}{{ digest.text }}</td>
+            <td>{{ digest.calls }}</td><td>{{ digest.avgMs }}</td><td>{{ percent(digest.share) }}</td>
+            <td :class="{ 'my-warn': digest.examinedPerSent >= 100 }">{{ digest.examinedPerSent }}</td>
+            <td :class="{ 'my-warn': digest.noIndexCalls > 0 }">{{ digest.noIndexCalls }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="text-dim my-hint">{{ t('mysql.advisor.digestHint') }}</p>
+    </section>
+  </div>
+</template>
+
+<script setup>
+import { computed, onMounted, ref, watch } from 'vue'
+import { useApi } from '../../composables/useApi'
+import { useI18n } from '../../composables/useI18n'
+import { useEnvStore } from '../../stores/useEnvStore'
+
+// The MySQL advisor (#541): deterministic findings on the structure and on the workload KUA
+// records while it is open, for this connection only when the person turns recording on.
+const props = defineProps({ profileId: { type: String, default: '' } })
+
+const { t } = useI18n()
+const { apiFetch } = useApi()
+const envStore = useEnvStore()
+
+const WINDOWS = [1, 24, 168, 720]
+const MONO = new Set(['text', 'index', 'coveredBy', 'columns', 'coveredColumns', 'type'])
+const report = ref(null)
+const workload = ref(null)
+const hours = ref(24)
+const loading = ref(false)
+const busy = ref(false)
+const saving = ref(false)
+const error = ref('')
+
+const recording = computed(() => Boolean(report.value?.recording))
+const coverage = computed(() => report.value?.coverage || { samples: 0, since: null })
+const lastError = computed(() => report.value?.lastError || null)
+const headers = () => ({ headers: { 'X-Profile-Id': props.profileId } })
+const when = value => (value ? new Date(value).toLocaleString() : '')
+const percent = value => `${Math.round((value || 0) * 1000) / 10}%`
+
+const sparkline = computed(() => {
+  const points = workload.value?.series || []
+  if (points.length < 2) return ''
+  const max = Math.max(...points.map(point => point.qps || 0), 1)
+  return points.map((point, index) => `${((index / (points.length - 1)) * 200).toFixed(1)},${(40 - ((point.qps || 0) / max) * 38).toFixed(1)}`).join(' ')
+})
+
+function params(item) {
+  return { count: item.count, ...item.params }
+}
+function columnsOf(item) {
+  const keys = []
+  for (const row of item.items) for (const key of Object.keys(row)) if (!keys.includes(key) && key !== 'digest') keys.push(key)
+  return keys
+}
+function cell(value, column) {
+  if (value == null) return '—'
+  if (Array.isArray(value)) return value.join(', ')
+  if (/^(share|used)$/.test(column)) return percent(value)
+  return value
+}
+
+async function load(refresh = false) {
+  if (!props.profileId) return
+  loading.value = true
+  error.value = ''
+  try {
+    const query = `hours=${hours.value}${refresh ? '&refresh=1' : ''}`
+    const [advice, recorded] = await Promise.all([
+      apiFetch(`/api/cloud/mysql/advisor?${query}`, headers()),
+      apiFetch(`/api/cloud/mysql/workload?hours=${hours.value}`, headers()),
+    ])
+    report.value = advice
+    workload.value = recorded.workload || null
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    loading.value = false
+  }
+}
+
+// Recording is a key of the connection (MYSQL_WORKLOAD); KUA samples it every 5 minutes while open.
+async function setRecording(on) {
+  saving.value = true
+  error.value = ''
+  try {
+    const updated = await envStore.updateProfile(props.profileId, { keys: { MYSQL_WORKLOAD: on ? 'on' : 'off' } })
+    if (!updated) throw new Error(envStore.error || t('mysql.policy.saveFailed'))
+    if (on) await apiFetch('/api/cloud/mysql/workload/sample', { method: 'POST', ...headers() })
+    await load()
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    saving.value = false
+  }
+}
+
+async function sampleNow() {
+  busy.value = true
+  error.value = ''
+  try {
+    const answer = await apiFetch('/api/cloud/mysql/workload/sample', { method: 'POST', ...headers() })
+    if (answer?.error) throw new Error(answer.error)
+    await load(true)
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+
+async function forget() {
+  busy.value = true
+  try {
+    await apiFetch('/api/cloud/mysql/workload', { method: 'DELETE', ...headers() })
+    await load()
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+
+watch(hours, () => load())
+watch(() => props.profileId, () => { report.value = null; workload.value = null; load() })
+onMounted(() => load())
+defineExpose({ load })
+</script>
+
+<style scoped>
+.my-advisor { display: grid; gap: 14px; align-content: start; }
+.my-recording { display: grid; gap: 6px; }
+.my-recording-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.my-switch { display: inline-flex; gap: 6px; align-items: center; font-weight: 600; }
+.my-hint { font-size: 12px; margin: 0; }
+.my-load { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+.my-stat { display: grid; gap: 2px; font-size: 12px; }
+.my-stat strong { font-size: 18px; }
+.my-spark { width: 220px; height: 40px; color: var(--accent, #58a6ff); }
+.my-findings, .my-digests { display: grid; gap: 10px; }
+.my-findings > h4, .my-digests > h4 { margin: 0; font-size: 13px; }
+.my-finding { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: grid; gap: 6px; background: var(--bg-panel); }
+.my-finding.sev-high { border-color: var(--danger, #e5534b); }
+.my-finding header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.my-meta { margin-left: auto; font-size: 12px; }
+.my-body { margin: 0; font-size: 13px; }
+.my-sev-high { background: color-mix(in srgb, var(--danger, #e5534b) 25%, transparent); }
+.my-sev-medium { background: color-mix(in srgb, var(--warning, #d29922) 25%, transparent); }
+.my-items { font-size: 12px; }
+.my-warn { color: var(--warning, #d29922); }
+.my-sql { font-variant-ligatures: none; margin: 4px 0; padding: 8px; border-radius: 6px; background: var(--bg-base, #111); white-space: pre-wrap; word-break: break-word; }
+.my-sources { margin: 0; padding-left: 18px; font-size: 12px; }
+.my-text { max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>

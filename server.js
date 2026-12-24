@@ -539,7 +539,29 @@ const mysqlChanges = (() => {
     audit: auditLog,
   });
 })();
-app.use('/api/cloud/mysql',   providerGuard('mysql'), require('./routes/mysql').createMysqlRouter({ changes: mysqlChanges }));
+// MySQL workload history (#541): sampled every 5 minutes while KUA runs, for the connections that
+// record it, into the local APM database.
+const mysqlWorkload = (() => {
+  try {
+    const { createWorkloadStore } = require('./lib/mysql/workload');
+    const { createWorkloadSampler } = require('./lib/mysql/workloadSampler');
+    const { listWorkloadTargets, resolveMysqlProfile } = require('./routes/mysql');
+    const store = createWorkloadStore(require('./lib/apm/database').getApmDatabase().db);
+    const sampler = createWorkloadSampler({
+      listTargets: () => listWorkloadTargets(),
+      resolveProfile: id => resolveMysqlProfile(id),
+      createClient: profile => require('./lib/mysql/client').createMysqlClient(profile),
+      store,
+      active: () => providerActive('mysql'),
+    });
+    sampler.start();
+    return { store, sampler };
+  } catch (error) {
+    console.warn('[mysql] workload history unavailable:', error.message);
+    return null;
+  }
+})();
+app.use('/api/cloud/mysql',   providerGuard('mysql'), require('./routes/mysql').createMysqlRouter({ changes: mysqlChanges, workload: mysqlWorkload }));
 // The KUA desktop app (electron/main.js) forks this server and sends here the changes a person
 // approved in its native dialog. Nothing reachable over HTTP can send on this channel.
 if (typeof process.send === 'function') {

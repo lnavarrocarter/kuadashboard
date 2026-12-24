@@ -64,6 +64,8 @@ Todas leen, excepto `apply_application_change`, que aplica un cambio de KUApps q
 | `list_database_connections` | Conexiones MySQL y MariaDB (id, nombre) con el nivel que permites a los agentes, si son de producción y los esquemas de los que pueden leer filas. No contacta ningún servidor |
 | `describe_database` (nivel 1) | Esquemas y tablas con sus tamaños; con `schema`, sus columnas, índices y claves foráneas (`table` deja una tabla). Nunca filas |
 | `database_health` (nivel 1) | Conexiones, procesos (nunca el texto de sus sentencias), esperas por bloqueos y las sentencias normalizadas más lentas |
+| `database_advisor` (nivel 1) | Los hallazgos del advisor MySQL con su evidencia y las sentencias sugeridas (ver [Advisor MySQL](advisor.md#advisor-mysql)) |
+| `database_workload` (nivel 1) | La carga que KUA registró mientras estaba abierto: carga, conexiones y las sentencias normalizadas que más cuestan |
 | `explain_query` (nivel 2) | El plan de un SELECT, como la tabla clásica de EXPLAIN |
 | `run_read_query` (nivel 2) | Un SELECT, SHOW, DESCRIBE o EXPLAIN revisado: solo lectura, límites de filas y tamaño, columnas sensibles enmascaradas |
 | `preview_database_change` (nivel 3) | Propone un cambio: KUA lo ensaya, lo deshace y espera a que lo apruebes en la app de escritorio |
@@ -99,7 +101,7 @@ Cada conexión MySQL tiene un nivel para agentes, que se elige en el formulario 
 | Nivel | El agente puede |
 | --- | --- |
 | 0 · Apagado | Nada |
-| 1 · Estructura | `describe_database`, `database_health`: sin valores |
+| 1 · Estructura | `describe_database`, `database_health`, `database_advisor`, `database_workload`: sin valores |
 | 2 · Lectura | Además `explain_query` y `run_read_query` |
 | 3 · Pedir escrituras | Además `preview_database_change`: cambios que apruebas en KUA (ver [Proponer cambios en MySQL](#proponer-cambios-en-mysql)) |
 
