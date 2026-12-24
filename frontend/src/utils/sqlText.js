@@ -31,8 +31,21 @@ export const SNIPPETS = [
 
 /** 'insert', 'update' or 'delete' when the statement writes (its first word, after comments). */
 export function writeKind(sql) {
-  const match = /^\s*(?:(?:--[^\n]*(?:\n|$)|#[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)\s*)*(insert|update|delete)\b/i.exec(String(sql || ''))
-  return match ? match[1].toLowerCase() : null
+  const text = String(sql || '')
+  let i = 0
+  // Skip spaces and comments one at a time: linear, whatever the text.
+  for (;;) {
+    while (i < text.length && /\s/.test(text[i])) i++
+    if (text.startsWith('--', i) || text[i] === '#') {
+      const end = text.indexOf('\n', i)
+      i = end < 0 ? text.length : end + 1
+    } else if (text.startsWith('/*', i)) {
+      const end = text.indexOf('*/', i + 2)
+      i = end < 0 ? text.length : end + 2
+    } else break
+  }
+  const word = /^(insert|update|delete)\b/i.exec(text.slice(i, i + 7))
+  return word ? word[1].toLowerCase() : null
 }
 
 /** Lexes SQL into tokens: word, string, ident (quoted), number, comment, punct, space. */
