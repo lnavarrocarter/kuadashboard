@@ -79,11 +79,49 @@ describe('DatabaseConnectModal (#544)', () => {
     expect(wrapper.emitted('saved')).toEqual([['p1']])
   })
 
-  it('shows the tunnel tabs as coming with #545', async () => {
+  it('connects through an SSH tunnel: an unknown host key is offered, trusted and tested again (#545)', async () => {
+    const tests = []
+    respond(call => {
+      if (call.url !== '/api/cloud/mysql/test') return [200, {}]
+      tests.push(call.body.keys)
+      return [200, call.body.keys.DB_SSH_HOST_KEY
+        ? { ok: true, version: '8.4.3', engine: 'mysql', latencyMs: 9, grants: [], performanceSchema: true, writer: null, transport: 'ssh' }
+        : { ok: false, code: 'host_key_unknown', hop: 'ssh', error: 'not pinned', fingerprint: 'SHA256:abc' }]
+    })
+    const wrapper = mountModal()
+    await flushPromises()
+    await wrapper.get('[data-test="db-host"]').setValue('10.0.0.5')
+    await wrapper.get('[data-test="db-user"]').setValue('kua_ro')
+    await wrapper.get('[data-test="db-tab-ssh"]').trigger('click')
+    expect(wrapper.get('[data-test="db-ssh-host"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="db-use-ssh"]').setValue(true)
+    await wrapper.get('[data-test="db-ssh-host"]').setValue('bastion')
+    await wrapper.get('[data-test="db-ssh-user"]').setValue('deploy')
+    await wrapper.get('[data-test="db-ssh-auth-key"]').trigger('click')
+    await wrapper.get('[data-test="db-ssh-key"]').setValue('-----BEGIN OPENSSH PRIVATE KEY-----')
+    await wrapper.get('[data-test="db-test"]').trigger('click')
+    await flushPromises()
+    expect(tests[0]).toMatchObject({ DB_TRANSPORT: 'ssh', DB_SSH_HOST: 'bastion', DB_SSH_USER: 'deploy', DB_SSH_PRIVATE_KEY: '-----BEGIN OPENSSH PRIVATE KEY-----' })
+    expect(tests[0].DB_SSH_PASSWORD).toBeUndefined()
+    expect(wrapper.get('[data-test="db-result"]').text()).toContain('The SSH host key is not pinned yet · SSH tunnel')
+    expect(wrapper.get('[data-test="db-hostkey-offer"]').text()).toContain('SHA256:abc')
+
+    await wrapper.get('[data-test="db-hostkey-trust"]').trigger('click')
+    await flushPromises()
+    expect(tests[1].DB_SSH_HOST_KEY).toBe('SHA256:abc')
+    expect(wrapper.get('[data-test="db-result"]').text()).toContain('Connected to 8.4.3')
+    expect(wrapper.get('[data-test="db-ssh-hostkey"]').text()).toContain('SHA256:abc')
+  })
+
+  it('a proxy uses its own tab, and turning it off goes back to a direct connection', async () => {
     respond(() => [200, {}])
     const wrapper = mountModal()
     await flushPromises()
-    await wrapper.get('[data-test="db-tab-ssh"]').trigger('click')
-    expect(wrapper.get('[data-test="db-transport-soon"]').text()).toContain('#545')
+    await wrapper.get('[data-test="db-tab-socks"]').trigger('click')
+    await wrapper.get('[data-test="db-use-socks"]').setValue(true)
+    await wrapper.get('[data-test="db-proxy-host"]').setValue('proxy')
+    expect(wrapper.vm.keysOf()).toMatchObject({ DB_TRANSPORT: 'socks', DB_PROXY_HOST: 'proxy' })
+    await wrapper.get('[data-test="db-use-socks"]').setValue(false)
+    expect(wrapper.vm.keysOf().DB_TRANSPORT).toBeUndefined()
   })
 })

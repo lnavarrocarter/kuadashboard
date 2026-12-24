@@ -32,7 +32,7 @@ test('profiles need a host and a user, keep TLS on by default and carry the agen
   await assert.rejects(resolveMysqlProfile('p1', store({ MYSQL_HOST: 'db', MYSQL_USER: 'u', MYSQL_TLS: 'insecure' })), { kind: 'invalid_profile' });
   const profile = await resolveMysqlProfile('p1', store({ MYSQL_HOST: 'db', MYSQL_PORT: '3307', MYSQL_USER: 'kua_ro', MYSQL_PASSWORD: 'pw', MYSQL_AI_LEVEL: '1' }));
   assert.deepEqual(profile, {
-    host: 'db', socket: null, database: null, port: 3307, user: 'kua_ro', password: 'pw', tls: 'verify', ca: null,
+    host: 'db', socket: null, transport: null, database: null, port: 3307, user: 'kua_ro', password: 'pw', tls: 'verify', ca: null,
     policy: { level: 1, id: 'structure', production: false, writeApproval: 'kua-ui' }, agentSchemas: null, maskColumns: [], writer: null, allowDdl: false, workload: false,
   });
   const writable = await resolveMysqlProfile('p1', store({ MYSQL_HOST: 'db', MYSQL_USER: 'u', MYSQL_WRITE_USER: 'kua_rw', MYSQL_WRITE_PASSWORD: 'wp', MYSQL_ALLOW_DDL: 'true' }));
@@ -414,7 +414,7 @@ test('connect dialog (#544): tests typed keys without saving, keeps stored passw
     const settings = await subject.request('/connection', { 'X-Profile-Id': 'p1' });
     assert.equal(settings.status, 200);
     assert.deepEqual(settings.body.settings, { DB_ENGINE: 'mariadb', MYSQL_HOST: 'db', MYSQL_USER: 'kua_ro', MYSQL_AI_LEVEL: '2', MYSQL_WRITE_USER: 'kua_rw' });
-    assert.deepEqual(settings.body.stored, { MYSQL_PASSWORD: true, MYSQL_WRITE_PASSWORD: true });
+    assert.deepEqual(settings.body.stored, { MYSQL_PASSWORD: true, MYSQL_WRITE_PASSWORD: true, DB_SSH_PASSWORD: false, DB_SSH_PRIVATE_KEY: false, DB_SSH_PASSPHRASE: false, DB_PROXY_PASSWORD: false });
     assert.ok(!JSON.stringify(settings.body).includes('stored-'));
     assert.equal((await subject.request('/connection', { 'X-Profile-Id': 'missing' })).status, 404);
 

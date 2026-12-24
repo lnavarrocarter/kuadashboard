@@ -42,6 +42,7 @@ const { readHealth, readOverview, readSchema } = require('../lib/mysql/structure
 const { safeError } = require('../lib/mysql/safeError');
 const { evaluateAdvisor, readAdvisorFacts } = require('../lib/mysql/advisor');
 const { summarizeWorkload } = require('../lib/mysql/workload');
+const { transportFromKeys } = require('../lib/databases/transport');
 
 const ADVISOR_CACHE_MS = 60 * 1000;
 const MAX_WINDOW_HOURS = 30 * 24;
@@ -50,6 +51,8 @@ const STRUCTURE_CACHE_MS = 30 * 1000;
 const HEALTH_CACHE_MS = 10 * 1000;
 const STATUS_BY_KIND = {
   invalid_profile: 400, invalid_schema: 400, not_found: 404, invalid_credentials: 401, forbidden: 403,
+  // The tunnel or proxy in front of the server (#545).
+  ssh_auth: 401, proxy_auth: 401, host_key_unknown: 409, host_key_changed: 502, ssh_failed: 502, proxy_failed: 502,
   policy: 403, schema_not_allowed: 403, invalid_query: 400, no_writer: 409, busy: 429, tls: 502, unreachable: 502, timeout: 504, failed: 502,
 };
 
@@ -70,6 +73,8 @@ function profileFromKeys(keys) {
   return {
     host: keys.MYSQL_HOST || 'localhost',
     socket: keys.MYSQL_SOCKET || null,
+    // An SSH tunnel or a proxy in front of the server (#545); null connects directly.
+    transport: transportFromKeys(keys),
     database: keys.MYSQL_DATABASE || null,
     port: keys.MYSQL_PORT ? Number(keys.MYSQL_PORT) : undefined,
     user: keys.MYSQL_USER,
@@ -116,8 +121,9 @@ const POLICY_HINT = 'The user can change it in KUA → MySQL → Overview; do no
 
 // What the connect dialog shows to edit a connection (#544): every setting but the passwords.
 const DIALOG_KEYS = ['DB_ENGINE', 'MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYSQL_SOCKET', 'MYSQL_DATABASE', 'MYSQL_TLS', 'MYSQL_CA_PEM', 'MYSQL_ENVIRONMENT',
-  'MYSQL_AI_LEVEL', 'MYSQL_AGENT_SCHEMAS', 'MYSQL_MASK_COLUMNS', 'MYSQL_WRITE_USER', 'MYSQL_ALLOW_DDL', 'MYSQL_WORKLOAD'];
-const DIALOG_SECRETS = ['MYSQL_PASSWORD', 'MYSQL_WRITE_PASSWORD'];
+  'MYSQL_AI_LEVEL', 'MYSQL_AGENT_SCHEMAS', 'MYSQL_MASK_COLUMNS', 'MYSQL_WRITE_USER', 'MYSQL_ALLOW_DDL', 'MYSQL_WORKLOAD',
+  'DB_TRANSPORT', 'DB_SSH_HOST', 'DB_SSH_PORT', 'DB_SSH_USER', 'DB_SSH_HOST_KEY', 'DB_PROXY_HOST', 'DB_PROXY_PORT', 'DB_PROXY_USER'];
+const DIALOG_SECRETS = ['MYSQL_PASSWORD', 'MYSQL_WRITE_PASSWORD', 'DB_SSH_PASSWORD', 'DB_SSH_PRIVATE_KEY', 'DB_SSH_PASSPHRASE', 'DB_PROXY_PASSWORD'];
 
 function createMysqlRouter({
   readKeys = profileId => getStore().getRawKeys(profileId),
@@ -202,7 +208,7 @@ function createMysqlRouter({
    */
   router.post('/test', async (req, res) => {
     if (!personOnly(req, res)) return;
-    const typed = Object.fromEntries(Object.entries(req.body?.keys || {}).filter(([key, value]) => /^MYSQL_[A-Z_]+$/.test(key) && typeof value === 'string'));
+    const typed = Object.fromEntries(Object.entries(req.body?.keys || {}).filter(([key, value]) => /^(MYSQL|DB)_[A-Z_]+$/.test(key) && typeof value === 'string'));
     try {
       let keys = typed;
       if (req.body?.profileId) {
@@ -223,9 +229,14 @@ function createMysqlRouter({
         writer = await createClient(profile).writeSession(async (query, server) => ({ ok: true, version: server.version }))
           .catch(error => ({ ok: false, error: error.message, code: error.kind || 'failed' }));
       }
-      res.json({ ok: true, ...result, tls: profile.tls, writer });
+      res.json({ ok: true, ...result, tls: profile.tls, transport: profile.transport?.kind || 'direct', writer });
     } catch (error) {
-      res.status(200).json({ ok: false, error: error.message || 'Connection failed', code: error.kind || 'failed' });
+      // hop says which part failed (ssh, proxy or the database); an unknown SSH host key comes with
+      // its fingerprint so the person can compare it and pin it.
+      res.status(200).json({
+        ok: false, error: error.message || 'Connection failed', code: error.kind || 'failed', hop: error.hop || 'database',
+        ...(error.fingerprint ? { fingerprint: error.fingerprint } : {}),
+      });
     }
   });
 

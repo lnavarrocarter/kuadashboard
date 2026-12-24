@@ -34,7 +34,7 @@
           <div class="db-seg db-tabs" role="tablist">
             <button v-for="tab in TABS" :key="tab.id" type="button" role="tab" :aria-selected="activeTab === tab.id"
               :class="['db-seg-btn', { active: activeTab === tab.id }]" :data-test="`db-tab-${tab.id}`" @click="activeTab = tab.id">
-              <i :data-lucide="tab.icon"></i> {{ t(tab.labelKey) }}
+              <i :data-lucide="tab.icon"></i> {{ t(tab.labelKey) }}<span v-if="form.transport === tab.id" class="db-on" :title="t('databases.connect.inUse')">●</span>
             </button>
           </div>
 
@@ -102,10 +102,77 @@
             </label>
           </template>
 
-          <!-- Tunnels and proxies arrive with #545 -->
-          <div v-else-if="TRANSPORT_TABS.has(activeTab)" class="gcloud-info-box" data-test="db-transport-soon">
-            {{ t('databases.connect.transportSoon', { issue: 545 }) }}
-          </div>
+          <!-- SSH tunnel and proxies (#545): one of them, or a direct connection -->
+          <template v-else-if="TRANSPORT_TABS.has(activeTab)">
+            <label class="db-switch">
+              <input type="checkbox" :checked="form.transport === activeTab" :data-test="`db-use-${activeTab}`" @change="form.transport = $event.target.checked ? activeTab : 'direct'" />
+              {{ t(`databases.connect.use.${activeTab}`) }}
+            </label>
+            <small class="text-dim">{{ t(`databases.connect.transportHint.${activeTab}`) }}</small>
+            <template v-if="activeTab === 'ssh'">
+              <div class="db-row">
+                <label class="field-label db-grow">
+                  <span class="db-label">{{ t('databases.connect.sshHost') }} <span class="db-required">*</span></span>
+                  <input v-model="form.sshHost" class="ctrl-input" placeholder="bastion.example.lan" :disabled="form.transport !== 'ssh'" data-test="db-ssh-host" />
+                </label>
+                <label class="field-label db-port">
+                  <span class="db-label">{{ t('databases.connect.port') }}</span>
+                  <input v-model="form.sshPort" class="ctrl-input" inputmode="numeric" placeholder="22" :disabled="form.transport !== 'ssh'" data-test="db-ssh-port" />
+                </label>
+              </div>
+              <label class="field-label">
+                <span class="db-label">{{ t('databases.connect.user') }} <span class="db-required">*</span></span>
+                <input v-model="form.sshUser" class="ctrl-input" autocomplete="off" placeholder="deploy" :disabled="form.transport !== 'ssh'" data-test="db-ssh-user" />
+              </label>
+              <div class="db-seg" data-test="db-ssh-auth">
+                <button v-for="mode in ['password', 'key']" :key="mode" type="button" :class="['db-seg-btn', { active: form.sshAuth === mode }]" :disabled="form.transport !== 'ssh'" :data-test="`db-ssh-auth-${mode}`" @click="form.sshAuth = mode">{{ t(`databases.connect.sshAuth.${mode}`) }}</button>
+              </div>
+              <label v-if="form.sshAuth === 'password'" class="field-label">
+                <span class="db-label">{{ t('databases.connect.password') }}</span>
+                <input v-model="form.sshPassword" class="ctrl-input" type="password" autocomplete="new-password" :placeholder="stored.DB_SSH_PASSWORD ? t('databases.connect.keepPassword') : ''" :disabled="form.transport !== 'ssh'" data-test="db-ssh-password" />
+              </label>
+              <template v-else>
+                <label class="field-label">
+                  <span class="db-label">{{ t('databases.connect.privateKey') }}</span>
+                  <textarea v-model="form.sshPrivateKey" class="ctrl-input code-input" rows="4" :placeholder="stored.DB_SSH_PRIVATE_KEY ? t('databases.connect.keepKey') : '-----BEGIN OPENSSH PRIVATE KEY-----'" :disabled="form.transport !== 'ssh'" spellcheck="false" data-test="db-ssh-key" />
+                </label>
+                <label class="field-label">
+                  <span class="db-label">{{ t('databases.connect.passphrase') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+                  <input v-model="form.sshPassphrase" class="ctrl-input" type="password" autocomplete="new-password" :placeholder="stored.DB_SSH_PASSPHRASE ? t('databases.connect.keepPassword') : ''" :disabled="form.transport !== 'ssh'" data-test="db-ssh-passphrase" />
+                </label>
+              </template>
+              <div class="field-label">
+                <span class="db-label">{{ t('databases.connect.hostKey') }}</span>
+                <div class="db-hostkey" data-test="db-ssh-hostkey">
+                  <code>{{ form.sshHostKey || t('databases.connect.hostKeyNone') }}</code>
+                  <button v-if="form.sshHostKey" type="button" class="btn btn-sm" data-test="db-ssh-hostkey-forget" @click="form.sshHostKey = ''">{{ t('databases.connect.hostKeyForget') }}</button>
+                </div>
+                <small class="text-dim">{{ t('databases.connect.hostKeyHint') }}</small>
+              </div>
+            </template>
+            <template v-else>
+              <div class="db-row">
+                <label class="field-label db-grow">
+                  <span class="db-label">{{ t('databases.connect.proxyHost') }} <span class="db-required">*</span></span>
+                  <input v-model="form.proxyHost" class="ctrl-input" placeholder="proxy.example.lan" :disabled="form.transport !== activeTab" data-test="db-proxy-host" />
+                </label>
+                <label class="field-label db-port">
+                  <span class="db-label">{{ t('databases.connect.port') }}</span>
+                  <input v-model="form.proxyPort" class="ctrl-input" inputmode="numeric" :placeholder="activeTab === 'socks' ? '1080' : '3128'" :disabled="form.transport !== activeTab" data-test="db-proxy-port" />
+                </label>
+              </div>
+              <div class="db-row">
+                <label class="field-label db-grow">
+                  <span class="db-label">{{ t('databases.connect.user') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+                  <input v-model="form.proxyUser" class="ctrl-input" autocomplete="off" :disabled="form.transport !== activeTab" data-test="db-proxy-user" />
+                </label>
+                <label class="field-label db-grow">
+                  <span class="db-label">{{ t('databases.connect.password') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+                  <input v-model="form.proxyPassword" class="ctrl-input" type="password" autocomplete="new-password" :placeholder="stored.DB_PROXY_PASSWORD ? t('databases.connect.keepPassword') : ''" :disabled="form.transport !== activeTab" data-test="db-proxy-password" />
+                </label>
+              </div>
+            </template>
+          </template>
 
           <!-- Agents -->
           <template v-else-if="activeTab === 'agents'">
@@ -166,8 +233,12 @@
               </details>
             </template>
             <template v-else>
-              <strong>{{ t(`databases.connect.failed.${FAILURE_KINDS.has(result.code) ? result.code : 'failed'}`) }}</strong>
+              <strong>{{ t(`databases.connect.failed.${FAILURE_KINDS.has(result.code) ? result.code : 'failed'}`) }}<template v-if="result.hop && result.hop !== 'database'"> · {{ t(`databases.connect.hop.${result.hop}`) }}</template></strong>
               <span>{{ result.error }}</span>
+              <div v-if="result.fingerprint" class="db-hostkey" data-test="db-hostkey-offer">
+                <code>{{ result.fingerprint }}</code>
+                <button type="button" class="btn btn-sm primary" data-test="db-hostkey-trust" @click="trustHostKey(result.fingerprint)">{{ t('databases.connect.hostKeyTrust') }}</button>
+              </div>
             </template>
           </div>
           <div v-if="saveError" class="db-result bad" data-test="db-save-error">{{ saveError }}</div>
@@ -228,14 +299,17 @@ const TABS = [
 ]
 const TRANSPORT_TABS = new Set(['ssh', 'socks', 'http'])
 const TLS_MODES = ['verify', 'verify-ca', 'off']
-const FAILURE_KINDS = new Set(['invalid_credentials', 'unreachable', 'timeout', 'tls', 'invalid_profile', 'forbidden'])
+const FAILURE_KINDS = new Set(['invalid_credentials', 'unreachable', 'timeout', 'tls', 'invalid_profile', 'forbidden', 'ssh_auth', 'ssh_failed', 'proxy_auth', 'proxy_failed', 'host_key_unknown', 'host_key_changed'])
 
 const blank = () => ({
   name: '', group: '', engine: 'mysql', host: '', port: '', user: '', password: '', database: '', socket: '', tls: 'verify', ca: '',
   environment: 'development', level: '0', agentSchemas: '', maskColumns: '', writeUser: '', writePassword: '', allowDdl: false,
+  transport: 'direct', sshHost: '', sshPort: '', sshUser: '', sshAuth: 'password', sshPassword: '', sshPrivateKey: '', sshPassphrase: '', sshHostKey: '',
+  proxyHost: '', proxyPort: '', proxyUser: '', proxyPassword: '',
 })
 const form = reactive(blank())
-const stored = reactive({ MYSQL_PASSWORD: false, MYSQL_WRITE_PASSWORD: false })
+const NO_SECRETS = () => ({ MYSQL_PASSWORD: false, MYSQL_WRITE_PASSWORD: false, DB_SSH_PASSWORD: false, DB_SSH_PRIVATE_KEY: false, DB_SSH_PASSPHRASE: false, DB_PROXY_PASSWORD: false })
+const stored = reactive(NO_SECRETS())
 let original = {}
 const activeTab = ref('main')
 const useString = ref(false)
@@ -295,10 +369,20 @@ function keysOf() {
     MYSQL_MASK_COLUMNS: form.maskColumns.trim(),
     MYSQL_WRITE_USER: form.writeUser.trim(),
     MYSQL_ALLOW_DDL: form.allowDdl ? 'true' : 'false',
+    DB_TRANSPORT: form.transport,
+  }
+  if (form.transport === 'ssh') {
+    Object.assign(keys, { DB_SSH_HOST: form.sshHost.trim(), DB_SSH_PORT: String(form.sshPort || '').trim(), DB_SSH_USER: form.sshUser.trim(), DB_SSH_HOST_KEY: form.sshHostKey })
+    if (form.sshAuth === 'password' && form.sshPassword) Object.assign(keys, { DB_SSH_PASSWORD: form.sshPassword, ...(stored.DB_SSH_PRIVATE_KEY ? { DB_SSH_PRIVATE_KEY: '', DB_SSH_PASSPHRASE: '' } : {}) })
+    if (form.sshAuth === 'key' && form.sshPrivateKey) Object.assign(keys, { DB_SSH_PRIVATE_KEY: form.sshPrivateKey.trim(), ...(stored.DB_SSH_PASSWORD ? { DB_SSH_PASSWORD: '' } : {}) })
+    if (form.sshAuth === 'key' && form.sshPassphrase) keys.DB_SSH_PASSPHRASE = form.sshPassphrase
+  } else if (form.transport !== 'direct') {
+    Object.assign(keys, { DB_PROXY_HOST: form.proxyHost.trim(), DB_PROXY_PORT: String(form.proxyPort || '').trim(), DB_PROXY_USER: form.proxyUser.trim() })
+    if (form.proxyPassword) keys.DB_PROXY_PASSWORD = form.proxyPassword
   }
   if (form.password) keys.MYSQL_PASSWORD = form.password
   if (form.writePassword) keys.MYSQL_WRITE_PASSWORD = form.writePassword
-  if (!isEdit.value) return Object.fromEntries(Object.entries(keys).filter(([, value]) => value !== ''))
+  if (!isEdit.value) return Object.fromEntries(Object.entries(keys).filter(([key, value]) => value !== '' && !(key === 'DB_TRANSPORT' && value === 'direct')))
   return Object.fromEntries(Object.entries(keys).filter(([key, value]) => String(original[key] ?? '') !== value))
 }
 
@@ -344,7 +428,7 @@ async function save(connect) {
 
 async function load() {
   Object.assign(form, blank())
-  Object.assign(stored, { MYSQL_PASSWORD: false, MYSQL_WRITE_PASSWORD: false })
+  Object.assign(stored, NO_SECRETS())
   original = {}
   activeTab.value = 'main'
   useString.value = false
@@ -370,15 +454,25 @@ async function load() {
       environment: settings.MYSQL_ENVIRONMENT || 'development', level: settings.MYSQL_AI_LEVEL || '0',
       agentSchemas: settings.MYSQL_AGENT_SCHEMAS || '', maskColumns: settings.MYSQL_MASK_COLUMNS || '',
       writeUser: settings.MYSQL_WRITE_USER || '', allowDdl: ['1', 'true', 'yes'].includes(String(settings.MYSQL_ALLOW_DDL || '').toLowerCase()),
+      transport: TRANSPORT_TABS.has(String(settings.DB_TRANSPORT || '').toLowerCase()) ? String(settings.DB_TRANSPORT).toLowerCase() : 'direct',
+      sshHost: settings.DB_SSH_HOST || '', sshPort: settings.DB_SSH_PORT || '', sshUser: settings.DB_SSH_USER || '', sshHostKey: settings.DB_SSH_HOST_KEY || '',
+      sshAuth: data.stored?.DB_SSH_PRIVATE_KEY ? 'key' : 'password',
+      proxyHost: settings.DB_PROXY_HOST || '', proxyPort: settings.DB_PROXY_PORT || '', proxyUser: settings.DB_PROXY_USER || '',
     })
     // What the form shows for a key that was never stored counts as unchanged.
-    for (const [key, value] of Object.entries({ MYSQL_TLS: form.tls, MYSQL_ENVIRONMENT: form.environment, MYSQL_AI_LEVEL: form.level, MYSQL_ALLOW_DDL: form.allowDdl ? 'true' : 'false', DB_ENGINE: form.engine })) {
+    for (const [key, value] of Object.entries({ MYSQL_TLS: form.tls, MYSQL_ENVIRONMENT: form.environment, MYSQL_AI_LEVEL: form.level, MYSQL_ALLOW_DDL: form.allowDdl ? 'true' : 'false', DB_ENGINE: form.engine, DB_TRANSPORT: form.transport })) {
       if (original[key] === undefined) original[key] = value
     }
   } catch (error) {
     saveError.value = error.message
   }
   refreshIcons()
+}
+
+/** Pins the SSH host key the person just compared, and tests again with it. */
+function trustHostKey(fingerprint) {
+  form.sshHostKey = fingerprint
+  return test()
 }
 
 function refreshIcons() {
@@ -413,6 +507,9 @@ defineExpose({ form, keysOf })
 .db-result.bad { border-color: color-mix(in srgb, var(--red, #ef4444) 60%, transparent); }
 .db-grants { margin: 4px 0 0; font-size: 11px; white-space: pre-wrap; max-height: 140px; overflow: auto; }
 .db-spacer { flex: 1; }
+.db-on { color: var(--green, #22c55e); font-size: 9px; margin-left: 2px; }
+.db-hostkey { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.db-hostkey code { font-size: 12px; word-break: break-all; }
 .modal-header { display: flex; align-items: center; justify-content: space-between; }
 .modal-header .btn-close { margin-left: auto; }
 .db-label { display: inline-flex; align-items: baseline; gap: 6px; }
