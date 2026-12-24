@@ -1,6 +1,7 @@
 <template>
   <div class="my-advisor" data-test="mysql-advisor">
-    <section class="my-recording" data-test="mysql-advisor-recording">
+    <!-- Redis records no workload yet (#547): its checks read the server's own counters. -->
+    <section v-if="!isRedis" class="my-recording" data-test="mysql-advisor-recording">
       <div class="my-recording-head">
         <label class="my-switch">
           <input type="checkbox" :checked="recording" :disabled="saving" data-test="mysql-advisor-record" @change="setRecording($event.target.checked)">
@@ -59,7 +60,7 @@
         </details>
       </article>
       <ul v-if="report.sources.length" class="my-sources text-dim" data-test="mysql-advisor-sources">
-        <li v-for="source in report.sources" :key="source.id">{{ t(`mysql.advisor.source.${source.reason}`, { check: t(`mysql.advisor.sourceName.${source.id}`), days: source.days ?? 0 }) }}</li>
+        <li v-for="source in report.sources" :key="source.id">{{ t(`mysql.advisor.source.${source.reason}`, { check: t(`mysql.advisor.sourceName.${source.id}`), days: source.days ?? 0, sampled: source.sampled ?? 0 }) }}</li>
       </ul>
     </section>
 
@@ -99,7 +100,7 @@ const { apiFetch } = useApi()
 const envStore = useEnvStore()
 
 const WINDOWS = [1, 24, 168, 720]
-const MONO = new Set(['text', 'index', 'coveredBy', 'columns', 'coveredColumns', 'type'])
+const MONO = new Set(['text', 'index', 'coveredBy', 'columns', 'coveredColumns', 'type', 'key', 'command'])
 const report = ref(null)
 const workload = ref(null)
 const hours = ref(24)
@@ -111,6 +112,7 @@ const error = ref('')
 const recording = computed(() => Boolean(report.value?.recording))
 // PostgreSQL (#546) counts transactions and blocks, not queries and examined rows.
 const isPostgres = computed(() => props.engine === 'postgres' || report.value?.server?.engine === 'postgres')
+const isRedis = computed(() => props.engine === 'redis' || props.engine === 'valkey')
 const coverage = computed(() => report.value?.coverage || { samples: 0, since: null })
 const lastError = computed(() => report.value?.lastError || null)
 const headers = () => ({ headers: { 'X-Profile-Id': props.profileId } })
@@ -124,8 +126,18 @@ const sparkline = computed(() => {
   return points.map((point, index) => `${((index / (points.length - 1)) * 200).toFixed(1)},${(40 - ((point.qps || 0) / max) * 38).toFixed(1)}`).join(' ')
 })
 
+function sizeOf(value) {
+  const units = ['B', 'KiB', 'MiB', 'GiB']
+  let size = Number(value)
+  let unit = 0
+  while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit += 1 }
+  return `${unit ? size.toFixed(1) : size} ${units[unit]}`
+}
 function params(item) {
-  return { count: item.count, ...item.params }
+  // Sizes and durations in the texts read as such (Redis, #547).
+  const shown = Object.fromEntries(Object.entries(item.params || {}).map(([key, value]) => [key,
+    /Bytes$/.test(key) && typeof value === 'number' ? sizeOf(value) : key === 'thresholdUs' && typeof value === 'number' ? `${value / 1000} ms` : value]))
+  return { count: item.count, ...shown }
 }
 function columnsOf(item) {
   const keys = []
@@ -136,6 +148,10 @@ function cell(value, column) {
   if (value == null) return '—'
   if (Array.isArray(value)) return value.join(', ')
   if (/^(share|used|deadShare)$/.test(column)) return percent(value)
+  // Redis (#547): sizes, TTLs and slow-log durations.
+  if (column === 'bytes') return sizeOf(value)
+  if (column === 'ttlMs') return value === -1 ? t('databases.redis.noTtl') : `${Math.round(value / 1000)} s`
+  if (column === 'maxUs') return `${(value / 1000).toFixed(1)} ms`
   return value
 }
 
@@ -147,7 +163,7 @@ async function load(refresh = false) {
     const query = `hours=${hours.value}${refresh ? '&refresh=1' : ''}`
     const [advice, recorded] = await Promise.all([
       apiFetch(`/api/cloud/mysql/advisor?${query}`, headers()),
-      apiFetch(`/api/cloud/mysql/workload?hours=${hours.value}`, headers()),
+      isRedis.value ? Promise.resolve({}) : apiFetch(`/api/cloud/mysql/workload?hours=${hours.value}`, headers()),
     ])
     report.value = advice
     workload.value = recorded.workload || null

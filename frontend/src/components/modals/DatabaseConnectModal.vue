@@ -69,7 +69,7 @@
               </div>
               <div class="db-row">
                 <label class="field-label db-grow">
-                  <span class="db-label">{{ t('databases.connect.user') }} <span class="db-required">*</span></span>
+                  <span class="db-label">{{ t('databases.connect.user') }} <span v-if="!isRedis" class="db-required">*</span><small v-else class="text-dim">{{ t('databases.connect.optional') }}</small></span>
                   <input v-model="form.user" class="ctrl-input" placeholder="kua_ro" autocomplete="off" data-test="db-user" />
                 </label>
                 <label class="field-label db-grow">
@@ -79,15 +79,15 @@
               </div>
               <div class="db-row">
                 <label class="field-label db-grow">
-                  <span class="db-label">{{ t('databases.connect.database') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
-                  <input v-model="form.database" class="ctrl-input" placeholder="shop" data-test="db-database" />
+                  <span class="db-label">{{ t('databases.connect.database') }} <small class="text-dim">{{ isRedis ? t('databases.redis.dbHint') : t('databases.connect.optional') }}</small></span>
+                  <input v-model="form.database" class="ctrl-input" :placeholder="isRedis ? '0' : 'shop'" :inputmode="isRedis ? 'numeric' : undefined" data-test="db-database" />
                 </label>
                 <label class="field-label db-grow">
                   <span class="db-label">{{ t('databases.connect.socket') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
-                  <input v-model="form.socket" class="ctrl-input code-input" :placeholder="form.engine === 'postgres' ? '/var/run/postgresql' : '/var/run/mysqld/mysqld.sock'" data-test="db-socket" />
+                  <input v-model="form.socket" class="ctrl-input code-input" :placeholder="form.engine === 'postgres' ? '/var/run/postgresql' : isRedis ? '/var/run/redis/redis.sock' : '/var/run/mysqld/mysqld.sock'" data-test="db-socket" />
                 </label>
               </div>
-              <small class="text-dim">{{ t(form.engine === 'postgres' ? 'databases.postgres.userHint' : 'databases.connect.userHint') }}</small>
+              <small class="text-dim">{{ t(form.engine === 'postgres' ? 'databases.postgres.userHint' : isRedis ? 'databases.redis.userHint' : 'databases.connect.userHint') }}</small>
             </template>
             <div class="field-label">
               TLS
@@ -188,12 +188,15 @@
               <label class="field-label db-grow">
                 <span class="db-label">{{ t('mysql.policy.title') }}</span>
                 <select v-model="form.level" class="ctrl-select" data-test="db-level">
-                  <option v-for="level in ['0', '1', '2', '3']" :key="level" :value="level" :disabled="(levelLocked(level) && savedLevel !== level)">{{ level }} · {{ t(`mysql.policy.level.${level}`) }}{{ levelLocked(level) ? ' · Pro' : '' }}</option>
+                  <option v-for="level in ['0', '1', '2', '3']" :key="level" :value="level" :disabled="(isRedis && level > '1') || (levelLocked(level) && savedLevel !== level)">{{ level }} · {{ t(`mysql.policy.level.${level}`) }}{{ levelLocked(level) ? ' · Pro' : '' }}</option>
                 </select>
                 <small v-if="levelLocked(form.level)" class="text-dim" data-test="db-level-plan">{{ t('databases.plan.limited', { level: form.level }) }}</small>
               </label>
             </div>
             <small class="text-dim">{{ t('databases.connect.levelHint') }}</small>
+            <small v-if="isRedis" class="text-dim" data-test="db-redis-levels">{{ t('databases.redis.levelsSoon') }}</small>
+            <!-- Schemas, masks and the write user are for SQL engines; Redis takes level 1 for now (#547). -->
+            <template v-if="!isRedis">
             <label class="field-label">
               <span class="db-label">{{ t('mysql.form.agentSchemas') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
               <input v-model="form.agentSchemas" class="ctrl-input" placeholder="shop, crm" data-test="db-agent-schemas" />
@@ -220,6 +223,7 @@
             <label v-if="form.engine !== 'postgres'" class="db-switch">
               <input type="checkbox" v-model="form.allowDdl" data-test="db-allow-ddl" /> {{ t('mysql.form.allowDdl') }}
             </label>
+            </template>
           </template>
 
           <!-- Test result -->
@@ -286,7 +290,7 @@ const ENGINES = [
   { id: 'mysql', label: 'MySQL', icon: 'database', ready: true, port: 3306 },
   { id: 'mariadb', label: 'MariaDB', icon: 'database', ready: true, port: 3306 },
   { id: 'postgres', label: 'PostgreSQL', icon: 'database', ready: true, port: 5432 },
-  { id: 'redis', label: 'Redis', icon: 'layers', ready: false, issue: 547 },
+  { id: 'redis', label: 'Redis / Valkey', icon: 'layers', ready: true, port: 6379 },
   { id: 'mongodb', label: 'MongoDB', icon: 'leaf', ready: false, issue: 548 },
   { id: 'sqlite', label: 'SQLite', icon: 'file', ready: false, issue: 549 },
   { id: 'dynamodb', label: 'DynamoDB', icon: 'table', ready: false, issue: 550 },
@@ -334,11 +338,15 @@ const isEdit = computed(() => Boolean(props.profileId))
 const busy = computed(() => testing.value || saving.value)
 const defaultPort = computed(() => ENGINES.find(engine => engine.id === form.engine)?.port || 3306)
 const groups = computed(() => [...new Set(envStore.profiles.map(profile => profile.category).filter(Boolean))].sort())
-const canTest = computed(() => Boolean((form.host.trim() || form.socket.trim()) && form.user.trim() && !stringError.value))
+const isRedis = computed(() => form.engine === 'redis')
+// A Redis server may have no user: the default one (#547).
+const canTest = computed(() => Boolean((form.host.trim() || form.socket.trim()) && (form.user.trim() || isRedis.value) && !stringError.value))
 const canSave = computed(() => Boolean(form.name.trim() && canTest.value))
 
 function chooseEngine(id) {
   form.engine = id
+  // Redis connections offer levels 0 and 1 for now (#547).
+  if (id === 'redis' && Number(form.level) > 1) form.level = '1'
 }
 function stepPort(delta) {
   const current = Number.parseInt(form.port, 10) || defaultPort.value
