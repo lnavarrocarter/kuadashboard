@@ -135,12 +135,18 @@ Además, para los agentes:
 
 El ensayo corre con el usuario de escritura en una transacción que se revierte, con triggers y cascadas incluidos, y muestra hasta 5 filas antes y después, enmascaradas. Al aprobar se revisa la sentencia otra vez. Se aborta si las filas cambiaron desde el ensayo, si un `UPDATE` daría otros valores o si toca otra cantidad de filas. Los cambios aplicados guardan cómo deshacerse, sellado como en el visor de datos. Deshacer es una nueva solicitud, y se aborta si esas filas se escribieron otra vez desde entonces.
 
-**Redis y Valkey en niveles 1 y 2.** Por ahora las conexiones Redis y Valkey ofrecen los niveles 0 a 2. Los `SET`, `DEL` y `EXPIRE` aprobados (nivel 3) llegan en una etapa posterior de #547.
+**Redis y Valkey en niveles 1 a 3.** Las conexiones Redis y Valkey ofrecen todos los niveles. Cluster y Sentinel llegan en una etapa posterior de #547.
 - `describe_database` sin `schema` entrega el servidor, la memoria, los clientes y el keyspace. Con `schema` `db0`, `db1`… entrega una primera página de nombres de claves, agrupados por prefijo.
 - `database_health` entrega el slow log por nombre de comando y duración, nunca sus argumentos, más un resumen de los clientes (nunca sus direcciones) y los eventos de latencia.
 - `list_redis_keys` recorre el keyspace con `SCAN` y se detiene en su cantidad, y su cursor sigue desde ahí. Nunca se usa `KEYS`.
 - `database_advisor` revisa la memoria contra `maxmemory`, las evicciones, la fragmentación, las claves grandes y las claves sin TTL de una muestra, los comandos lentos y bloqueantes, las conexiones, la persistencia y la tasa de aciertos.
 - `read_redis_value` (nivel 2, Pro o Team) lee una clave. Un string llega hasta 4 KiB; una lista, set, sorted set, hash o stream entrega sus primeros 100 elementos, cada uno de hasta 512 bytes, con el tamaño total. Los datos binarios llegan en base64. Una clave cuyo nombre parece sensible (password, token, session, email…), y los campos de hash o stream con esos nombres, llegan como `[masked]`, igual que los nombres que agregues en las columnas enmascaradas de la conexión. Los tipos de módulo (JSON, series de tiempo) no se leen.
+
+- En nivel 3, `preview_database_change` acepta un comando: `SET "clave" "valor" [EX segundos]`, `DEL "clave"` o `EXPIRE "clave" segundos`. Las claves y valores son palabras sueltas o strings JSON.
+  - `SET` escribe un string y nunca reemplaza una clave de otro tipo. Sin `EX` quita el TTL de la clave, y la solicitud lo dice.
+  - `DEL` borra una clave, una colección de a lo más 10.000 elementos.
+  - El usuario de escritura lee la clave cuando se pide el cambio, y la solicitud la muestra ahora y después. No hay ensayo: Redis no tiene rollback. En cambio, cuando lo apruebas en Bases de datos → Solicitudes, KUA vigila la clave, comprueba que sigue como estaba y corre el comando en un solo `MULTI`/`EXEC`. Si la clave se escribe entremedio, el cambio se aborta.
+  - KUA guarda la clave como estaba (su `DUMP`, cifrado, 30 días, hasta 10 MiB). Deshacer propone un `RESTORE` (o un `DEL` para una clave que el cambio creó), aprobado como cualquier otro; se aborta si la clave se escribió otra vez desde entonces.
 
 En la app de escritorio, un clic en una clave en Bases de datos → Claves te muestra su valor, en páginas más grandes que continúan y sin enmascarar. Lee con el usuario de escritura de la conexión cuando lo hay. Como el visor de tablas, solo funciona en la app de escritorio.
 
@@ -151,6 +157,8 @@ ACL SETUSER kua_ro on >password ~* resetchannels -@all +info +ping +select +scan
 ```
 
 Para el nivel 2, agrega las lecturas de valores acotadas: `+strlen +getrange +llen +lrange +hlen +hscan +scard +sscan +zcard +zrange +xlen +xrange`.
+
+Para el nivel 3, dale a la conexión un usuario de escritura aparte, limitado a las claves que los agentes pueden cambiar (`~prefijo:*`). Necesita las lecturas del nivel 2 más `+set +del +expire +dump +restore +watch +unwatch +multi +exec +discard`.
 
 `explain_query` es nivel 2 y no 1 porque un plan puede revelar valores: una condición sobre una fila puede volverse "Impossible WHERE", un bit a la vez. El nivel se comprueba en cada llamada a `/api/cloud/mysql/query` y `/explain`, también sin la cabecera del servidor MCP.
 

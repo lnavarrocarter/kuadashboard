@@ -209,10 +209,12 @@ function createMysqlRouter({
       // The profile is read on every request, so a changed agent level shows at once.
       const profile = await profileFor(req, 1);
       const hit = cache.get(cacheKey);
-      if (hit && req.query.refresh !== '1' && now() - hit.at < ttl) return res.json({ ...hit.body, policy: profile.policy, cached: true });
+      // hasWriter: whether approved changes can run (the Redis view says so at level 3).
+      const hasWriter = Boolean(profile.writer?.user);
+      if (hit && req.query.refresh !== '1' && now() - hit.at < ttl) return res.json({ ...hit.body, policy: profile.policy, hasWriter, cached: true });
       const body = { ...(await read(createClient(profile), req)), readAt: new Date(now()).toISOString() };
       cache.set(cacheKey, { at: now(), body });
-      res.json({ ...body, policy: profile.policy });
+      res.json({ ...body, policy: profile.policy, hasWriter });
     } catch (error) { fail(res, error); }
   };
 
@@ -386,7 +388,6 @@ function createMysqlRouter({
     const shown = (req, plan) => (plan.sealed && desktopGate.allows(req) ? changes.reveal(plan) : plan);
     router.post('/changes', async (req, res) => {
       try {
-        requireSqlEngine(await resolveProfile(req.get('X-Profile-Id') || ''), 'Requesting changes');
         res.json(await changes.preview({ profileId: req.get('X-Profile-Id') || '', sql: req.body?.sql, reason: req.body?.reason, actor: requesterOf(req) }));
       } catch (error) {
         const safe = readError(error);

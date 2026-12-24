@@ -1088,6 +1088,7 @@ const REDIS_SIDEBAR = [
   { id: 'keys', labelKey: 'databases.redis.keysSection' },
   { id: 'health', labelKey: 'mysql.section.health' },
   { id: 'advisor', labelKey: 'mysql.section.advisor' },
+  { id: 'changes', labelKey: 'mysql.section.changes' },
 ]
 const databaseSidebar = computed(() => (mysqlProfileId.value && isRedisEngine(databaseEngineOf(mysqlProfileId.value)) ? REDIS_SIDEBAR : MYSQL_SIDEBAR))
 // A section the other engine lacks falls back to the overview.

@@ -60,7 +60,7 @@
           </label>
         </div>
         <PlanNote v-if="policy.level > 1" feature="agents" :text="t('databases.plan.limited', { level: policy.level })" />
-        <p class="text-dim rd-hint">{{ t('databases.redis.levelsSoon') }}</p>
+        <p v-if="policy.level === 3 && overview && !overview.hasWriter" class="text-dim rd-hint" data-test="redis-no-writer">{{ t('databases.redis.writerNeeded') }}</p>
         <p v-if="levelError" class="alert-error" role="alert">{{ levelError }}</p>
       </section>
       <details class="rd-grant">
@@ -203,6 +203,11 @@
     <div v-if="activeService === 'advisor'" class="tab-panel" data-test="redis-advisor">
       <MysqlAdvisor :profile-id="profileId" engine="redis" />
     </div>
+
+    <!-- Requests (#547, level 3): SET, DEL and EXPIRE agents asked for, approved in the desktop app -->
+    <div v-if="activeService === 'changes'" class="tab-panel" data-test="redis-changes">
+      <MysqlChanges :profile-id="profileId" />
+    </div>
   </div>
 </template>
 
@@ -215,6 +220,7 @@ import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
 import { useEnvStore } from '../../stores/useEnvStore'
 import MysqlAdvisor from './MysqlAdvisor.vue'
+import MysqlChanges from './MysqlChanges.vue'
 import PlanNote from '../PlanNote.vue'
 import { usePlan } from '../../composables/usePlan'
 
@@ -228,8 +234,8 @@ const { t } = useI18n()
 const { apiFetch } = useApi()
 const envStore = useEnvStore()
 
-const LEVELS = [0, 1, 2]
-// Plans (#558): Free keeps agents at level 1; level 2 is Pro. A stored higher level stays.
+const LEVELS = [0, 1, 2, 3]
+// Plans (#558): Free keeps agents at level 1; levels 2 and 3 are Pro. A stored higher level stays.
 const planRef = shallowRef(null)
 const levelLocked = level => level > 1 && planRef.value?.value?.features?.agents === false
 // The person's viewer cuts a string at this size (lib/redis/values.js LIMITS.person).

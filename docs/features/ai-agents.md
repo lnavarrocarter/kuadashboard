@@ -135,12 +135,18 @@ On top of that, for agents:
 
 The rehearsal runs with the write user in a transaction that rolls back, triggers and cascades included, and shows up to 5 rows before and after, masked. Approving checks the statement again. It aborts if the rows changed since the rehearsal, if an `UPDATE` would give other values, or if it touches another number of rows. Applied changes keep an undo, sealed like the data viewer's. The undo is a new request, and it aborts if those rows were written again since.
 
-**Redis and Valkey at levels 1 and 2.** Redis and Valkey connections offer levels 0 to 2 for now. Approved `SET`, `DEL` and `EXPIRE` (level 3) come in a later step of #547.
+**Redis and Valkey at levels 1 to 3.** Redis and Valkey connections offer every level. Cluster and Sentinel come in a later step of #547.
 - `describe_database` without `schema` gives the server, memory, clients and keyspace. With `schema` `db0`, `db1`… it gives a first page of key names, grouped by prefix.
 - `database_health` gives the slow log by command name and duration, never its arguments, plus a summary of clients (never their addresses) and latency events.
 - `list_redis_keys` walks the keyspace with `SCAN` and stops at its count, and its cursor continues from there. `KEYS` is never used.
 - `database_advisor` checks memory against `maxmemory`, eviction, fragmentation, big keys and keys without TTL in a sample, slow and blocking commands, connections, persistence and the hit rate.
 - `read_redis_value` (level 2, Pro or Team) reads one key. A string comes back up to 4 KiB; a list, set, sorted set, hash or stream gives its first 100 items, each up to 512 bytes, with the full size. Binary data comes back as base64. A key whose name looks sensitive (password, token, session, email…), and hash or stream fields with such names, come back as `[masked]`, as do the names you add in the connection's masked columns. Module types (JSON, time series) are not read.
+
+- At level 3, `preview_database_change` takes one command: `SET "key" "value" [EX seconds]`, `DEL "key"` or `EXPIRE "key" seconds`. Keys and values are bare words or JSON strings.
+  - `SET` writes a string and never replaces a key of another type. Without `EX` it removes the key's TTL, and the request says so.
+  - `DEL` deletes one key, a collection of at most 10,000 items.
+  - The write user reads the key when the change is requested, and the request shows it now and after. There is no rehearsal: Redis has no rollback. Instead, when you approve it in Databases → Requests, KUA watches the key, checks it is still as it was, and runs the command in one `MULTI`/`EXEC`. A key written in between aborts the change.
+  - KUA keeps the key as it was (its `DUMP`, encrypted, 30 days, up to 10 MiB). Undo proposes a `RESTORE` (or a `DEL` for a key the change created), approved like any other; it aborts if the key was written again since.
 
 In the desktop app, a click on a key in Databases → Keys shows its value to you, in bigger pages that continue, and nothing masked. It reads with the connection's write user when there is one. Like the table viewer, it works only in the desktop app.
 
@@ -151,6 +157,8 @@ ACL SETUSER kua_ro on >password ~* resetchannels -@all +info +ping +select +scan
 ```
 
 For level 2, add the bounded value reads: `+strlen +getrange +llen +lrange +hlen +hscan +scard +sscan +zcard +zrange +xlen +xrange`.
+
+For level 3, give the connection a separate write user, limited to the keys agents may change (`~prefix:*`). It needs the level 2 reads plus `+set +del +expire +dump +restore +watch +unwatch +multi +exec +discard`.
 
 `explain_query` is level 2 and not 1 because a plan can reveal values: a condition on one row can turn into "Impossible WHERE", one bit at a time. The level is checked on every call to `/api/cloud/mysql/query` and `/explain`, also without the MCP server's header.
 

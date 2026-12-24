@@ -29,18 +29,24 @@ function approvalDialog(plan) {
 … (${plan.sql.length - MAX_SHOWN_UNDO} more characters: see all of it in KUA → MySQL → Requests)`
     : undo ? plan.sql.replace(UNSAFE_TEXT_ALL, '?') : plan.sql;
   const reason = oneLine(plan.reason).slice(0, 200);
+  // Redis and Valkey (#547): one key, checked unchanged when applied; no rehearsal to roll back.
+  const redis = plan.engine === 'redis';
   const extra = [
     ...(plan.cascades?.length ? [`Foreign keys also change: ${plan.cascades.map(cascade => cascade.table).join(', ')} (not counted).`] : []),
     ...(plan.triggers?.length ? [`Triggers run: ${plan.triggers.map(trigger => trigger.name).join(', ')} (not rehearsed).`] : []),
     ...(plan.kind === 'ddl' ? ['DDL commits at once and cannot be rolled back. Back up the table first.'] : []),
     ...(plan.ddlImpact ? [`Online DDL (estimate): ${String(plan.ddlImpact.algorithm).toUpperCase()}, lock ${plan.ddlImpact.lock}${plan.ddlImpact.rebuild ? ', rebuilds the table' : ''}.`] : []),
-    ...(undo ? [`This undoes change ${plan.revertOf}: KUA wrote it from the rows as they were before that change. It writes those values back over anything written to the rows since.`] : []),
+    ...(undo && !redis ? [`This undoes change ${plan.revertOf}: KUA wrote it from the rows as they were before that change. It writes those values back over anything written to the rows since.`] : []),
+    ...(undo && redis ? [`This undoes change ${plan.revertOf}: KUA puts the key back as it was before that change, and aborts if the key was written since.`] : []),
+    ...(redis && plan.notes?.includes('redis_set_drops_ttl') ? ['SET without EX removes the TTL the key has now.'] : []),
     ...(undo && plan.warnings?.includes('changed_since') ? ['WARNING: these rows changed after that change. Undoing it overwrites those later edits.'] : []),
     ...(undo && plan.warnings?.includes('changed_since_unknown') ? ['KUA could not check whether these rows changed after that change.'] : []),
   ];
   const detail = [
     `Environment: ${plan.environment === 'production' ? 'PRODUCTION' : 'not production'}`,
-    `Rows it may change: ${rows}${plan.kind === 'ddl' ? '' : ' (KUA rolls it back if the rows differ from the rehearsal)'}`,
+    redis
+      ? 'Keys it changes: 1 (KUA writes nothing if the key changed since the request)'
+      : `Rows it may change: ${rows}${plan.kind === 'ddl' ? '' : ' (KUA rolls it back if the rows differ from the rehearsal)'}`,
     `Risk: ${plan.risk?.level || 'unknown'}`,
     ...extra,
     '',
@@ -51,7 +57,7 @@ function approvalDialog(plan) {
   ];
   return {
     type: 'warning',
-    title: undo ? 'Undo a MySQL change' : 'Apply a MySQL change',
+    title: `${undo ? 'Undo' : 'Apply'} a ${redis ? 'Redis' : 'MySQL'} change`,
     message: `${undo ? 'Undo with' : 'Apply'} this ${(plan.ddl || plan.kind).toUpperCase()} ${undo ? 'on' : 'to'} ${oneLine(plan.table.schema)}.${oneLine(plan.table.name)}?`,
     detail: detail.join('\n'),
     buttons: ['Cancel', 'Apply change'],

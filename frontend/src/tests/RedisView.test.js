@@ -52,9 +52,9 @@ describe('RedisView (#547)', () => {
     expect(wrapper.get('[data-test="redis-card-hits"]').text()).toContain('50.0 %')
     expect(wrapper.get('[data-test="redis-card-evicted"]').classes()).toContain('warn')
     expect(wrapper.get('[data-test="redis-keyspace"]').text()).toContain('db3')
-    // Agents take levels 0 to 2 for Redis for now.
-    expect(wrapper.find('[data-test="redis-level-2"]').exists()).toBe(true)
-    expect(wrapper.find('[data-test="redis-level-3"]').exists()).toBe(false)
+    // Agents take levels 0 to 3 for Redis (#547).
+    expect(wrapper.find('[data-test="redis-level-3"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="redis-no-writer"]').exists()).toBe(false)
   })
 
   it('walks keys with SCAN pages that follow the cursor, never asking for values', async () => {
