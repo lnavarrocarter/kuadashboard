@@ -10,7 +10,7 @@
  */
 import { acceptHMRUpdate, defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { useApi } from '../composables/useApi'
+import { desktopHeaders, useApi } from '../composables/useApi'
 
 export const useEnvStore = defineStore('envManager', () => {
   const { apiFetch } = useApi()
@@ -113,7 +113,7 @@ export const useEnvStore = defineStore('envManager', () => {
   /** Download a profile as a .env file (triggers browser download) */
   async function exportProfile(id) {
     try {
-      const resp = await fetch(`/api/cloud/envs/profiles/${id}/export`, { method: 'POST' })
+      const resp = await fetch(`/api/cloud/envs/profiles/${id}/export`, { method: 'POST', headers: await Promise.resolve(desktopHeaders()) })
       if (!resp.ok) throw new Error(await resp.text())
       const blob = await resp.blob()
       const url  = URL.createObjectURL(blob)

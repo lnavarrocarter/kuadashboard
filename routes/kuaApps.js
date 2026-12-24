@@ -1,5 +1,6 @@
 'use strict';
 
+const { desktopGate } = require('../lib/desktopGate');
 const express = require('express');
 const { getApplicationLogCache } = require('../lib/kua/applicationLogCache');
 const { readKuaAppBundle, validateKuaAppBundle } = require('../lib/kua/kuaAppBundle');
@@ -418,6 +419,8 @@ function createKuaAppsRouter({ database, apmDatabase, auditLog, account = getAcc
     if (String(req.get('X-KUA-Actor') || '').toLowerCase() === 'mcp') {
       return res.status(403).json({ error: 'Only the user changes agent access, from KUA', code: 'AGENT_ACCESS_USER_ONLY' });
     }
+    // Turning agents on, or letting them change KUApps, needs the desktop app (#539); off never does.
+    if ((req.body?.enabled === true || req.body?.writes === true) && !desktopGate.require(req, res, 'turn on AI agent access or let agents change KUApps')) return undefined;
     return send(res, 200, () => {
       const changes = {};
       if (typeof req.body?.enabled === 'boolean') changes.enabled = req.body.enabled;

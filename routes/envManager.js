@@ -13,15 +13,18 @@
  * POST   /profiles/:id/export   → download as .env file
  * POST   /import                → parse a .env file and create a profile
  *
- * Security: raw key values are NEVER returned by any endpoint. Only masked
- * representations are sent to the client. Raw values are consumed internally
- * by the GCP/AWS route adapters that call store.getRawKeys(id).
+ * Security: raw key values are returned only by the export, which needs the
+ * KUA desktop app (lib/desktopGate.js); every other endpoint sends masked
+ * values. Raw values are consumed internally by the route adapters that call
+ * store.getRawKeys(id). Raising the MySQL agent policy of a profile (level,
+ * DDL, schemas, masks, connection) also needs the desktop app (#539).
  */
 
 const express = require('express');
 const { getStore } = require('../lib/credentialStore');
 const auditLog     = require('../lib/auditLog');
 const { providerIds } = require('../lib/providers');
+const { desktopGate, guardMysqlPolicy } = require('../lib/desktopGate');
 
 const router = express.Router();
 
@@ -95,6 +98,7 @@ router.post('/profiles', async (req, res) => {
     }
 
     const sanitizedMeta = sanitizeMeta(meta);
+    if (!guardMysqlPolicy(req, res, null, sanitizedKeys)) return;
 
     const store   = getStore();
     const profile = await store.createProfile({
@@ -137,6 +141,9 @@ router.put('/profiles/:id', async (req, res) => {
     const sanitizedMeta = sanitizeMeta(meta);
 
     const store   = getStore();
+    const before  = await store.getRawKeys(req.params.id);
+    if (!before) return res.status(404).json({ error: 'Profile not found' });
+    if (!guardMysqlPolicy(req, res, before, sanitizedKeys)) return;
     const updated = await store.updateProfile(req.params.id, {
       name,
       category: category !== undefined ? (category || '').trim() : undefined,
@@ -171,6 +178,7 @@ router.delete('/profiles/:id', async (req, res) => {
 
 router.post('/profiles/:id/export', async (req, res) => {
   try {
+    if (!desktopGate.require(req, res, 'export a profile with its secrets')) return;
     const store  = getStore();
     const dotenv = await store.exportEnv(req.params.id);
     if (dotenv === null) return res.status(404).json({ error: 'Profile not found' });
@@ -226,6 +234,7 @@ router.post('/import', async (req, res) => {
       return res.status(400).json({ error: 'No valid KEY=value pairs found in the provided .env content' });
 
     const sanitizedMeta = sanitizeMeta(meta);
+    if (!guardMysqlPolicy(req, res, null, keys)) return;
 
     const store   = getStore();
     const profile = await store.createProfile({

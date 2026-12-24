@@ -103,4 +103,44 @@ describe('MysqlChanges (#534)', () => {
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toBe('KUA server did not answer')
   })
+
+  it('shows the online DDL estimate of a DDL request', async () => {
+    const ddl = { ...PLAN, kind: 'ddl', ddl: 'alter table', sql: 'ALTER TABLE shop.orders MODIFY total DECIMAL(12,2)', dryRun: { available: false }, ddlImpact: { algorithm: 'copy', lock: 'shared', rebuild: false, enforced: null } }
+    respond(() => [200, { changes: [ddl] }])
+    const wrapper = mount(MysqlChanges, { props: { profileId: 'm1' } })
+    await flushPromises()
+    expect(wrapper.get('[data-test="mysql-change-online"]').text()).toBe('Online DDL (estimate): COPY (copies the table), lock shared: reads go on, writes wait')
+  })
+
+  it('in the desktop app, an applied change can be undone: KUA proposes it and opens its approval', async () => {
+    const applied = { ...PLAN, status: 'applied', affectedRows: 2, undo: { available: true, rows: 2 } }
+    const undo = { ...PLAN, id: '99999999-2222-3333-4444-555555555555', revertOf: PLAN.id, requestedBy: 'ui', sealed: true, sql: "UPDATE `shop`.`orders` SET `total` = CASE WHEN (`id`) = (1) THEN '10.00' ELSE `total` END WHERE (`id`) IN ((1))" }
+    let list = [applied]
+    const calls = respond((url, options) => {
+      if (url.endsWith('/revert')) { list = [undo, { ...applied, revertedBy: undo.id }]; return [200, undo] }
+      return [200, { changes: list }]
+    })
+    window.kuaElectron = { approveMysqlChange: vi.fn(async () => ({ cancelled: true })), desktopToken: vi.fn(async () => 'per-launch-token') }
+    const wrapper = mount(MysqlChanges, { props: { profileId: 'm1' } })
+    await flushPromises()
+    await wrapper.get('[data-test="mysql-changes-all"]').trigger('click')
+    expect(wrapper.get('[data-test="mysql-change-undo"]').text()).toContain('KUA kept the 2 rows as they were')
+    await wrapper.get(`[data-test="mysql-change-revert-${PLAN.id}"]`).trigger('click')
+    await flushPromises()
+    const asked = calls.find(call => call.url.endsWith('/revert'))
+    expect([asked.method, asked.headers['X-KUA-Desktop-Token']]).toEqual(['POST', 'per-launch-token'])
+    expect(window.kuaElectron.approveMysqlChange).toHaveBeenCalledWith(undo.id)
+    expect(wrapper.get('[data-test="mysql-change-revert-of"]').text()).toContain(PLAN.id)
+    expect(wrapper.text()).toContain('undo you asked for')
+  })
+
+  it('without the desktop app, an undo shows that it exists but not its values', async () => {
+    const sealed = { ...PLAN, id: '99999999-2222-3333-4444-555555555555', revertOf: PLAN.id, requestedBy: 'ui', sealed: true, sql: undefined }
+    respond(() => [200, { changes: [sealed, { ...PLAN, status: 'applied', undo: { available: false, reason: 'no_primary_key' } }] }])
+    const wrapper = mount(MysqlChanges, { props: { profileId: 'm1' } })
+    await flushPromises()
+    expect(wrapper.get('[data-test="mysql-change-sealed"]').text()).toMatch(/only in the desktop app/)
+    await wrapper.get('[data-test="mysql-changes-all"]').trigger('click')
+    expect(wrapper.get('[data-test="mysql-change-undo"]').text()).toContain('no primary key')
+  })
 })

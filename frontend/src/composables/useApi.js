@@ -22,10 +22,31 @@ export async function responseError(res, ct) {
   return Object.assign(new Error(message || `HTTP ${res.status}`), { status: res.status, details: body })
 }
 
+// The desktop app's token (#539): actions that widen what AI agents may do, or export secrets, need
+// it. Outside the desktop app there is none and the server refuses them (DESKTOP_REQUIRED).
+// Synchronous outside the desktop app and once known, so requests keep their timing.
+let desktopKnown = null
+let desktopPending = null
+export function desktopHeaders() {
+  if (desktopKnown) return desktopKnown
+  const ask = typeof window !== 'undefined' ? window.kuaElectron?.desktopToken : null
+  if (typeof ask !== 'function') return {}
+  desktopPending ||= Promise.resolve(ask()).then(token => token, () => null).then(token => {
+    desktopKnown = token ? { 'X-KUA-Desktop-Token': token } : {}
+    return desktopKnown
+  })
+  return desktopPending
+}
+
+
+// The token goes only to the KUA server: a path on it, never another address.
+const localPath = path => typeof path === 'string' && path.startsWith('/') && !path.startsWith('//')
+
 // Thin wrapper around fetch — throws Error with server message on failure.
 // options.headers and options.signal (abortable reads of the task coordinator, #326) are optional.
 export async function api(method, path, body, { headers, signal } = {}) {
-  const opts = { method, headers: { ...headers } }
+  const extra = localPath(path) ? desktopHeaders() : {}
+  const opts = { method, headers: { ...(extra instanceof Promise ? await extra : extra), ...headers } }
   if (signal) opts.signal = signal
   if (body !== undefined) {
     opts.headers['Content-Type'] = 'application/json'
@@ -51,7 +72,8 @@ export function useApi() {
 
   async function apiFetch(path, options = {}) {
     const { method = 'GET', headers = {}, body, background = false, stabilize = false, signal } = options
-    const requestHeaders = { ...headers }
+    const extra = localPath(path) ? desktopHeaders() : {}
+    const requestHeaders = { ...(extra instanceof Promise ? await extra : extra), ...headers }
     if (background) requestHeaders['X-KUA-Background'] = '1'
     const res = await fetch(path, { method, headers: requestHeaders, body, ...(signal ? { signal } : {}) })
     const ct  = res.headers.get('content-type') || ''
