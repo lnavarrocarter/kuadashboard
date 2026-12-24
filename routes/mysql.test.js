@@ -634,3 +634,83 @@ test('SQL editor (#560): desktop and person only, read-only session, audit witho
     assert.match(missing.body.error, /doesn't exist/);
   } finally { await subject.close(); }
 });
+
+test('SQL editor writes (#560): reviewed by rows, applied at the reviewed count, undone like viewer edits, audit without SQL', async () => {
+  const TOKEN = 'route-test-desktop-token-0123456789abcdef';
+  require('../lib/desktopGate').desktopGate.setToken(TOKEN);
+  const audit = [];
+  const ran = [];
+  const stored = { 1: { id: 1, email: 'ana@example.com' }, 2: { id: 2, email: 'ana@example.com' } };
+  // A transaction over a copy of the rows: COMMIT keeps it, anything else is rolled back.
+  const writeSession = fn => {
+    const work = JSON.parse(JSON.stringify(stored));
+    return fn(async (sql, params = []) => {
+      ran.push(sql);
+      if (sql === 'COMMIT') { for (const key of Object.keys(stored)) delete stored[key]; Object.assign(stored, work); return []; }
+      if (sql.startsWith("SELECT * FROM `shop`.`customers` WHERE email = 'ana@example.com' LIMIT 501 FOR UPDATE")) return Object.values(work).filter(row => row.email === 'ana@example.com').map(row => ({ ...row }));
+      if (sql.startsWith("UPDATE customers SET email = 'bea@example.com'")) {
+        const hit = Object.values(work).filter(row => row.email === 'ana@example.com');
+        for (const row of hit) row.email = 'bea@example.com';
+        return { affectedRows: hit.length };
+      }
+      if (sql.startsWith('SELECT * FROM `shop`.`customers` WHERE (`id` = ?)')) {
+        return params.map(id => work[id]).filter(Boolean).map(row => ({ ...row }));
+      }
+      // The viewer's undo (lib/databases/edits.js).
+      if (sql.startsWith('SELECT * FROM `shop`.`customers` WHERE `id` = ? FOR UPDATE')) return work[params[0]] ? [{ ...work[params[0]] }] : [];
+      if (sql.startsWith('UPDATE `shop`.`customers` SET `email` = ? WHERE `id` = ?')) {
+        const row = work[params[1]];
+        if (!row || row.email !== params[2]) return { affectedRows: 0 };
+        row.email = params[0];
+        return { affectedRows: 1 };
+      }
+      return [];
+    });
+  };
+  const subject = await serve({
+    audit: { log: entry => audit.push(entry) },
+    resolveProfile: async id => profileOf({ id, writer: id === 'ro' ? null : { user: 'kua_rw', password: 'pw' }, policy: { level: 0, id: 'off', production: id === 'prod', writeApproval: 'kua-ui' } }),
+    createClient: () => ({ engine: 'mysql', session: fn => fn(async () => []), writeSession }),
+    schema: async (_session, name) => ({ schema: name, columns: { available: true, items: [{ table: 'customers', name: 'id', position: 1, type: 'int' }, { table: 'customers', name: 'email', position: 2, type: 'varchar(255)' }] }, indexes: { available: true, items: [{ table: 'customers', name: 'PRIMARY', primary: true, unique: true, columns: ['id'] }] }, foreignKeys: { available: true, items: [] } }),
+  });
+  try {
+    const headers = id => ({ 'X-Profile-Id': id, 'X-KUA-Desktop-Token': TOKEN });
+    const body = { sql: "UPDATE customers SET email = 'bea@example.com' WHERE email = 'ana@example.com';", schema: 'shop' };
+
+    assert.equal((await subject.request('/data/sql/preview', { 'X-Profile-Id': 'p1' }, body)).status, 403);
+    assert.equal((await subject.request('/data/sql/apply', { ...headers('p1'), 'X-KUA-Actor': 'mcp' }, { ...body, expect: 2 })).status, 403);
+    assert.equal(ran.length, 0);
+    assert.equal((await subject.request('/data/sql/preview', headers('ro'), body)).body.code, 'no_writer');
+
+    const preview = await subject.request('/data/sql/preview', headers('p1'), body);
+    assert.equal(preview.status, 200);
+    assert.deepEqual({ op: preview.body.op, rows: preview.body.rows, undo: preview.body.undo, table: preview.body.table }, { op: 'update', rows: 2, undo: true, table: 'customers' });
+    assert.deepEqual(preview.body.after, [['1', 'bea@example.com'], ['2', 'bea@example.com']]);
+    assert.equal(stored[1].email, 'ana@example.com');
+    assert.ok(!ran.includes('COMMIT'));
+
+    const refused = await subject.request('/data/sql/preview', headers('p1'), { sql: 'UPDATE customers SET id = 3 WHERE id = 1', schema: 'shop' });
+    assert.deepEqual([refused.status, refused.body.code], [400, 'invalid_request']);
+    const joined = await subject.request('/data/sql/preview', headers('p1'), { sql: 'DELETE c FROM customers c JOIN orders o ON o.id = c.id', schema: 'shop' });
+    assert.deepEqual([joined.status, joined.body.code], [400, 'invalid_query']);
+
+    assert.equal((await subject.request('/data/sql/apply', headers('p1'), body)).status, 400);
+    const unconfirmed = await subject.request('/data/sql/apply', headers('prod'), { ...body, expect: 2 });
+    assert.deepEqual([unconfirmed.status, unconfirmed.body.code], [428, 'confirm_required']);
+    const stale = await subject.request('/data/sql/apply', headers('prod'), { ...body, expect: 1, confirm: 'customers' });
+    assert.deepEqual([stale.status, stale.body.code], [409, 'row_changed']);
+    assert.equal(stored[1].email, 'ana@example.com');
+
+    const applied = await subject.request('/data/sql/apply', headers('prod'), { ...body, expect: 2, confirm: 'customers' });
+    assert.equal(applied.status, 200);
+    assert.deepEqual({ op: applied.body.op, rows: applied.body.rows }, { op: 'update', rows: 2 });
+    assert.deepEqual([stored[1].email, stored[2].email], ['bea@example.com', 'bea@example.com']);
+    const entry = audit.find(item => item.action === 'Database rows edited');
+    assert.deepEqual({ ...entry.details, undo: Boolean(entry.details.undo) }, { source: 'sql', schema: 'shop', table: 'customers', update: 2, undo: true });
+    assert.doesNotMatch(JSON.stringify(audit), /ana@|bea@|UPDATE/);
+
+    const undone = await subject.request('/data/edits/undo', headers('prod'), { undoId: applied.body.undoId, confirm: 'customers' });
+    assert.equal(undone.status, 200);
+    assert.deepEqual([stored[1].email, stored[2].email], ['ana@example.com', 'ana@example.com']);
+  } finally { await subject.close(); }
+});
