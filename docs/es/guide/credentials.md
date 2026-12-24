@@ -115,3 +115,15 @@ Cuando la conexión tiene un usuario de escritura y la tabla tiene clave primari
 - **Deshacer** en la confirmación deja las filas como estaban, también las borradas, completas. El deshacer se guarda cifrado en tu equipo durante 30 días.
 - Un valor largo se carga completo antes de editarlo, así nunca se escribe de vuelta un valor cortado. Las columnas binarias y generadas, y las tablas sin clave, quedan en solo lectura.
 - La edición es solo para ti en la app de escritorio: los agentes de IA nunca escriben filas por el visor. El registro de auditoría anota la tabla y cuántas filas se actualizaron, agregaron y borraron, nunca sus valores. Si la base de datos rechaza un cambio (una clave foránea, un valor duplicado), ves su propio mensaje.
+
+## Editor SQL
+
+**Databases → SQL** ejecuta tus propias sentencias de solo lectura en una conexión MySQL, MariaDB o PostgreSQL, en la app de escritorio de KUA.
+
+- Elige el esquema: los nombres sin esquema se resuelven ahí (`USE` en MySQL, `search_path` en PostgreSQL).
+- **Ctrl+Enter** ejecuta la sentencia bajo el cursor, o el texto seleccionado. **Ctrl+Shift+Enter** ejecuta cada sentencia en orden y se detiene en el primer error, con una pestaña de resultado por sentencia. Los resultados se ven en una grilla con la cantidad de filas y el tiempo; haz clic en una celda para ver su valor completo, y exporta el resultado a CSV o JSON.
+- El autocompletado (al escribir, o con **Ctrl+Espacio**) ofrece las tablas del esquema, las columnas de las tablas de la sentencia (también después de un alias: `o.`), palabras clave y fragmentos: `sel`, `selw`, `cnt`, `grp`, `joi`, `exp`. **Shift+Alt+F** formatea el SQL y **Ctrl+/** comenta líneas.
+- El texto que escribes y un historial de las últimas 100 sentencias se guardan por conexión, solo en este equipo. **Historial** las lista con su resultado; haz clic en una para cargarla.
+- Solo lee: `SELECT`, `WITH`, `SHOW`, `DESCRIBE`, `EXPLAIN` (y `TABLE`, `VALUES` en PostgreSQL), una sentencia a la vez, en una transacción de solo lectura con el usuario y el límite de tiempo del visor, hasta 500 filas. Las filas se cambian en **Datos**, donde cada cambio se revisa antes de aplicarse.
+- En PostgreSQL, KUA además rechaza las funciones que una transacción de solo lectura no detiene, como `pg_terminate_backend`, `pg_sleep`, `pg_advisory_lock`, `pg_read_file` y `dblink`. Una función escrita por los usuarios de la base sí se ejecuta, y la transacción igual rechaza sus escrituras.
+- Los agentes de IA nunca ejecutan sentencias aquí. El registro de auditoría anota el tipo de sentencia, la cantidad de filas y el tiempo, nunca el SQL ni los valores.

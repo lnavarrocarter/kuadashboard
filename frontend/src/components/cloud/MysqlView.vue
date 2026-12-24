@@ -161,6 +161,9 @@
       </div>
 
       <!-- Data viewer (#557): rows for the person, from the desktop app -->
+      <div v-if="sqlVisited" v-show="activeService === 'sql'" class="tab-panel" data-test="mysql-sql">
+        <MysqlSqlEditor :profile-id="profileId" :engine="overview?.server?.engine || 'mysql'" :schemas="overview?.schemas?.items || []" :tables="overview?.tables?.items || []" />
+      </div>
       <div v-if="activeService === 'data'" class="tab-panel" data-test="mysql-data">
         <MysqlDataViewer :profile-id="profileId" :engine="overview?.server?.engine || 'mysql'" :schemas="overview?.schemas?.items || []" :tables="overview?.tables?.items || []" />
       </div>
@@ -247,6 +250,7 @@ import { useEnvStore } from '../../stores/useEnvStore'
 import MysqlErDiagram from './MysqlErDiagram.vue'
 import MysqlAdvisor from './MysqlAdvisor.vue'
 import MysqlDataViewer from './MysqlDataViewer.vue'
+import MysqlSqlEditor from './MysqlSqlEditor.vue'
 import MysqlChanges from './MysqlChanges.vue'
 
 // MySQL / MariaDB (#532): structure and health of the selected connection, read-only. The rows
@@ -438,7 +442,10 @@ watch(() => props.profileId, () => {
   loadOverview()
   if (props.activeService === 'health') loadHealth()
 })
+// The SQL editor mounts on its first visit and then stays, so its results survive a look elsewhere.
+const sqlVisited = ref(props.activeService === 'sql')
 watch(() => props.activeService, service => {
+  if (service === 'sql') sqlVisited.value = true
   if (service === 'health' && !health.value) loadHealth()
   nextTick(() => createIcons({ icons }))
 })

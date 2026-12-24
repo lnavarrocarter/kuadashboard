@@ -115,3 +115,15 @@ When the connection has a write user and the table has a primary or unique key, 
 - **Undo** in the confirmation puts the rows back as they were, deleted rows included, whole. The undo is kept encrypted on your computer for 30 days.
 - A long value is loaded whole before you edit it, so a cut value is never written back. Binary and generated columns, and tables without a key, stay read-only.
 - Editing is for you in the desktop app only: AI agents never write rows through the viewer. The audit log records the table and how many rows were updated, added and deleted, never their values. A refusal from the database (a foreign key, a duplicate value) is shown to you with the database's own message.
+
+## SQL editor
+
+**Databases → SQL** runs your own read-only statements on a MySQL, MariaDB or PostgreSQL connection, in the KUA desktop app.
+
+- Choose the schema: names without a schema resolve there (MySQL `USE`, PostgreSQL `search_path`).
+- **Ctrl+Enter** runs the statement under the cursor, or the selected text. **Ctrl+Shift+Enter** runs every statement in order and stops at the first error, with one result tab each. Results show in a grid with the row count and the time; click a cell to see its whole value, and export the result to CSV or JSON.
+- Completion (as you type, or **Ctrl+Space**) offers the schema's tables, the columns of the tables in the statement (also after an alias: `o.`), keywords and snippets: `sel`, `selw`, `cnt`, `grp`, `joi`, `exp`. **Shift+Alt+F** formats the SQL, **Ctrl+/** comments lines.
+- The text you are writing and a history of the last 100 statements are kept per connection on this computer only. **History** lists them with their result; click one to load it.
+- It reads only: `SELECT`, `WITH`, `SHOW`, `DESCRIBE`, `EXPLAIN` (and `TABLE`, `VALUES` on PostgreSQL), one statement at a time, in a read-only transaction with the viewer's user and time limit, up to 500 rows. Change rows in **Data**, where each change is reviewed before it is applied.
+- On PostgreSQL, KUA also refuses the functions a read-only transaction does not stop, such as `pg_terminate_backend`, `pg_sleep`, `pg_advisory_lock`, `pg_read_file` and `dblink`. A function written by the database's users still runs, and the transaction still refuses its writes.
+- AI agents never run statements here. The audit log records the kind of statement, the row count and the time, never the SQL or the values.
