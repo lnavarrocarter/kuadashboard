@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import DatabaseConnectModal from '../components/modals/DatabaseConnectModal.vue'
 import { settings } from '../composables/useSettings'
 import { useEnvStore } from '../stores/useEnvStore'
+import { usePlan } from '../composables/usePlan'
 
 function respond(handler) {
   const calls = []
@@ -148,5 +149,29 @@ describe('DatabaseConnectModal (#544)', () => {
     await wrapper.get('[data-test="db-connect-button"]').trigger('click')
     await flushPromises()
     expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys).toMatchObject({ DB_ENGINE: 'postgres', MYSQL_HOST: 'db.example.lan', MYSQL_DATABASE: 'shop' })
+  })
+
+  it('plans (#558): on Free, levels 2 and 3 show as Pro and a saved level 3 is kept with a note', async () => {
+    respond(call => {
+      if (call.url === '/api/system/plan') return [200, { plan: 'free', features: { agents: false }, limits: {} }]
+      if (call.url === '/api/cloud/mysql/connection') return [200, { settings: { DB_ENGINE: 'mysql', MYSQL_HOST: 'db', MYSQL_USER: 'kua_ro', MYSQL_AI_LEVEL: '3' }, stored: {} }]
+      return [200, {}]
+    })
+    await usePlan().reload()
+    useEnvStore().profiles = [{ id: 'p1', name: 'Shop', provider: 'mysql', category: '' }]
+    const wrapper = mountModal({ profileId: 'p1' })
+    await flushPromises()
+    await wrapper.get('[data-test="db-tab-agents"]').trigger('click')
+    const options = wrapper.get('[data-test="db-level"]').findAll('option')
+    expect(options.map(option => option.text())).toEqual(['0 · Off', '1 · Structure', '2 · Read · Pro', '3 · Request writes · Pro'])
+    expect(options.map(option => option.element.disabled)).toEqual([false, false, true, false])
+    expect(wrapper.get('[data-test="db-level-plan"]').text()).toContain('Level 3 stays saved')
+    await wrapper.get('[data-test="db-level"]').setValue('1')
+    expect(wrapper.find('[data-test="db-level-plan"]').exists()).toBe(false)
+    // Back on Pro nothing is marked.
+    respond(call => (call.url === '/api/system/plan' ? [200, { plan: 'pro', features: { agents: true }, limits: {} }] : [200, {}]))
+    await usePlan().reload()
+    await flushPromises()
+    expect(wrapper.get('[data-test="db-level"]').findAll('option').map(option => option.text())).toEqual(['0 · Off', '1 · Structure', '2 · Read', '3 · Request writes'])
   })
 })

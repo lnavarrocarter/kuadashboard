@@ -98,12 +98,14 @@ The tools of a provider whose plugin is off in **Plugins/Connections** (Vercel a
 
 Each MySQL connection has a level for agents, chosen in the **AI agents** tab of the connect dialog or in **Databases → Overview**, and off (0) by default. Only you change it; an agent that needs more is refused with the level it needs, and told not to retry until you raise it.
 
-| Level | The agent may |
-| --- | --- |
-| 0 · Off | Nothing |
-| 1 · Structure | `describe_database`, `database_health`, `database_advisor`, `database_workload`: no values |
-| 2 · Read | Also `explain_query` and `run_read_query` |
-| 3 · Request writes | Also `preview_database_change`: changes you approve in KUA (see [Proposing MySQL changes](#proposing-mysql-changes)) |
+| Level | The agent may | Plan |
+| --- | --- | --- |
+| 0 · Off | Nothing | Every plan |
+| 1 · Structure | `describe_database`, `database_health`, `database_advisor`, `database_workload`: no values | Every plan, Free included |
+| 2 · Read | Also `explain_query` and `run_read_query` | Pro and Team |
+| 3 · Request writes | Also `preview_database_change`: changes you approve in KUA (see [Proposing MySQL changes](#proposing-mysql-changes)) | Pro and Team |
+
+**Plans.** On Free, agents work at level 1 on every connection: they see the structure, health, advisor and recorded workload, never values. A connection set to 2 or 3 keeps that setting, and `list_database_connections` tells the agent it is limited to 1 (`agentLevelLimit`). Reading rows, `EXPLAIN` and requesting changes answer `PLAN_REQUIRED`, and the agent is told to tell you instead of retrying. You read and edit rows yourself in the [data viewer](../guide/credentials.md#data-viewer) and the SQL editor on every plan. Other agent tools still need Pro or Team.
 
 A read goes through several layers, so none of them has to be perfect:
 

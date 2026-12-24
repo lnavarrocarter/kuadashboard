@@ -6,6 +6,7 @@ vi.mock('lucide', () => ({ createIcons: vi.fn(), icons: {} }))
 
 import MysqlView from '../components/cloud/MysqlView.vue'
 import { settings } from '../composables/useSettings'
+import { usePlan } from '../composables/usePlan'
 
 const section = items => ({ available: true, items })
 const policyOf = level => ({ level, id: ['off', 'structure', 'read', 'request-writes'][level], production: false, writeApproval: 'kua-ui' })
@@ -161,5 +162,30 @@ describe('MysqlView (#532)', () => {
     await flushPromises()
     expect(wrapper.get('[data-test="mysql-postgres-soon"]').text()).toContain('advisor reads MySQL and MariaDB')
     expect(calls.some(call => call.url.includes('/advisor'))).toBe(false)
+  })
+
+  it('shows levels 2 and 3 as Pro on Free and keeps a level already saved (#558)', async () => {
+    let planName = 'free'
+    const planAnswer = () => ({ plan: planName, features: { agents: planName !== 'free' }, limits: {} })
+    respond(url => {
+      if (url.endsWith('/api/system/plan')) return [200, planAnswer()]
+      if (url.includes('/overview')) return [200, { ...OVERVIEW, policy: policyOf(2) }]
+      return [200, {}]
+    })
+    await usePlan().reload()
+    const wrapper = mountView({ profileId: 'p1', activeService: 'overview' })
+    await flushPromises()
+    expect(wrapper.findAll('[data-test="mysql-level-pro"]')).toHaveLength(2)
+    // The saved level 2 stays chosen; 3 cannot be chosen on Free.
+    expect(wrapper.get('[data-test="mysql-level-2"] input').element.disabled).toBe(false)
+    expect(wrapper.get('[data-test="mysql-level-3"] input').element.disabled).toBe(true)
+    expect(wrapper.get('[data-test="plan-note"]').text()).toContain('Level 2 stays saved')
+
+    planName = 'pro'
+    await usePlan().reload()
+    await flushPromises()
+    expect(wrapper.findAll('[data-test="mysql-level-pro"]')).toHaveLength(0)
+    expect(wrapper.get('[data-test="mysql-level-3"] input').element.disabled).toBe(false)
+    expect(wrapper.find('[data-test="plan-note"]').exists()).toBe(false)
   })
 })

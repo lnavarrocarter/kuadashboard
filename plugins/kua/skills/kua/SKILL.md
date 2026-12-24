@@ -35,7 +35,9 @@ with the signal state of each resource. Nothing is sent anywhere but this comput
      level its owner allows. Diagnose with `describe_database` and `database_health` (level 1,
      no values) before `explain_query` and `run_read_query` (level 2). At level 3,
      `preview_database_change` proposes one change; only the user approves it, in the KUA desktop
-     app. Show them the plan, then read the outcome with `get_database_change`.
+     app. Show them the plan, then read the outcome with `get_database_change`. On the Free plan
+     agents work at level 1 only (`agentLevelLimit: 1`): diagnose from structure and health, and
+     tell the user that reading rows or requesting changes needs Pro or Team.
 3. **Map findings to the code.** When the repository has infrastructure as code (Terraform,
    CloudFormation, CDK, Helm, Kubernetes manifests), change the code and propose a reviewable diff
    instead of changing the cloud by hand.

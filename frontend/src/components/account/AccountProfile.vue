@@ -98,7 +98,7 @@
             </tr>
             <tr data-test="account-plan-agents">
               <td>{{ t('account.featureAgents') }}</td>
-              <td v-for="name in PLAN_ORDER" :key="name" :class="{ current: plan.plan === name }">{{ yes(plan.plans[name].features.agents) }}</td>
+              <td v-for="name in PLAN_ORDER" :key="name" :class="{ current: plan.plan === name }">{{ plan.plans[name].features.agents ? yes(true) : t('account.agentsDatabaseLevel1') }}</td>
             </tr>
             <tr data-test="account-plan-audit-forwarding">
               <td>{{ t('account.featureAuditForwarding') }}</td>

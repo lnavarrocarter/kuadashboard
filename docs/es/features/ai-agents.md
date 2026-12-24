@@ -98,12 +98,14 @@ Las herramientas de un proveedor cuyo plugin está desactivado en **Plugins/Cone
 
 Cada conexión MySQL tiene un nivel para agentes, que se elige en la pestaña **Agentes de IA** del diálogo de conexión o en **Databases → Resumen**, y viene apagado (0). Solo tú lo cambias; a un agente que necesita más se le rechaza con el nivel que le falta y se le pide no reintentar hasta que lo subas.
 
-| Nivel | El agente puede |
-| --- | --- |
-| 0 · Apagado | Nada |
-| 1 · Estructura | `describe_database`, `database_health`, `database_advisor`, `database_workload`: sin valores |
-| 2 · Lectura | Además `explain_query` y `run_read_query` |
-| 3 · Pedir escrituras | Además `preview_database_change`: cambios que apruebas en KUA (ver [Proponer cambios en MySQL](#proponer-cambios-en-mysql)) |
+| Nivel | El agente puede | Plan |
+| --- | --- | --- |
+| 0 · Apagado | Nada | Todos |
+| 1 · Estructura | `describe_database`, `database_health`, `database_advisor`, `database_workload`: sin valores | Todos, Free incluido |
+| 2 · Lectura | Además `explain_query` y `run_read_query` | Pro y Team |
+| 3 · Pedir escrituras | Además `preview_database_change`: cambios que apruebas en KUA (ver [Proponer cambios en MySQL](#proponer-cambios-en-mysql)) | Pro y Team |
+
+**Planes.** En Free, los agentes trabajan en nivel 1 en todas las conexiones: ven la estructura, la salud, el asesor y la carga registrada, nunca valores. Una conexión configurada en 2 o 3 conserva ese valor, y `list_database_connections` le dice al agente que está limitado a 1 (`agentLevelLimit`). Leer filas, `EXPLAIN` y pedir cambios responden `PLAN_REQUIRED`, y al agente se le pide avisarte en vez de reintentar. Tú lees y editas filas en el [visor de datos](../guide/credentials.md#visor-de-datos) y el editor SQL en todos los planes. Las demás herramientas de agentes siguen necesitando Pro o Team.
 
 Una lectura pasa por varias capas, para que ninguna tenga que ser perfecta:
 

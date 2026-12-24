@@ -44,12 +44,13 @@
             <span v-if="policy.production" class="kube-env-badge env-production" data-test="mysql-production">{{ t('mysql.policy.production') }}</span>
           </header>
           <div class="my-levels" role="radiogroup" :aria-label="t('mysql.policy.title')">
-            <label v-for="level in LEVELS" :key="level" :class="['my-level', { active: policy.level === level }]" :data-test="`mysql-level-${level}`">
-              <input type="radio" name="mysql-ai-level" :value="level" :checked="policy.level === level" :disabled="savingLevel" @change="setLevel(level)" />
-              <strong>{{ level }} · {{ t(`mysql.policy.level.${level}`) }}</strong>
+            <label v-for="level in LEVELS" :key="level" :class="['my-level', { active: policy.level === level, locked: levelLocked(level) }]" :data-test="`mysql-level-${level}`">
+              <input type="radio" name="mysql-ai-level" :value="level" :checked="policy.level === level" :disabled="savingLevel || (levelLocked(level) && policy.level !== level)" @change="setLevel(level)" />
+              <strong>{{ level }} · {{ t(`mysql.policy.level.${level}`) }} <span v-if="levelLocked(level)" class="my-pro" data-test="mysql-level-pro">Pro</span></strong>
               <small>{{ t(`mysql.policy.levelHint.${level}`) }}</small>
             </label>
           </div>
+          <PlanNote v-if="policy.level > 1" feature="agents" :text="t('databases.plan.limited', { level: policy.level })" />
           <p class="text-dim my-hint">{{ t('mysql.policy.modelProvider') }}</p>
           <p class="text-dim my-hint">{{ t('mysql.policy.approval') }}</p>
           <p v-if="levelError" class="alert-error" role="alert">{{ levelError }}</p>
@@ -195,7 +196,7 @@
 </template>
 
 <script setup>
-import { computed, h, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, h, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { createIcons, icons } from 'lucide'
 import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
@@ -206,6 +207,8 @@ import MysqlDataViewer from './MysqlDataViewer.vue'
 import MysqlSqlEditor from './MysqlSqlEditor.vue'
 import MysqlChanges from './MysqlChanges.vue'
 import MysqlTableStructure from './MysqlTableStructure.vue'
+import PlanNote from '../PlanNote.vue'
+import { usePlan } from '../../composables/usePlan'
 
 // MySQL / MariaDB (#532): structure and health of the selected connection, read-only. The rows
 // of a table are never read here. Sections the user may not read say so.
@@ -220,6 +223,10 @@ const { apiFetch } = useApi()
 const envStore = useEnvStore()
 
 const LEVELS = [0, 1, 2, 3]
+// Plans (#558): Free keeps agents at level 1; levels 2 and 3 are Pro. A stored higher level stays.
+// Asked only once a connection's policy shows, so an empty view reads nothing.
+const planRef = shallowRef(null)
+const levelLocked = level => level > 1 && planRef.value?.value?.features?.agents === false
 const GRANT_SQL = `CREATE USER 'kua_ro'@'%' IDENTIFIED BY '…';
 GRANT PROCESS ON *.* TO 'kua_ro'@'%';
 GRANT SELECT ON performance_schema.* TO 'kua_ro'@'%';
@@ -388,6 +395,8 @@ function reset() {
   schemaDetail.value = null
 }
 
+watch(() => policy.value, value => { if (value && !planRef.value) planRef.value = usePlan().plan })
+
 watch(() => props.profileId, () => {
   reset()
   loadOverview()
@@ -425,6 +434,8 @@ defineExpose({ load: loadOverview })
 .my-policy { border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: grid; gap: 8px; }
 .my-policy header { display: flex; align-items: center; gap: 8px; }
 .my-policy h3 { margin: 0; font-size: 14px; }
+.my-level.locked { opacity: .7; }
+.my-pro { font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 3px; border: 1px solid var(--yellow); color: var(--yellow); margin-left: 4px; }
 .my-levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
 .my-level { display: grid; gap: 2px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-size: 12px; }
 .my-level.active { border-color: var(--accent); }
