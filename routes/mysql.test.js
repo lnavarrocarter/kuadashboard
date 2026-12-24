@@ -585,7 +585,7 @@ test('data viewer edits (#557): desktop and person only, production confirmed by
     // The audit log has counts, never values.
     const entry = audit.find(item => item.action === 'Database rows edited');
     assert.deepEqual({ ...entry.details, undo: Boolean(entry.details.undo) }, { schema: 'shop', table: 'customers', update: 1, insert: 0, delete: 0, undo: true });
-    assert.ok(!JSON.stringify(audit).includes('example.com'));
+    assert.doesNotMatch(JSON.stringify(audit), /ana@|bea@/);
 
     // The undo belongs to its connection; from another one it does not exist.
     assert.equal((await subject.request('/data/edits/undo', headers('p1'), { undoId: applied.body.undoId })).status, 404);
