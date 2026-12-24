@@ -1,13 +1,14 @@
 // Connection strings of the connect dialog (#544): a URL splits into the dialog's fields and the
-// fields make a URL again. MySQL and MariaDB for now; each engine of epic #552 adds its scheme.
+// fields make a URL again. MySQL, MariaDB and PostgreSQL (#546); each engine of epic #552 adds its scheme.
 
-const MYSQL_SCHEMES = new Set(['mysql:', 'mariadb:', 'mysqlx:'])
+const SCHEMES = { 'mysql:': 'mysql', 'mysqlx:': 'mysql', 'mariadb:': 'mariadb', 'postgres:': 'postgres', 'postgresql:': 'postgres' }
 
 // ssl-mode (MySQL clients), sslmode (libpq style) and ssl=false/true, as KUA's three TLS modes.
 function tlsFrom(params) {
   const mode = String(params.get('ssl-mode') || params.get('sslmode') || params.get('ssl_mode') || '').toUpperCase().replace(/-/g, '_')
   if (['DISABLED', 'DISABLE', 'OFF', 'FALSE'].includes(mode)) return 'off'
   if (mode === 'VERIFY_CA') return 'verify-ca'
+  // libpq's allow, prefer and require do not check the certificate; KUA always does, by name.
   if (mode) return 'verify'
   const ssl = params.get('ssl')
   if (ssl !== null) return ['0', 'false', 'off'].includes(ssl.toLowerCase()) ? 'off' : 'verify'
@@ -15,22 +16,28 @@ function tlsFrom(params) {
 }
 
 const SSL_MODE = { off: 'DISABLED', 'verify-ca': 'VERIFY_CA', verify: 'VERIFY_IDENTITY' }
+const LIBPQ_SSL_MODE = { off: 'disable', 'verify-ca': 'verify-ca', verify: 'verify-full' }
 
 /**
- * The fields of a MySQL/MariaDB URL: { engine, host, port, user, password, database, socket, tls }.
+ * The fields of a MySQL, MariaDB or PostgreSQL URL: { engine, host, port, user, password, database, socket, tls }.
+ * PostgreSQL names its socket directory in the host parameter (libpq), e.g. postgres:///shop?host=/var/run/postgresql.
  * Throws an Error with a message for the dialog when the text is not such a URL.
  */
 export function parseConnectionString(text) {
   const raw = String(text || '').trim()
   if (!raw) throw new Error('empty')
   let url
-  try { url = new URL(raw) } catch { throw new Error('invalid') }
-  if (!MYSQL_SCHEMES.has(url.protocol)) throw new Error('scheme')
+  // libpq allows a user with no host (postgresql://app@/shop?host=/run/postgresql); URL does not.
+  const noHost = /^postgres(ql)?:\/\/[^/@?#]+@\//i.test(raw)
+  try { url = new URL(noHost ? raw.replace('@/', '@localhost/') : raw) } catch { throw new Error('invalid') }
+  const engine = SCHEMES[url.protocol]
+  if (!engine) throw new Error('scheme')
   const params = url.searchParams
-  const socket = params.get('socket') || params.get('socketPath') || ''
+  const hostParam = params.get('host') || ''
+  const socket = params.get('socket') || params.get('socketPath') || (engine === 'postgres' && hostParam.startsWith('/') ? hostParam : '')
   const fields = {
-    engine: url.protocol === 'mariadb:' ? 'mariadb' : 'mysql',
-    host: decodeURIComponent(url.hostname || '').replace(/^\[(.*)\]$/, '$1'),
+    engine,
+    host: noHost ? '' : decodeURIComponent(url.hostname || '').replace(/^\[(.*)\]$/, '$1'),
     port: url.port || '',
     user: decodeURIComponent(url.username || ''),
     password: decodeURIComponent(url.password || ''),
@@ -44,12 +51,18 @@ export function parseConnectionString(text) {
 
 /** A URL from the dialog's fields; the password only when withPassword is true. */
 export function buildConnectionString({ engine = 'mysql', host = '', port = '', user = '', password = '', database = '', socket = '', tls = '' } = {}, { withPassword = false } = {}) {
-  const scheme = engine === 'mariadb' ? 'mariadb' : 'mysql'
+  const scheme = engine === 'mariadb' ? 'mariadb' : engine === 'postgres' ? 'postgresql' : 'mysql'
   const auth = user ? `${encodeURIComponent(user)}${withPassword && password ? `:${encodeURIComponent(password)}` : ''}@` : ''
   const hostPart = host.includes(':') ? `[${host}]` : host
   const params = new URLSearchParams()
-  if (socket) params.set('socket', socket)
-  if (tls && SSL_MODE[tls]) params.set('ssl-mode', SSL_MODE[tls])
+  if (engine === 'postgres') {
+    if (socket) params.set('host', socket)
+    else if (tls && LIBPQ_SSL_MODE[tls]) params.set('sslmode', LIBPQ_SSL_MODE[tls])
+  } else {
+    if (socket) params.set('socket', socket)
+    if (tls && SSL_MODE[tls]) params.set('ssl-mode', SSL_MODE[tls])
+  }
   const query = params.toString()
-  return `${scheme}://${auth}${hostPart || (socket ? 'localhost' : '')}${port ? `:${port}` : ''}/${database ? encodeURIComponent(database) : ''}${query ? `?${query}` : ''}`
+  const fallbackHost = socket && engine !== 'postgres' ? 'localhost' : ''
+  return `${scheme}://${auth}${hostPart || fallbackHost}${port ? `:${port}` : ''}/${database ? encodeURIComponent(database) : ''}${query ? `?${query}` : ''}`
 }

@@ -73,3 +73,23 @@ El plugin MySQL (MySQL 8 y MariaDB 10.6+) lee la estructura y la salud de un ser
 6. Para el nivel 3 (cambios que apruebas), agrega un segundo usuario en **Cambios aprobados en KUA** (`MYSQL_WRITE_USER`, `MYSQL_WRITE_PASSWORD`, guardada en el llavero) solo con los permisos de escritura que necesiten tus cambios, por ejemplo `GRANT SELECT, INSERT, UPDATE, DELETE, TRIGGER ON shop.* TO 'kua_rw'@'%';` (`TRIGGER` permite a KUA ver los triggers de las tablas). Solo lee para comparar las filas que toca un cambio: lo que lee un cambio se revisa con el usuario de lectura. Ver [Proponer cambios en MySQL](../features/ai-agents.md#proponer-cambios-en-mysql).
 
 Referencias oficiales: [privilegios de MySQL](https://dev.mysql.com/doc/refman/8.4/en/privileges-provided.html) y [conexiones cifradas](https://dev.mysql.com/doc/refman/8.4/en/using-encrypted-connections.html).
+
+## PostgreSQL
+
+Las conexiones PostgreSQL (PostgreSQL 13+, Amazon RDS y Aurora PostgreSQL, Cloud SQL) usan la misma pestaña **Databases** y el mismo diálogo **Conectar a un servidor**: elige **PostgreSQL** como tipo de servidor. KUA lee la estructura (esquemas, tablas, vistas materializadas, columnas, índices con sus expresiones y condiciones, claves foráneas, tamaños y filas muertas) y la salud (conexiones frente a `max_connections`, sesiones que esperan un bloqueo y quién las bloquea, y las sentencias más lentas), nunca las filas de una tabla ni el texto de una sentencia en curso. Por ahora una conexión PostgreSQL ofrece los niveles 0 y 1 para agentes; leer filas, los cambios aprobados en KUA y el asesor llegan en una etapa posterior de #546.
+
+1. Crea un usuario que lea los catálogos y las estadísticas, pero no los datos:
+
+   ```sql
+   CREATE ROLE kua_ro LOGIN PASSWORD '…';
+   -- Actividad de otras sesiones, esperas de bloqueo y pg_stat_statements; sin acceso a las filas.
+   GRANT pg_monitor TO kua_ro;
+   GRANT CONNECT ON DATABASE shop TO kua_ro;
+   GRANT USAGE ON SCHEMA public TO kua_ro;
+   ```
+
+2. Completa el host, el puerto (5432 por defecto), el usuario, la contraseña y la **base de datos** (`postgres` si la dejas vacía: una conexión PostgreSQL lee una base, y sus esquemas aparecen como los esquemas de la vista). Una cadena como `postgresql://kua_ro@db.example.lan:5432/shop?sslmode=verify-full` completa los campos. Para un socket Unix, pon su directorio (`/var/run/postgresql`) en el campo del socket, o escríbelo como `postgresql://kua_ro@/shop?host=/var/run/postgresql`.
+3. TLS funciona como en MySQL: `sslmode=verify-full` es **Verificar certificado**, `verify-ca` es **Verificar solo la CA** y `disable` es **Sin TLS**. KUA siempre verifica el certificado, así que `require` se lee como **Verificar certificado**: para un servidor con certificado autofirmado, pega su CA y elige **Verificar solo la CA**. Los túneles SSH y los proxies funcionan igual.
+4. Las sentencias más lentas vienen de la extensión `pg_stat_statements` cuando está instalada (`shared_preload_libraries = 'pg_stat_statements'` y luego `CREATE EXTENSION pg_stat_statements;` en la base). KUA lee solo las sentencias cuyos valores PostgreSQL reemplazó por `$1`, `$2`…: los comandos de utilidad como `ALTER ROLE … PASSWORD` nunca se leen.
+
+Referencias oficiales: [roles predefinidos](https://www.postgresql.org/docs/current/predefined-roles.html), [soporte SSL](https://www.postgresql.org/docs/current/libpq-ssl.html) y [pg_stat_statements](https://www.postgresql.org/docs/current/pgstatstatements.html).

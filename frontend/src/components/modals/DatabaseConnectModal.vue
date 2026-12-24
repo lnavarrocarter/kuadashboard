@@ -24,7 +24,7 @@
           <div class="db-engines" role="radiogroup" :aria-label="t('databases.connect.serverType')">
             <button v-for="engine in ENGINES" :key="engine.id" type="button" role="radio"
               :class="['db-engine', { active: form.engine === engine.id }]" :aria-checked="form.engine === engine.id"
-              :disabled="!engine.ready || (isEdit && !MYSQL_FAMILY.has(engine.id))" :title="engine.ready ? engine.label : t('databases.connect.soon', { issue: engine.issue })"
+              :disabled="!engine.ready || (isEdit && familyOf(engine.id) !== familyOf(form.engine))" :title="engine.ready ? engine.label : t('databases.connect.soon', { issue: engine.issue })"
               :data-test="`db-engine-${engine.id}`" @click="chooseEngine(engine.id)">
               <i :data-lucide="engine.icon"></i> {{ engine.label }}
               <small v-if="!engine.ready" class="db-soon">{{ t('databases.connect.soonShort') }}</small>
@@ -84,10 +84,10 @@
                 </label>
                 <label class="field-label db-grow">
                   <span class="db-label">{{ t('databases.connect.socket') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
-                  <input v-model="form.socket" class="ctrl-input code-input" placeholder="/var/run/mysqld/mysqld.sock" data-test="db-socket" />
+                  <input v-model="form.socket" class="ctrl-input code-input" :placeholder="form.engine === 'postgres' ? '/var/run/postgresql' : '/var/run/mysqld/mysqld.sock'" data-test="db-socket" />
                 </label>
               </div>
-              <small class="text-dim">{{ t('databases.connect.userHint') }}</small>
+              <small class="text-dim">{{ t(form.engine === 'postgres' ? 'databases.postgres.userHint' : 'databases.connect.userHint') }}</small>
             </template>
             <div class="field-label">
               TLS
@@ -188,8 +188,9 @@
               <label class="field-label db-grow">
                 <span class="db-label">{{ t('mysql.policy.title') }}</span>
                 <select v-model="form.level" class="ctrl-select" data-test="db-level">
-                  <option v-for="level in ['0', '1', '2', '3']" :key="level" :value="level">{{ level }} · {{ t(`mysql.policy.level.${level}`) }}</option>
+                  <option v-for="level in ['0', '1', '2', '3']" :key="level" :value="level" :disabled="form.engine === 'postgres' && level > '1'">{{ level }} · {{ t(`mysql.policy.level.${level}`) }}</option>
                 </select>
+                <small v-if="form.engine === 'postgres'" class="text-dim" data-test="db-postgres-levels">{{ t('databases.postgres.levelsSoon') }}</small>
               </label>
             </div>
             <small class="text-dim">{{ t('databases.connect.levelHint') }}</small>
@@ -282,7 +283,7 @@ const envStore = useEnvStore()
 const ENGINES = [
   { id: 'mysql', label: 'MySQL', icon: 'database', ready: true, port: 3306 },
   { id: 'mariadb', label: 'MariaDB', icon: 'database', ready: true, port: 3306 },
-  { id: 'postgres', label: 'PostgreSQL', icon: 'database', ready: false, issue: 546 },
+  { id: 'postgres', label: 'PostgreSQL', icon: 'database', ready: true, port: 5432 },
   { id: 'redis', label: 'Redis', icon: 'layers', ready: false, issue: 547 },
   { id: 'mongodb', label: 'MongoDB', icon: 'leaf', ready: false, issue: 548 },
   { id: 'sqlite', label: 'SQLite', icon: 'file', ready: false, issue: 549 },
@@ -290,6 +291,9 @@ const ENGINES = [
   { id: 'firestore', label: 'Firestore', icon: 'flame', ready: false, issue: 550 },
 ]
 const MYSQL_FAMILY = new Set(['mysql', 'mariadb'])
+const READY_ENGINES = new Set(ENGINES.filter(engine => engine.ready).map(engine => engine.id))
+// An edited connection keeps its family: MySQL and MariaDB share settings, PostgreSQL has its own.
+const familyOf = id => (MYSQL_FAMILY.has(id) ? 'mysql' : id)
 const TABS = [
   { id: 'main', icon: 'settings', labelKey: 'databases.connect.tab.main' },
   { id: 'ssh', icon: 'terminal', labelKey: 'databases.connect.tab.ssh' },
@@ -329,6 +333,8 @@ const canSave = computed(() => Boolean(form.name.trim() && canTest.value))
 
 function chooseEngine(id) {
   form.engine = id
+  // PostgreSQL connections offer levels 0 and 1 for now (#546).
+  if (id === 'postgres' && Number(form.level) > 1) form.level = '1'
 }
 function stepPort(delta) {
   const current = Number.parseInt(form.port, 10) || defaultPort.value
@@ -446,7 +452,7 @@ async function load() {
     original = { ...settings }
     Object.assign(stored, data.stored || {})
     Object.assign(form, {
-      engine: MYSQL_FAMILY.has(settings.DB_ENGINE) ? settings.DB_ENGINE : 'mysql',
+      engine: READY_ENGINES.has(settings.DB_ENGINE) ? settings.DB_ENGINE : 'mysql',
       host: settings.MYSQL_HOST || '', port: settings.MYSQL_PORT || '', user: settings.MYSQL_USER || '',
       database: settings.MYSQL_DATABASE || '', socket: settings.MYSQL_SOCKET || '',
       tls: TLS_MODES.includes(String(settings.MYSQL_TLS || '').toLowerCase()) ? String(settings.MYSQL_TLS).toLowerCase() : 'verify',

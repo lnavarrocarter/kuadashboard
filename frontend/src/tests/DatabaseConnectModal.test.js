@@ -124,4 +124,29 @@ describe('DatabaseConnectModal (#544)', () => {
     await wrapper.get('[data-test="db-use-socks"]').setValue(false)
     expect(wrapper.vm.keysOf().DB_TRANSPORT).toBeUndefined()
   })
+
+  it('PostgreSQL (#546): its URL picks the engine and port, and agents get levels 0 and 1 only', async () => {
+    const calls = respond(call => (call.url === '/api/cloud/mysql/test' ? [200, { ok: true, version: '17.2', engine: 'postgres', latencyMs: 3, grants: ['member of pg_monitor'], writer: null }] : [200, {}]))
+    const wrapper = mountModal()
+    await flushPromises()
+    expect(wrapper.get('[data-test="db-engine-postgres"]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('[data-test="db-name"]').setValue('Shop PG')
+    await wrapper.get('[data-test="db-use-string"]').setValue(true)
+    await wrapper.get('[data-test="db-string"]').setValue('postgresql://kua_ro:pw@db.example.lan/shop?sslmode=verify-full')
+    expect(wrapper.vm.form).toMatchObject({ engine: 'postgres', host: 'db.example.lan', database: 'shop', tls: 'verify' })
+    await wrapper.get('[data-test="db-use-string"]').setValue(false)
+    expect(wrapper.get('[data-test="db-port"]').attributes('placeholder')).toBe('5432')
+
+    wrapper.vm.form.level = '3'
+    await wrapper.get('[data-test="db-engine-postgres"]').trigger('click')
+    expect(wrapper.vm.form.level).toBe('1')
+    await wrapper.get('[data-test="db-tab-agents"]').trigger('click')
+    expect(wrapper.find('[data-test="db-postgres-levels"]').exists()).toBe(true)
+    const levels = wrapper.get('[data-test="db-level"]').findAll('option')
+    expect(levels.map(option => option.attributes('disabled') !== undefined)).toEqual([false, false, true, true])
+
+    await wrapper.get('[data-test="db-connect-button"]').trigger('click')
+    await flushPromises()
+    expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys).toMatchObject({ DB_ENGINE: 'postgres', MYSQL_HOST: 'db.example.lan', MYSQL_DATABASE: 'shop' })
+  })
 })

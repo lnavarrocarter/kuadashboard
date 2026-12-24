@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
-const { createMysqlRouter, listMysqlConnections, resolveMysqlProfile } = require('./mysql');
+const { createMysqlRouter, listMysqlConnections, listWorkloadTargets, resolveMysqlProfile } = require('./mysql');
 
 async function serve(options) {
   const app = express();
@@ -32,7 +32,7 @@ test('profiles need a host and a user, keep TLS on by default and carry the agen
   await assert.rejects(resolveMysqlProfile('p1', store({ MYSQL_HOST: 'db', MYSQL_USER: 'u', MYSQL_TLS: 'insecure' })), { kind: 'invalid_profile' });
   const profile = await resolveMysqlProfile('p1', store({ MYSQL_HOST: 'db', MYSQL_PORT: '3307', MYSQL_USER: 'kua_ro', MYSQL_PASSWORD: 'pw', MYSQL_AI_LEVEL: '1' }));
   assert.deepEqual(profile, {
-    host: 'db', socket: null, transport: null, database: null, port: 3307, user: 'kua_ro', password: 'pw', tls: 'verify', ca: null,
+    engine: 'mysql', host: 'db', socket: null, transport: null, database: null, port: 3307, user: 'kua_ro', password: 'pw', tls: 'verify', ca: null,
     policy: { level: 1, id: 'structure', production: false, writeApproval: 'kua-ui' }, agentSchemas: null, maskColumns: [], writer: null, allowDdl: false, workload: false,
   });
   const writable = await resolveMysqlProfile('p1', store({ MYSQL_HOST: 'db', MYSQL_USER: 'u', MYSQL_WRITE_USER: 'kua_rw', MYSQL_WRITE_PASSWORD: 'wp', MYSQL_ALLOW_DDL: 'true' }));
@@ -221,8 +221,8 @@ test('connections are listed with their policy and without contacting a server',
   };
   const list = await listMysqlConnections(store);
   assert.deepEqual(list, [
-    { id: 'm1', name: 'shop', policy: { level: 2, id: 'read', production: true, writeApproval: 'kua-ui' }, agentSchemas: ['shop'] },
-    { id: 'm2', name: 'crm', policy: policyOf(0) },
+    { id: 'm1', name: 'shop', engine: 'mysql', policy: { level: 2, id: 'read', production: true, writeApproval: 'kua-ui' }, agentSchemas: ['shop'] },
+    { id: 'm2', name: 'crm', engine: 'mysql', policy: policyOf(0) },
   ]);
   assert.ok(!JSON.stringify(list).includes('never-shown'));
 });
@@ -422,4 +422,49 @@ test('connect dialog (#544): tests typed keys without saving, keeps stored passw
     assert.equal((await subject.request('/connection', { 'X-Profile-Id': 'p1', 'X-KUA-Actor': 'mcp' })).status, 403);
     assert.equal((await subject.request('/test', { 'X-KUA-Actor': 'mcp' }, { keys: { MYSQL_HOST: 'h', MYSQL_USER: 'u' } })).status, 403);
   } finally { await subject.close(); }
+});
+
+test('PostgreSQL connections (#546): their own reads, and MySQL-only features refused with a reason', async () => {
+  const calls = [];
+  const subject = await serve({
+    resolveProfile: async id => profileOf({ id, engine: id === 'pg' ? 'postgres' : 'mysql', policy: { level: 3, id: 'request-writes', production: false, writeApproval: 'kua-ui' } }),
+    createClient: profile => ({ engine: profile.engine, session: profile.engine }),
+    overview: async () => { calls.push('mysql overview'); return { server: { engine: 'mysql' }, schemas: { available: true, items: [] }, tables: { available: true, items: [] } }; },
+    postgres: {
+      overview: async session => { calls.push(`pg overview ${session}`); return { server: { version: '17.2', engine: 'postgres' }, schemas: { available: true, items: [{ name: 'public' }] }, tables: { available: true, items: [] } }; },
+      schema: async (session, name) => { calls.push(`pg schema ${name}`); return { schema: name, columns: { available: true, items: [] }, indexes: { available: true, items: [] }, foreignKeys: { available: true, items: [] } }; },
+      health: async () => { calls.push('pg health'); return { server: { engine: 'postgres' }, status: { available: true } }; },
+    },
+    changes: { preview: async () => { throw new Error('never reached'); }, list: () => [] },
+  });
+  try {
+    const overview = await subject.request('/overview', { 'X-Profile-Id': 'pg' });
+    assert.equal(overview.status, 200);
+    assert.equal(overview.body.server.engine, 'postgres');
+    assert.equal((await subject.request('/schemas/public', { 'X-Profile-Id': 'pg' })).status, 200);
+    assert.equal((await subject.request('/health', { 'X-Profile-Id': 'pg' })).status, 200);
+    await subject.request('/overview', { 'X-Profile-Id': 'my' });
+    assert.deepEqual(calls, ['pg overview postgres', 'pg schema public', 'pg health', 'mysql overview']);
+
+    for (const [path, body] of [['/query', { sql: 'SELECT 1' }], ['/explain', { sql: 'SELECT 1' }], ['/changes', { sql: 'DELETE FROM t WHERE id = 1' }]]) {
+      const refused = await subject.request(path, { 'X-Profile-Id': 'pg' }, body);
+      assert.equal(refused.status, 400, path);
+      assert.equal(refused.body.code, 'unsupported_engine', path);
+      assert.match(refused.body.error, /not available for PostgreSQL connections yet/);
+    }
+    const advisor = await subject.request('/advisor', { 'X-Profile-Id': 'pg' });
+    assert.deepEqual([advisor.status, advisor.body.code], [400, 'unsupported_engine']);
+  } finally { await subject.close(); }
+});
+
+test('PostgreSQL profiles: engine from DB_ENGINE, and the workload sampler skips them', async () => {
+  const keysById = {
+    pg: { DB_ENGINE: 'postgres', MYSQL_HOST: 'db', MYSQL_USER: 'u', MYSQL_WORKLOAD: 'on' },
+    my: { DB_ENGINE: 'mariadb', MYSQL_HOST: 'db', MYSQL_USER: 'u', MYSQL_WORKLOAD: 'on' },
+  };
+  const store = { getRawKeys: async id => keysById[id], listProfiles: async () => [{ id: 'pg', provider: 'mysql' }, { id: 'my', provider: 'mysql' }] };
+  assert.equal((await resolveMysqlProfile('pg', store)).engine, 'postgres');
+  assert.equal((await resolveMysqlProfile('my', store)).engine, 'mysql');
+  assert.deepEqual(await listWorkloadTargets(store), ['my']);
+  assert.deepEqual((await listMysqlConnections(store)).map(connection => connection.engine), ['postgres', 'mysql']);
 });

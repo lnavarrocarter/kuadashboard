@@ -16,10 +16,22 @@ describe('connection strings (#544)', () => {
     expect(parseConnectionString('mysql://u@h/').tls).toBeNull()
   })
 
+  it('reads and writes PostgreSQL URLs, with libpq sslmode and socket directories (#546)', () => {
+    expect(parseConnectionString('postgresql://kua_ro:pw@db.example.lan:5433/shop?sslmode=verify-full')).toMatchObject({ engine: 'postgres', host: 'db.example.lan', port: '5433', database: 'shop', tls: 'verify' })
+    expect(parseConnectionString('postgres://u@h/db?sslmode=disable').tls).toBe('off')
+    expect(parseConnectionString('postgres://u@h/db?sslmode=verify-ca').tls).toBe('verify-ca')
+    expect(parseConnectionString('postgres://u@h/db?sslmode=require').tls).toBe('verify')
+    expect(parseConnectionString('postgresql://app@/shop?host=/var/run/postgresql')).toMatchObject({ engine: 'postgres', host: '', socket: '/var/run/postgresql', database: 'shop' })
+    expect(buildConnectionString({ engine: 'postgres', host: 'db', port: '5432', user: 'kua_ro', database: 'shop', tls: 'verify-ca' })).toBe('postgresql://kua_ro@db:5432/shop?sslmode=verify-ca')
+    const socket = buildConnectionString({ engine: 'postgres', user: 'app', database: 'shop', socket: '/var/run/postgresql', tls: 'verify' })
+    expect(socket).toBe('postgresql://app@/shop?host=%2Fvar%2Frun%2Fpostgresql')
+    expect(parseConnectionString(socket)).toMatchObject({ socket: '/var/run/postgresql', user: 'app' })
+  })
+
   it('refuses what is not a MySQL URL', () => {
     expect(() => parseConnectionString('')).toThrow('empty')
     expect(() => parseConnectionString('db.example.lan:3306')).toThrow()
-    expect(() => parseConnectionString('postgres://u@h/db')).toThrow('scheme')
+    expect(() => parseConnectionString('mongodb://u@h/db')).toThrow('scheme')
   })
 
   it('builds the URL back, without the password unless asked', () => {
