@@ -56,13 +56,13 @@
               <div v-if="isRedis" class="field-label">
                 <span class="db-label">{{ t('databases.redis.mode') }}</span>
                 <div class="db-seg" data-test="db-redis-modes">
-                  <button v-for="mode in ['standalone', 'sentinel']" :key="mode" type="button" :class="['db-seg-btn', { active: form.redisMode === mode }]" :data-test="`db-redis-mode-${mode}`" @click="form.redisMode = mode">{{ t(`databases.redis.modes.${mode}`) }}</button>
+                  <button v-for="mode in ['standalone', 'sentinel', 'cluster']" :key="mode" type="button" :class="['db-seg-btn', { active: form.redisMode === mode }]" :data-test="`db-redis-mode-${mode}`" @click="form.redisMode = mode">{{ t(`databases.redis.modes.${mode}`) }}</button>
                 </div>
                 <small class="text-dim">{{ t(`databases.redis.modeHint.${form.redisMode}`) }}</small>
               </div>
               <div class="db-row">
                 <label class="field-label db-grow">
-                  <span class="db-label">{{ t(isSentinel ? 'databases.redis.firstSentinel' : 'databases.connect.host') }} <span class="db-required">*</span></span>
+                  <span class="db-label">{{ t(isSentinel ? 'databases.redis.firstSentinel' : isCluster ? 'databases.redis.firstNode' : 'databases.connect.host') }} <span class="db-required">*</span></span>
                   <input v-model="form.host" class="ctrl-input" placeholder="127.0.0.1" :disabled="Boolean(form.socket)" data-test="db-host" />
                 </label>
                 <div class="field-label db-port">
@@ -74,6 +74,10 @@
                   </div>
                 </div>
               </div>
+              <label v-if="isCluster" class="field-label">
+                <span class="db-label">{{ t('databases.redis.moreNodes') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+                <input v-model="form.redisNodes" class="ctrl-input code-input" placeholder="10.0.0.2:6379, 10.0.0.3:6379" data-test="db-redis-nodes" />
+              </label>
               <template v-if="isSentinel">
                 <div class="db-row">
                   <label class="field-label db-grow">
@@ -106,7 +110,7 @@
                   <input v-model="form.password" class="ctrl-input" type="password" autocomplete="new-password" :placeholder="stored.MYSQL_PASSWORD ? t('databases.connect.keepPassword') : ''" data-test="db-password" />
                 </label>
               </div>
-              <div class="db-row">
+              <div v-if="!isCluster" class="db-row">
                 <label class="field-label db-grow">
                   <span class="db-label">{{ t('databases.connect.database') }} <small class="text-dim">{{ isRedis ? t('databases.redis.dbHint') : t('databases.connect.optional') }}</small></span>
                   <input v-model="form.database" class="ctrl-input" :placeholder="isRedis ? '0' : 'shop'" :inputmode="isRedis ? 'numeric' : undefined" data-test="db-database" />
@@ -347,7 +351,7 @@ const blank = () => ({
   transport: 'direct', sshHost: '', sshPort: '', sshUser: '', sshAuth: 'password', sshPassword: '', sshPrivateKey: '', sshPassphrase: '', sshHostKey: '',
   proxyHost: '', proxyPort: '', proxyUser: '', proxyPassword: '',
   // Redis behind Sentinel (#547): the host and port are the first sentinel's.
-  redisMode: 'standalone', redisMaster: '', redisSentinels: '', sentinelUser: '', sentinelPassword: '',
+  redisMode: 'standalone', redisMaster: '', redisSentinels: '', sentinelUser: '', sentinelPassword: '', redisNodes: '',
 })
 const form = reactive(blank())
 const NO_SECRETS = () => ({ MYSQL_PASSWORD: false, MYSQL_WRITE_PASSWORD: false, DB_SSH_PASSWORD: false, DB_SSH_PRIVATE_KEY: false, DB_SSH_PASSPHRASE: false, DB_PROXY_PASSWORD: false, DB_REDIS_SENTINEL_PASSWORD: false })
@@ -368,6 +372,7 @@ const defaultPort = computed(() => (form.engine === 'redis' && form.redisMode ==
 const groups = computed(() => [...new Set(envStore.profiles.map(profile => profile.category).filter(Boolean))].sort())
 const isRedis = computed(() => form.engine === 'redis')
 const isSentinel = computed(() => isRedis.value && form.redisMode === 'sentinel')
+const isCluster = computed(() => isRedis.value && form.redisMode === 'cluster')
 // A Redis server may have no user: the default one (#547).
 const canTest = computed(() => Boolean((form.host.trim() || form.socket.trim()) && (form.user.trim() || isRedis.value) && (!isSentinel.value || form.redisMaster.trim()) && !stringError.value))
 const canSave = computed(() => Boolean(form.name.trim() && canTest.value))
@@ -420,6 +425,9 @@ function keysOf() {
       DB_REDIS_MASTER: isSentinel.value ? form.redisMaster.trim() : '',
       DB_REDIS_SENTINELS: isSentinel.value ? form.redisSentinels.trim() : '',
       DB_REDIS_SENTINEL_USER: isSentinel.value ? form.sentinelUser.trim() : '',
+      DB_REDIS_NODES: isCluster.value ? form.redisNodes.trim() : '',
+      // Redis Cluster has database 0 only.
+      ...(isCluster.value ? { MYSQL_DATABASE: '' } : {}),
     } : {}),
   }
   if (isSentinel.value && form.sentinelPassword) keys.DB_REDIS_SENTINEL_PASSWORD = form.sentinelPassword
@@ -511,7 +519,8 @@ async function load() {
       sshHost: settings.DB_SSH_HOST || '', sshPort: settings.DB_SSH_PORT || '', sshUser: settings.DB_SSH_USER || '', sshHostKey: settings.DB_SSH_HOST_KEY || '',
       sshAuth: data.stored?.DB_SSH_PRIVATE_KEY ? 'key' : 'password',
       proxyHost: settings.DB_PROXY_HOST || '', proxyPort: settings.DB_PROXY_PORT || '', proxyUser: settings.DB_PROXY_USER || '',
-      redisMode: String(settings.DB_REDIS_MODE || '').toLowerCase() === 'sentinel' ? 'sentinel' : 'standalone',
+      redisMode: ['sentinel', 'cluster'].includes(String(settings.DB_REDIS_MODE || '').toLowerCase()) ? String(settings.DB_REDIS_MODE).toLowerCase() : 'standalone',
+      redisNodes: settings.DB_REDIS_NODES || '',
       redisMaster: settings.DB_REDIS_MASTER || '', redisSentinels: settings.DB_REDIS_SENTINELS || '', sentinelUser: settings.DB_REDIS_SENTINEL_USER || '',
     })
     savedLevel.value = form.level
