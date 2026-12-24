@@ -439,7 +439,7 @@ test('PostgreSQL connections (#546): their own reads, and MySQL-only features re
       facts: async session => { calls.push(`pg advisor facts ${session}`); return { server: { engine: 'postgres', version: '17.2' }, settings: { log_min_duration_statement: '-1' }, database: {}, indexes: { available: true, value: [] }, tables: { available: true, value: [] }, sequences: { available: true, value: [] }, statements: { available: true, value: true } }; },
       evaluate: require('../lib/postgres/advisor').evaluatePostgresAdvisor,
     },
-    changes: { preview: async () => { throw new Error('never reached'); }, list: () => [] },
+    changes: { preview: async input => ({ id: 'plan-pg', status: 'pending', engine: 'postgres', sql: input.sql }), list: () => [] },
   });
   try {
     const overview = await subject.request('/overview', { 'X-Profile-Id': 'pg' });
@@ -450,12 +450,10 @@ test('PostgreSQL connections (#546): their own reads, and MySQL-only features re
     await subject.request('/overview', { 'X-Profile-Id': 'my' });
     assert.deepEqual(calls, ['pg overview postgres', 'pg schema public', 'pg health', 'mysql overview']);
 
-    for (const [path, body] of [['/changes', { sql: 'DELETE FROM t WHERE id = 1' }]]) {
-      const refused = await subject.request(path, { 'X-Profile-Id': 'pg' }, body);
-      assert.equal(refused.status, 400, path);
-      assert.equal(refused.body.code, 'unsupported_engine', path);
-      assert.match(refused.body.error, /not available for PostgreSQL connections yet/);
-    }
+    // Agents request PostgreSQL changes through the same service (#546 stage 2, level 3).
+    const requested = await subject.request('/changes', { 'X-Profile-Id': 'pg' }, { sql: 'DELETE FROM public.t WHERE id = 1' });
+    assert.equal(requested.status, 200);
+    assert.equal(requested.body.engine, 'postgres');
     // The advisor reads PostgreSQL's own facts and checks (#546 stage 2).
     const advisor = await subject.request('/advisor', { 'X-Profile-Id': 'pg' });
     assert.equal(advisor.status, 200);

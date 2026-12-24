@@ -138,13 +138,14 @@ describe('DatabaseConnectModal (#544)', () => {
     await wrapper.get('[data-test="db-use-string"]').setValue(false)
     expect(wrapper.get('[data-test="db-port"]').attributes('placeholder')).toBe('5432')
 
+    // Level 3 is offered for PostgreSQL too (#546); DDL is not.
     wrapper.vm.form.level = '3'
     await wrapper.get('[data-test="db-engine-postgres"]').trigger('click')
-    expect(wrapper.vm.form.level).toBe('2')
+    expect(wrapper.vm.form.level).toBe('3')
     await wrapper.get('[data-test="db-tab-agents"]').trigger('click')
-    expect(wrapper.find('[data-test="db-postgres-levels"]').exists()).toBe(true)
     const levels = wrapper.get('[data-test="db-level"]').findAll('option')
-    expect(levels.map(option => option.attributes('disabled') !== undefined)).toEqual([false, false, false, true])
+    expect(levels.map(option => option.attributes('disabled') !== undefined)).toEqual([false, false, false, false])
+    expect(wrapper.find('[data-test="db-allow-ddl"]').exists()).toBe(false)
 
     await wrapper.get('[data-test="db-connect-button"]').trigger('click')
     await flushPromises()

@@ -162,14 +162,13 @@ describe('MysqlView (#532)', () => {
     expect(wrapper.text()).toContain('pg_stat_statements is not installed')
     await wrapper.setProps({ activeService: 'advisor' })
     await flushPromises()
-    expect(wrapper.find('[data-test="mysql-postgres-soon"]').exists()).toBe(false)
     expect(calls.some(call => call.url.includes('/advisor'))).toBe(true)
     expect(wrapper.get('[data-test="mysql-advisor-finding-pg_dead_rows"]').text()).toContain('Dead rows')
     expect(wrapper.text()).toContain('Transactions per second')
     expect(wrapper.get('[data-test="mysql-advisor-digests"]').text()).not.toContain('Calls without index')
     await wrapper.setProps({ activeService: 'changes' })
     await flushPromises()
-    expect(wrapper.get('[data-test="mysql-postgres-soon"]').text()).toContain('PostgreSQL')
+    expect(wrapper.find('[data-test="mysql-changes-panel"]').exists()).toBe(true)
   })
 
   it('shows levels 2 and 3 as Pro on Free and keeps a level already saved (#558)', async () => {

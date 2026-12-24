@@ -58,11 +58,6 @@ const { memoryUndoStore } = require('../lib/mysql/undoStore');
 const engineOf = keys => (String(keys.DB_ENGINE || '').toLowerCase() === 'postgres' ? 'postgres' : 'mysql');
 const createDatabaseClient = (profile, options) => (profile.engine === 'postgres' ? createPostgresClient(profile, options) : createMysqlClient(profile, options));
 
-/** What PostgreSQL does not do yet in KUA: reading rows, EXPLAIN, changes and the advisor (#546). */
-function requireMysqlFamily(profile, what) {
-  if (profile.engine === 'postgres') throw Object.assign(new Error(`${what} is not available for PostgreSQL connections yet (#546)`), { kind: 'unsupported_engine' });
-}
-
 const ADVISOR_CACHE_MS = 60 * 1000;
 const MAX_WINDOW_HOURS = 30 * 24;
 
@@ -365,7 +360,6 @@ function createMysqlRouter({
     const shown = (req, plan) => (plan.sealed && desktopGate.allows(req) ? changes.reveal(plan) : plan);
     router.post('/changes', async (req, res) => {
       try {
-        requireMysqlFamily(await resolveProfile(req.get('X-Profile-Id') || ''), 'Requesting changes');
         res.json(await changes.preview({ profileId: req.get('X-Profile-Id') || '', sql: req.body?.sql, reason: req.body?.reason, actor: requesterOf(req) }));
       } catch (error) {
         const safe = readError(error);
