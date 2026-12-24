@@ -53,10 +53,21 @@ const { evaluatePostgresAdvisor, readPostgresAdvisorFacts } = require('../lib/po
 const { POSTGRES_COUNTERS } = require('../lib/postgres/workload');
 const { runAgentRead } = require('../lib/postgres/agentRead');
 const { memoryUndoStore } = require('../lib/mysql/undoStore');
+const { createRedisClient } = require('../lib/redis/client');
+const redisReads = require('../lib/redis/reads');
+const { evaluateRedisAdvisor, readRedisAdvisorFacts } = require('../lib/redis/advisor');
 
 // The engine of a connection (#546): MySQL and MariaDB share one client; PostgreSQL has its own.
-const engineOf = keys => (String(keys.DB_ENGINE || '').toLowerCase() === 'postgres' ? 'postgres' : 'mysql');
-const createDatabaseClient = (profile, options) => (profile.engine === 'postgres' ? createPostgresClient(profile, options) : createMysqlClient(profile, options));
+// Redis and Valkey (#547) share one client.
+const ENGINES = new Set(['postgres', 'redis']);
+const engineOf = keys => (ENGINES.has(String(keys.DB_ENGINE || '').toLowerCase()) ? String(keys.DB_ENGINE).toLowerCase() : 'mysql');
+const CLIENTS = { postgres: createPostgresClient, redis: createRedisClient };
+const createDatabaseClient = (profile, options) => (CLIENTS[profile.engine] || createMysqlClient)(profile, options);
+const isSqlEngine = profile => profile.engine !== 'redis';
+/** What a Redis connection does not do yet in KUA: SQL, rows, changes and workload recording (#547). */
+function requireSqlEngine(profile, what) {
+  if (!isSqlEngine(profile)) throw Object.assign(new Error(`${what} is not available for Redis connections yet (#547)`), { kind: 'unsupported_engine' });
+}
 
 const ADVISOR_CACHE_MS = 60 * 1000;
 const MAX_WINDOW_HOURS = 30 * 24;
@@ -80,20 +91,25 @@ async function resolveMysqlProfile(profileId, store = getStore()) {
 
 /** A connection from its keys, stored or typed in the connect dialog and not yet saved (#544). */
 function profileFromKeys(keys) {
-  if ((!keys.MYSQL_HOST && !keys.MYSQL_SOCKET) || !keys.MYSQL_USER) {
+  const engine = engineOf(keys);
+  // A Redis server may have no user: the default user, with or without a password (#547).
+  if ((!keys.MYSQL_HOST && !keys.MYSQL_SOCKET) || (!keys.MYSQL_USER && engine !== 'redis')) {
     throw Object.assign(new Error('The profile needs MYSQL_HOST (or MYSQL_SOCKET) and MYSQL_USER'), { kind: 'invalid_profile' });
   }
+  const db = engine === 'redis' ? Number.parseInt(keys.MYSQL_DATABASE || '0', 10) : null;
+  if (engine === 'redis' && (!Number.isInteger(db) || db < 0)) throw Object.assign(new Error('MYSQL_DATABASE is a database number for Redis'), { kind: 'invalid_profile' });
   const tls = String(keys.MYSQL_TLS || 'verify').toLowerCase();
   if (!['verify', 'verify-ca', 'off'].includes(tls)) throw Object.assign(new Error('MYSQL_TLS must be "verify", "verify-ca" or "off"'), { kind: 'invalid_profile' });
   return {
-    engine: engineOf(keys),
+    engine,
+    ...(engine === 'redis' ? { db } : {}),
     host: keys.MYSQL_HOST || 'localhost',
     socket: keys.MYSQL_SOCKET || null,
     // An SSH tunnel or a proxy in front of the server (#545); null connects directly.
     transport: transportFromKeys(keys),
     database: keys.MYSQL_DATABASE || null,
     port: keys.MYSQL_PORT ? Number(keys.MYSQL_PORT) : undefined,
-    user: keys.MYSQL_USER,
+    user: keys.MYSQL_USER || null,
     password: keys.MYSQL_PASSWORD || '',
     tls,
     ca: keys.MYSQL_CA_PEM || null,
@@ -115,7 +131,8 @@ async function listWorkloadTargets(store = getStore()) {
   for (const profile of profiles) {
     const keys = (await store.getRawKeys(profile.id)) || {};
     // Each engine samples its own counters (lib/postgres/workload.js for PostgreSQL, #546).
-    if (['1', 'true', 'yes', 'on'].includes(String(keys.MYSQL_WORKLOAD || '').toLowerCase()) && (keys.MYSQL_HOST || keys.MYSQL_SOCKET) && keys.MYSQL_USER) targets.push(profile.id);
+    // Redis records no workload yet (#547).
+    if (engineOf(keys) !== 'redis' && ['1', 'true', 'yes', 'on'].includes(String(keys.MYSQL_WORKLOAD || '').toLowerCase()) && (keys.MYSQL_HOST || keys.MYSQL_SOCKET) && keys.MYSQL_USER) targets.push(profile.id);
   }
   return targets;
 }
@@ -153,6 +170,8 @@ function createMysqlRouter({
   schema = readSchema,
   health = readHealth,
   postgres = { overview: postgresReads.readOverview, schema: postgresReads.readSchema, health: postgresReads.readHealth },
+  redis = { overview: redisReads.readOverview, schema: redisReads.readKeyspace, health: redisReads.readHealth, scan: redisReads.scanKeys },
+  redisAdvisor = { facts: readRedisAdvisorFacts, evaluate: evaluateRedisAdvisor },
   advisorFacts = readAdvisorFacts,
   postgresAdvisor = { facts: readPostgresAdvisorFacts, evaluate: evaluatePostgresAdvisor },
   workload = null,
@@ -240,6 +259,11 @@ function createMysqlRouter({
       const started = now();
       const result = await createClient(profile).session(async (query, server) => {
         const latencyMs = now() - started;
+        if (profile.engine === 'redis') {
+          // A Redis user's "grants": who it is (ACL WHOAMI), and the database it opens.
+          const user = await query('ACL', 'WHOAMI').catch(() => null);
+          return { version: server.version, engine: server.engine, latencyMs, grants: [...(user ? [`user ${user}`] : []), `db ${profile.db}`], performanceSchema: null };
+        }
         if (server.engine === 'postgres') {
           // A PostgreSQL user's "grants": the roles it belongs to (pg_monitor shows others' activity).
           const roles = (await query("SELECT rolname FROM pg_roles WHERE pg_has_role(current_user, oid, 'member') ORDER BY rolname").catch(() => [])).map(row => row.rolname);
@@ -306,6 +330,7 @@ function createMysqlRouter({
     let profile;
     try {
       profile = await resolveProfile(req.get('X-Profile-Id') || '');
+      requireSqlEngine(profile, 'Reading values');
       requireLevel(profile.policy, 2);
       const { answer, details } = await read(profile, req);
       record(req, action, { sql: statement, ...details });
@@ -360,6 +385,7 @@ function createMysqlRouter({
     const shown = (req, plan) => (plan.sealed && desktopGate.allows(req) ? changes.reveal(plan) : plan);
     router.post('/changes', async (req, res) => {
       try {
+        requireSqlEngine(await resolveProfile(req.get('X-Profile-Id') || ''), 'Requesting changes');
         res.json(await changes.preview({ profileId: req.get('X-Profile-Id') || '', sql: req.body?.sql, reason: req.body?.reason, actor: requesterOf(req) }));
       } catch (error) {
         const safe = readError(error);
@@ -409,10 +435,22 @@ function createMysqlRouter({
   }
 
   // Each engine reads its own catalogs into the same shapes.
-  const readsOf = client => (client.engine === 'postgres' ? postgres : { overview, schema, health });
+  const readsOf = client => (client.engine === 'postgres' ? postgres : client.engine === 'redis' ? redis : { overview, schema, health });
   router.get('/overview', cached(() => 'overview', STRUCTURE_CACHE_MS, client => readsOf(client).overview(client.session)));
   router.get('/schemas/:schema', cached(req => `schema:${req.params.schema}`, STRUCTURE_CACHE_MS, (client, req) => readsOf(client).schema(client.session, req.params.schema)));
   router.get('/health', cached(() => 'health', HEALTH_CACHE_MS, client => readsOf(client).health(client.session)));
+
+  // Redis key names (#547, level 1): one SCAN page with type, TTL and size, never a value.
+  router.get('/keys', async (req, res) => {
+    try {
+      const profile = await profileFor(req, 1);
+      if (profile.engine !== 'redis') throw Object.assign(new Error('Key names are read from Redis connections'), { kind: 'unsupported_engine' });
+      const page = await redis.scan(createClient(profile).session, { db: req.query.db ?? profile.db ?? 0, match: req.query.match, cursor: req.query.cursor, count: req.query.count });
+      if (isAgent(req)) record(req, 'Redis keys listed', { db: page.db, match: page.match, keys: page.keys.length });
+      res.set('Cache-Control', 'no-store');
+      res.json({ ...page, policy: profile.policy });
+    } catch (error) { fail(res, readError(error)); }
+  });
 
   // ── Data viewer (#557): rows of one table, read and edited by the person only ──
   // An agent with a shell could call the API without the MCP header, so these routes need the
@@ -434,6 +472,7 @@ function createMysqlRouter({
     const { schema: schemaName, table: tableName } = req.body || {};
     if (typeof schemaName !== 'string' || typeof tableName !== 'string' || !tableName) throw Object.assign(new Error('Choose a schema and a table'), { kind: 'invalid_request' });
     const profile = await resolveProfile(req.get('X-Profile-Id') || '');
+    requireSqlEngine(profile, 'The table viewer');
     const client = createClient(profile);
     const described = await describeSchema(req, client, schemaName);
     return { profile, client, table: tableFromSchema(described, tableName) };
@@ -493,6 +532,7 @@ function createMysqlRouter({
     if (!viewerGate(req, res, 'run SQL')) return;
     try {
       const profile = await resolveProfile(req.get('X-Profile-Id') || '');
+      requireSqlEngine(profile, 'The SQL editor');
       const client = createClient(profile);
       const answer = await runConsoleQuery(client.viewerSession || client.session, engineName(client), req.body || {}, { now });
       record(req, 'Database query run', { statement: answer.statement, rows: answer.rowCount, truncated: answer.truncated, elapsedMs: answer.elapsedMs });
@@ -511,6 +551,7 @@ function createMysqlRouter({
   // the rows it touches; apply runs it again and commits only if it touches as many rows.
   async function sqlWriteContext(req) {
     const profile = await resolveProfile(req.get('X-Profile-Id') || '');
+    requireSqlEngine(profile, 'The SQL editor');
     const client = createClient(profile);
     const engine = engineName(client);
     if (!profile.writer?.user) throw Object.assign(new Error('This connection has no write user: add one in its AI agents tab to change rows'), { kind: 'no_writer' });
@@ -644,16 +685,20 @@ function createMysqlRouter({
       const profileId = req.get('X-Profile-Id') || '';
       const profile = await profileFor(req, 1);
       const isPostgres = profile.engine === 'postgres';
+      const isRedis = profile.engine === 'redis';
       const hit = factsCache.get(profileId);
       let facts = hit && hit.engine === profile.engine && req.query.refresh !== '1' && now() - hit.at < ADVISOR_CACHE_MS ? hit.facts : null;
       if (!facts) {
-        facts = await (isPostgres ? postgresAdvisor.facts : advisorFacts)(createClient(profile).session);
+        facts = await (isRedis ? redisAdvisor.facts : isPostgres ? postgresAdvisor.facts : advisorFacts)(createClient(profile).session);
         factsCache.set(profileId, { at: now(), engine: profile.engine, facts });
       }
       const window = windowOf(req);
       const schemas = scopeFor(req, profile);
       // PostgreSQL (#546): its own checks on its catalogs and statistics (lib/postgres/advisor.js).
-      const report = (isPostgres ? postgresAdvisor.evaluate : evaluateAdvisor)({ facts, workload: summaryFor(profileId, window, schemas, profile.engine), production: profile.policy.production, schemas });
+      // Redis (#547): metrics and a sample of key names; no workload is recorded for it yet.
+      const report = isRedis
+        ? redisAdvisor.evaluate({ facts, production: profile.policy.production })
+        : (isPostgres ? postgresAdvisor.evaluate : evaluateAdvisor)({ facts, workload: summaryFor(profileId, window, schemas, profile.engine), production: profile.policy.production, schemas });
       if (isAgent(req)) record(req, 'MySQL advisor read', { findings: report.findings.length, hours: window.hours });
       res.json({ ...report, ...recordingOf(profileId, profile), window: { hours: window.hours }, readAt: new Date(now()).toISOString(), policy: profile.policy });
     } catch (error) { fail(res, readError(error)); }
@@ -664,7 +709,7 @@ function createMysqlRouter({
     try {
       if (isAgent(req)) throw Object.assign(new Error('Only the user records the workload, in KUA → MySQL → Advisor'), { kind: 'policy' });
       if (!workload?.sampler) throw Object.assign(new Error('Workload recording is not available'), { kind: 'not_found' });
-      await resolveProfile(req.get('X-Profile-Id') || '');
+      requireSqlEngine(await resolveProfile(req.get('X-Profile-Id') || ''), 'Recording the workload');
       res.json(await workload.sampler.sampleNow(req.get('X-Profile-Id')));
     } catch (error) { fail(res, readError(error)); }
   });

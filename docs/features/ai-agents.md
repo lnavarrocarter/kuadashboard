@@ -61,9 +61,10 @@ All tools read, except `apply_application_change`, which applies a KUApps change
 | `apply_application_change` | Applies an approved plan (needs Allow agents to change KUApps) |
 | `get_application_change` | The outcome of a plan, for a lost response |
 | `get_architecture_graph` | One architecture view of the application (default the first): nodes, hidden nodes, relationships with status, confidence, human decision and evidence kinds. It is the stored view at its revision, not a live read |
-| `list_database_connections` | MySQL and MariaDB connections (id, name) with the level you allow agents, whether they are production, and the schemas agents may read rows from. No server is contacted |
+| `list_database_connections` | MySQL, MariaDB, PostgreSQL and Redis connections (id, name) with the level you allow agents, whether they are production, and the schemas agents may read rows from. No server is contacted |
 | `describe_database` (level 1) | Schemas and tables with sizes; with `schema`, its columns, indexes and foreign keys (`table` keeps one table). Never rows |
 | `database_health` (level 1) | Connections, processes (never their statement text), lock waits and the slowest normalized statements |
+| `list_redis_keys` (level 1) | Redis and Valkey: one page of key names with type, TTL and size, by `SCAN` (never `KEYS`), never values |
 | `database_advisor` (level 1) | The MySQL advisor's findings with their evidence and suggested statements (see [MySQL advisor](advisor.md#mysql-advisor)) |
 | `database_workload` (level 1) | The workload KUA recorded while open: load, connections and the normalized statements that cost most |
 | `explain_query` (level 2) | The plan of one SELECT, as the classic EXPLAIN table |
@@ -132,6 +133,18 @@ On top of that, for agents:
 - A subquery is refused. The read user must be able to read the table with the same `WHERE`, so a change never reads what a level-2 read could not.
 
 The rehearsal runs with the write user in a transaction that rolls back, triggers and cascades included, and shows up to 5 rows before and after, masked. Approving checks the statement again. It aborts if the rows changed since the rehearsal, if an `UPDATE` would give other values, or if it touches another number of rows. Applied changes keep an undo, sealed like the data viewer's. The undo is a new request, and it aborts if those rows were written again since.
+
+**Redis and Valkey at level 1.** Redis and Valkey connections offer level 1 for now. Values (level 2) and approved `SET`, `DEL` and `EXPIRE` (level 3) come in a later step of #547.
+- `describe_database` without `schema` gives the server, memory, clients and keyspace. With `schema` `db0`, `db1`… it gives a first page of key names, grouped by prefix.
+- `database_health` gives the slow log by command name and duration, never its arguments, plus a summary of clients (never their addresses) and latency events.
+- `list_redis_keys` walks the keyspace with `SCAN` and stops at its count, and its cursor continues from there. `KEYS` is never used.
+- `database_advisor` checks memory against `maxmemory`, eviction, fragmentation, big keys and keys without TTL in a sample, slow and blocking commands, connections, persistence and the hit rate.
+
+KUA runs only read commands on Redis: `FLUSHALL`, `FLUSHDB`, `CONFIG SET`, `DEBUG`, `KEYS`, scripts and value reads are refused before they reach the server. Give KUA an ACL user that can only read metrics and key metadata:
+
+```
+ACL SETUSER kua_ro on >password ~* resetchannels -@all +info +ping +select +scan +type +pttl +ttl +memory|usage +memory|stats +slowlog|get +slowlog|len +client|list +latency|latest +config|get +acl|whoami +dbsize
+```
 
 `explain_query` is level 2 and not 1 because a plan can reveal values: a condition on one row can turn into "Impossible WHERE", one bit at a time. The level is checked on every call to `/api/cloud/mysql/query` and `/explain`, also without the MCP server's header.
 
