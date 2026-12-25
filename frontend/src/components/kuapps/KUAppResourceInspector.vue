@@ -32,7 +32,7 @@
         <!-- Where the resource lives in KUA (#239): AWS view or console, Kubernetes detail, pods, logs. -->
         <template v-for="destination in destinations" :key="destination.key">
           <a v-if="destination.url" class="btn sm" :data-test="`inspector-${destination.key}`" :href="destination.url" target="_blank" rel="noopener noreferrer"><i :data-lucide="destination.icon"></i>{{ t(destination.label) }}</a>
-          <button v-else class="btn sm" :data-test="`inspector-${destination.key}`" @click="$emit(destination.event, destination.payload)"><i :data-lucide="destination.icon"></i>{{ t(destination.label) }}</button>
+          <button v-else class="btn sm" :data-test="`inspector-${destination.key}`" @click="$emit(destination.event, destination.payload)"><i :data-lucide="destination.icon"></i>{{ t(destination.label) }}<small v-if="destination.name" class="kri-dest-name">{{ destination.name }}</small></button>
         </template>
         <button v-if="state === 'no_connection'" class="btn sm primary" data-test="inspector-bind" @click="$emit('bind-scope')"><i data-lucide="key-round"></i>{{ t('kuapps.issue.action.bind_scope') }}</button>
         <button v-else-if="state === 'gone'" class="btn sm primary" @click="$emit('review-missing')">{{ t('kuapps.issue.action.review_missing') }}</button>
@@ -67,6 +67,7 @@
 
 <script setup>
 import { resourceDestinations } from '../../lib/resourceDestinations'
+import { databaseConnectionsFor, refreshDatabaseEngines } from '../../composables/useDatabaseEngines'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { createIcons, icons } from 'lucide'
 import { useI18n } from '../../composables/useI18n'
@@ -84,8 +85,13 @@ const props = defineProps({
   context: { type: String, default: 'resources' },
   initialTab: { type: String, default: 'detail' },
 })
-const destinations = computed(() => resourceDestinations(props.resource || {}))
-defineEmits(['close', 'select-resource', 'explain', 'open-map', 'retry', 'bind-scope', 'review-missing', 'open-kubernetes-logs', 'open-kubernetes-detail', 'open-kubernetes-pods', 'open-aws'])
+// A database connection imported from this resource opens in Databases (#551).
+const destinations = computed(() => [
+  ...resourceDestinations(props.resource || {}),
+  ...databaseConnectionsFor(props.resource || {}).map(connection => ({ key: `database-${connection.id}`, event: 'open-database', label: 'kuapps.destination.database', icon: 'database', payload: connection.id, name: connection.name })),
+])
+onMounted(() => { refreshDatabaseEngines() })
+defineEmits(['close', 'select-resource', 'explain', 'open-map', 'retry', 'bind-scope', 'review-missing', 'open-kubernetes-logs', 'open-kubernetes-detail', 'open-kubernetes-pods', 'open-aws', 'open-database'])
 
 const TABS = ['detail', 'signals', 'relationships']
 const STATES = new Set(['unsupported', 'gone', 'no_connection', 'disabled', 'error', 'no_data', 'stale', 'partial', 'current'])
@@ -143,6 +149,7 @@ watch(() => [props.resource?.id, tab.value, destinations.value.length, state.val
 .kri-identity code { overflow-wrap: anywhere; }
 .kri-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .kri-actions .btn svg { width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; }
+.kri-dest-name { margin-left: 6px; opacity: .7; }
 .kri-relationships { display: flex; flex-direction: column; gap: 4px; }
 .kri-relationship { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--text); text-align: left; cursor: pointer; font-size: 13px; }
 .kri-relationship small { color: var(--text-dim); font-size: 12px; }

@@ -7,6 +7,8 @@ import { reactive } from 'vue'
 import { api } from './useApi'
 
 const engines = reactive({})
+// The cloud resources each connection was imported from (#551): its id and name by ARN or GCP key.
+const links = reactive({})
 let pending = null
 
 /** Reads the list again; concurrent callers share one request. */
@@ -15,9 +17,11 @@ export function refreshDatabaseEngines() {
   pending = api('GET', '/api/cloud/mysql/connections')
     .then(data => {
       const seen = new Set()
+      for (const key of Object.keys(links)) delete links[key]
       for (const connection of data?.connections || []) {
         engines[connection.id] = connection.engine || 'mysql'
         seen.add(connection.id)
+        for (const resource of connection.cloudResources || []) (links[resource] ||= []).push({ id: connection.id, name: connection.name })
       }
       for (const id of Object.keys(engines)) if (!seen.has(id)) delete engines[id]
     })
@@ -36,6 +40,18 @@ export const isMongoEngine = engine => engine === 'mongo'
 export const isSqliteEngine = engine => engine === 'sqlite'
 // DynamoDB tables of an AWS profile (#550): tables and indexes, no SQL.
 export const isDynamoEngine = engine => engine === 'dynamodb'
+
+/**
+ * The database connections linked to a KUApps resource (#551): those imported from its ARN (RDS
+ * instance, Aurora cluster or member, ElastiCache, MemoryDB) or its GCP key (Cloud SQL).
+ */
+export function databaseConnectionsFor(resource = {}) {
+  const found = new Map()
+  for (const identifier of [resource.nativeIdentifier, resource.arn, resource.key, resource.discoveryKey]) {
+    for (const connection of links[String(identifier || '')] || []) found.set(connection.id, connection)
+  }
+  return [...found.values()]
+}
 
 export function useDatabaseEngines() {
   return { engines, refresh: refreshDatabaseEngines, engineOf: databaseEngineOf }

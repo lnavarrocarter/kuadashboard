@@ -128,6 +128,7 @@
                   <small class="text-dim">{{ t(isRedis ? 'databases.import.hintCaches' : importProvider === 'gcp' ? 'databases.import.hintGcp' : 'databases.import.hint') }}</small>
                 </template>
                 <p v-if="imported" class="db-import-done" data-test="db-import-done">{{ t('databases.import.done', { id: imported.id }) }} <template v-if="!imported.public">{{ t('databases.import.privateHint') }}</template> <template v-if="imported.engine === 'redis' && imported.auth !== 'none'">{{ t(`databases.import.cacheAuthHint.${imported.auth}`) }}</template></p>
+                <p v-if="form.cloudResource" class="db-linked text-dim" data-test="db-linked">{{ t('databases.import.linked') }} <button type="button" class="btn-link" data-test="db-unlink" @click="form.cloudResource = ''">{{ t('databases.import.unlink') }}</button></p>
               </div>
               <div v-if="isRedis" class="field-label">
                 <span class="db-label">{{ t('databases.redis.mode') }}</span>
@@ -252,14 +253,15 @@
               </div>
               <small class="text-dim">{{ t(form.engine === 'postgres' ? 'databases.postgres.userHint' : isRedis ? 'databases.redis.userHint' : isMongo ? 'databases.mongo.userHint' : 'databases.connect.userHint') }}</small>
             </template>
-            <div class="field-label">
+            <small v-if="viaProxy" class="text-dim" data-test="db-tls-proxy">{{ t('databases.cloudsqlProxy.tlsHint') }}</small>
+            <div v-if="!viaProxy" class="field-label">
               TLS
               <div class="db-seg" data-test="db-tls-modes">
                 <button v-for="mode in TLS_MODES" :key="mode" type="button" :class="['db-seg-btn', { active: form.tls === mode }]" :disabled="Boolean(form.socket) || (isIam && mode === 'off')" :data-test="`db-tls-${mode}`" @click="form.tls = mode">{{ t(`mysql.tls.${mode}`) }}</button>
               </div>
               <small class="text-dim">{{ form.socket ? t('databases.connect.socketPlain') : isMongo && form.tls === 'off' ? t('databases.mongo.tlsOffHint') : t(`mysql.tls.${form.tls}Hint`) }}</small>
             </div>
-            <label v-if="form.tls !== 'off' && !form.socket" class="field-label">
+            <label v-if="form.tls !== 'off' && !form.socket && !viaProxy" class="field-label">
               {{ t('databases.connect.ca') }} <small v-if="form.tls === 'verify'" class="text-dim">{{ t('databases.connect.optional') }}</small>
               <textarea v-model="form.ca" class="ctrl-input code-input" rows="3" placeholder="-----BEGIN CERTIFICATE-----" data-test="db-ca" />
               <small v-if="isAwsHost && !form.ca.trim()" class="text-dim" data-test="db-rds-ca-hint">{{ t('databases.import.caHint') }}</small>
@@ -335,6 +337,25 @@
                 </label>
               </div>
               <small class="text-dim" data-test="db-ssm-hint">{{ t('databases.ssm.hint') }}</small>
+            </template>
+            <!-- Google's Cloud SQL Auth Proxy (#551), by the instance's connection name. -->
+            <template v-else-if="activeTab === 'cloudsql-proxy'">
+              <label class="field-label">
+                <span class="db-label">{{ t('databases.cloudsqlProxy.instance') }} <span class="db-required">*</span></span>
+                <input v-model="form.cloudsqlInstance" class="ctrl-input code-input" placeholder="my-project:europe-west1:shop" autocomplete="off" :disabled="form.transport !== 'cloudsql-proxy'" data-test="db-cloudsql-instance" />
+              </label>
+              <label class="field-label">
+                <span class="db-label">{{ t('databases.import.gcpProfile') }} <span class="db-required">*</span></span>
+                <select v-model="form.gcpProfile" class="ctrl-select" :disabled="form.transport !== 'cloudsql-proxy'" data-test="db-cloudsql-profile">
+                  <option value="" disabled>{{ t('databases.dynamo.chooseProfile') }}</option>
+                  <option v-for="option in gcpProfiles" :key="option.id" :value="option.id">{{ option.label }}</option>
+                </select>
+              </label>
+              <label class="db-switch">
+                <input v-model="form.cloudsqlPrivateIp" type="checkbox" :disabled="form.transport !== 'cloudsql-proxy'" data-test="db-cloudsql-private-ip" />
+                {{ t('databases.cloudsqlProxy.privateIp') }}
+              </label>
+              <small class="text-dim" data-test="db-cloudsql-hint">{{ t('databases.cloudsqlProxy.hint') }}</small>
             </template>
             <template v-else>
               <div class="db-row">
@@ -498,9 +519,10 @@ const TABS = [
   { id: 'socks', icon: 'shuffle', labelKey: 'databases.connect.tab.socks' },
   { id: 'http', icon: 'globe', labelKey: 'databases.connect.tab.http' },
   { id: 'ssm', icon: 'cloud', labelKey: 'databases.connect.tab.ssm' },
+  { id: 'cloudsql-proxy', icon: 'shield', labelKey: 'databases.connect.tab.cloudsql-proxy' },
   { id: 'agents', icon: 'bot', labelKey: 'databases.connect.tab.agents' },
 ]
-const TRANSPORT_TABS = new Set(['ssh', 'socks', 'http', 'ssm'])
+const TRANSPORT_TABS = new Set(['ssh', 'socks', 'http', 'ssm', 'cloudsql-proxy'])
 const TLS_MODES = ['verify', 'verify-ca', 'off']
 const FAILURE_KINDS = new Set(['invalid_credentials', 'unreachable', 'timeout', 'tls', 'invalid_profile', 'forbidden', 'ssh_auth', 'ssh_failed', 'proxy_auth', 'proxy_failed', 'host_key_unknown', 'host_key_changed'])
 
@@ -522,6 +544,10 @@ const blank = () => ({
   ssmTarget: '',
   // Cloud SQL IAM (#551): the GCP profile whose account signs in.
   gcpProfile: '',
+  // Cloud SQL Auth Proxy (#551).
+  cloudsqlInstance: '', cloudsqlPrivateIp: false,
+  // The cloud resources it was imported from: they link the connection to KUApps (#551).
+  cloudResource: '',
 })
 const form = reactive(blank())
 const NO_SECRETS = () => ({ MYSQL_PASSWORD: false, MYSQL_WRITE_PASSWORD: false, DB_SSH_PASSWORD: false, DB_SSH_PRIVATE_KEY: false, DB_SSH_PASSPHRASE: false, DB_PROXY_PASSWORD: false, DB_REDIS_SENTINEL_PASSWORD: false })
@@ -566,6 +592,7 @@ const isAwsIam = computed(() => supportsIam.value && form.auth === 'aws-iam')
 const isGcpIam = computed(() => supportsIam.value && form.engine !== 'mariadb' && form.auth === 'gcp-iam')
 const isIam = computed(() => isAwsIam.value || isGcpIam.value)
 const importProvider = ref('aws')
+const viaProxy = computed(() => form.transport === 'cloudsql-proxy')
 // Cloud SQL has no MariaDB: GCP IAM is for MySQL and PostgreSQL.
 const authModes = computed(() => (form.engine === 'mariadb' ? ['password', 'aws-iam'] : ['password', 'aws-iam', 'gcp-iam']))
 // GCP profiles KUA has: stored ones and local gcloud configurations.
@@ -620,6 +647,7 @@ async function listImport() {
 }
 /** The chosen database fills the form; the person still picks the user KUA signs in as. */
 function applyImport(item) {
+  form.cloudResource = [item.arn, ...(item.memberArns || []), item.resourceKey].filter(Boolean).join(' ')
   if (item.engine === 'redis') return applyCacheImport(item)
   if (importProvider.value === 'gcp') return applyGcpImport(item)
   const label = awsProfiles.value.find(option => option.id === importProfile.value)?.label || ''
@@ -667,6 +695,9 @@ function applyGcpImport(item) {
   if (!form.group.trim()) form.group = ['GCP', importResult.value?.project, item.region].filter(Boolean).join('/')
   form.ca = item.ca || form.ca
   form.tls = item.ca ? 'verify-ca' : 'verify'
+  // The Auth Proxy tab is ready to use with the instance's connection name.
+  form.cloudsqlInstance = item.connectionName || ''
+  if (!form.gcpProfile) form.gcpProfile = importProfile.value
   form.transport = 'direct'
   if (item.iamAuth) {
     form.auth = 'gcp-iam'
@@ -688,7 +719,7 @@ async function browseFile() {
   if (chosen) form.sqlitePath = chosen
 }
 // A Redis server may have no user: the default one (#547); a MongoDB server may run without authentication (#548).
-const canTest = computed(() => (isSqlite.value ? Boolean(form.sqlitePath.trim()) : isDynamo.value ? Boolean(form.awsProfile) : Boolean((form.host.trim() || form.socket.trim()) && (form.user.trim() || isRedis.value || isMongo.value) && (!isSentinel.value || form.redisMaster.trim()) && (!isAwsIam.value || Boolean(form.awsProfile)) && (!isGcpIam.value || Boolean(form.gcpProfile)) && (form.transport !== 'ssm' || Boolean(form.awsProfile && form.ssmTarget.trim())) && !stringError.value)))
+const canTest = computed(() => (isSqlite.value ? Boolean(form.sqlitePath.trim()) : isDynamo.value ? Boolean(form.awsProfile) : Boolean((form.host.trim() || form.socket.trim() || viaProxy.value) && (form.user.trim() || isRedis.value || isMongo.value) && (!isSentinel.value || form.redisMaster.trim()) && (!isAwsIam.value || Boolean(form.awsProfile)) && (!isGcpIam.value || Boolean(form.gcpProfile)) && (form.transport !== 'ssm' || Boolean(form.awsProfile && form.ssmTarget.trim())) && (!viaProxy.value || Boolean(form.gcpProfile && form.cloudsqlInstance.trim())) && !stringError.value)))
 const canSave = computed(() => Boolean(form.name.trim() && canTest.value))
 
 function chooseEngine(id) {
@@ -743,7 +774,10 @@ function keysOf() {
     MYSQL_ALLOW_DDL: form.allowDdl ? 'true' : 'false',
     DB_TRANSPORT: form.transport,
     DB_AUTH: isIam.value ? form.auth : '',
-    DB_GCP_PROFILE: isGcpIam.value ? form.gcpProfile : '',
+    DB_GCP_PROFILE: isGcpIam.value || viaProxy.value ? form.gcpProfile : '',
+    DB_CLOUDSQL_INSTANCE: viaProxy.value ? form.cloudsqlInstance.trim() : '',
+    DB_CLOUD_RESOURCE: form.cloudResource,
+    DB_CLOUDSQL_PRIVATE_IP: viaProxy.value && form.cloudsqlPrivateIp ? 'true' : '',
     // One AWS profile signs IAM tokens and starts the SSM session (#551).
     DB_AWS_PROFILE: isAwsIam.value || form.transport === 'ssm' ? form.awsProfile : '',
     DB_AWS_REGION: isAwsIam.value || form.transport === 'ssm' ? form.awsRegion.trim() : '',
@@ -776,7 +810,7 @@ function keysOf() {
     if (form.sshAuth === 'password' && form.sshPassword) Object.assign(keys, { DB_SSH_PASSWORD: form.sshPassword, ...(stored.DB_SSH_PRIVATE_KEY ? { DB_SSH_PRIVATE_KEY: '', DB_SSH_PASSPHRASE: '' } : {}) })
     if (form.sshAuth === 'key' && form.sshPrivateKey) Object.assign(keys, { DB_SSH_PRIVATE_KEY: form.sshPrivateKey.trim(), ...(stored.DB_SSH_PASSWORD ? { DB_SSH_PASSWORD: '' } : {}) })
     if (form.sshAuth === 'key' && form.sshPassphrase) keys.DB_SSH_PASSPHRASE = form.sshPassphrase
-  } else if (form.transport !== 'direct' && form.transport !== 'ssm') {
+  } else if (!['direct', 'ssm', 'cloudsql-proxy'].includes(form.transport)) {
     Object.assign(keys, { DB_PROXY_HOST: form.proxyHost.trim(), DB_PROXY_PORT: String(form.proxyPort || '').trim(), DB_PROXY_USER: form.proxyUser.trim() })
     if (form.proxyPassword) keys.DB_PROXY_PASSWORD = form.proxyPassword
   }
@@ -872,6 +906,8 @@ async function load() {
       awsProfile: settings.DB_AWS_PROFILE || '', awsRegion: settings.DB_AWS_REGION || '', dynamoEndpoint: settings.DB_DYNAMODB_ENDPOINT || '',
       auth: ['aws-iam', 'gcp-iam'].includes(settings.DB_AUTH) ? settings.DB_AUTH : 'password',
       gcpProfile: settings.DB_GCP_PROFILE || '',
+      cloudsqlInstance: settings.DB_CLOUDSQL_INSTANCE || '', cloudsqlPrivateIp: settings.DB_CLOUDSQL_PRIVATE_IP === 'true',
+      cloudResource: settings.DB_CLOUD_RESOURCE || '',
       ssmTarget: settings.DB_SSM_TARGET || '',
     })
     savedLevel.value = form.level
@@ -900,7 +936,7 @@ watch(activeTab, refreshIcons)
 // A SQLite file takes no tunnel: leaving a transport tab or setting behind would hide it.
 watch(noTransport, none => { if (none && TRANSPORT_TABS.has(activeTab.value)) activeTab.value = 'main'; refreshIcons() })
 watch(() => isDynamo.value || isAwsIam.value || activeTab.value === 'ssm', needs => { if (needs && !localAwsProfiles.value.length) loadLocalAwsProfiles() }, { immediate: true })
-watch(isGcpIam, needs => { if (needs && !localGcpConfigs.value.length) loadGcpConfigs() }, { immediate: true })
+watch(() => isGcpIam.value || activeTab.value === 'cloudsql-proxy', needs => { if (needs && !localGcpConfigs.value.length) loadGcpConfigs() }, { immediate: true })
 
 defineExpose({ form, keysOf })
 </script>
@@ -945,6 +981,8 @@ defineExpose({ form, keysOf })
 .db-import-item:disabled { opacity: 0.5; cursor: not-allowed; }
 .db-import-item span, .db-import-item small { color: var(--text-dim); }
 .db-import-done { margin: 0; font-size: 12px; color: var(--green, #22c55e); }
+.db-linked { margin: 0; font-size: 12px; }
+.db-linked .btn-link { background: none; border: none; padding: 0; color: var(--accent, #2f81f7); cursor: pointer; font-size: inherit; text-decoration: underline; }
 .db-seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; align-self: flex-start; }
 .db-seg-btn { display: inline-flex; align-items: center; gap: 5px; padding: 5px 12px; background: transparent; color: var(--text-dim, #94a3b8); border: 0; border-right: 1px solid var(--border); cursor: pointer; font-size: 13px; }
 .db-seg-btn:last-child { border-right: 0; }

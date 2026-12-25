@@ -248,7 +248,10 @@ function profileFromKeys(keys) {
   if (engine === 'dynamodb') return dynamoFromKeys(keys);
   // A Redis server may have no user: the default user, with or without a password (#547). A
   // MongoDB server may run without authentication (#548).
-  if ((!keys.MYSQL_HOST && !keys.MYSQL_SOCKET) || (!keys.MYSQL_USER && !['redis', 'mongo'].includes(engine))) {
+  // Through the Cloud SQL Auth Proxy (#551) the instance's connection name replaces the host.
+  const viaProxy = String(keys.DB_TRANSPORT || '').toLowerCase() === 'cloudsql-proxy';
+  if (viaProxy && !['mysql', 'postgres'].includes(engine)) throw Object.assign(new Error('The Cloud SQL Auth Proxy is for Cloud SQL MySQL and PostgreSQL'), { kind: 'invalid_profile' });
+  if ((!keys.MYSQL_HOST && !keys.MYSQL_SOCKET && !viaProxy) || (!keys.MYSQL_USER && !['redis', 'mongo'].includes(engine))) {
     throw Object.assign(new Error('The profile needs MYSQL_HOST (or MYSQL_SOCKET) and MYSQL_USER'), { kind: 'invalid_profile' });
   }
   const db = engine === 'redis' ? Number.parseInt(keys.MYSQL_DATABASE || '0', 10) : null;
@@ -256,15 +259,18 @@ function profileFromKeys(keys) {
   const redisTopology = engine === 'redis' ? redisTopologyFromKeys(keys) : null;
   const mongo = engine === 'mongo' ? mongoFromKeys(keys) : null;
   const policy = policyOf(keys);
-  const tls = String(keys.MYSQL_TLS || 'verify').toLowerCase();
+  // The proxy encrypts the hop to Cloud SQL and, with GCP IAM, signs in for the client: the local
+  // link to 127.0.0.1 is plain and carries no token.
+  const tls = viaProxy ? 'off' : String(keys.MYSQL_TLS || 'verify').toLowerCase();
   if (!['verify', 'verify-ca', 'off'].includes(tls)) throw Object.assign(new Error('MYSQL_TLS must be "verify", "verify-ca" or "off"'), { kind: 'invalid_profile' });
-  const iam = iamFromKeys(keys, engine, tls);
+  if (viaProxy && String(keys.DB_AUTH || '').toLowerCase() === 'aws-iam') throw Object.assign(new Error('AWS IAM sign-in is for RDS: through the Cloud SQL Auth Proxy use GCP IAM'), { kind: 'invalid_profile' });
+  const iam = viaProxy ? null : iamFromKeys(keys, engine, tls);
   return {
     ...(iam ? { iam } : {}),
     engine,
     ...(engine === 'redis' ? { db, ...(redisTopology || {}) } : {}),
     ...(mongo ? { mongo } : {}),
-    host: keys.MYSQL_HOST || 'localhost',
+    host: keys.MYSQL_HOST || (viaProxy ? String(keys.DB_CLOUDSQL_INSTANCE || '') : 'localhost'),
     socket: keys.MYSQL_SOCKET || null,
     // An SSH tunnel or a proxy in front of the server (#545); null connects directly.
     transport: transportFromKeys(keys),
@@ -275,7 +281,7 @@ function profileFromKeys(keys) {
     tls,
     // RDS, Aurora and DocumentDB host names verify against Amazon's bundle unless the connection
     // brings its own CA (#551, lib/databases/awsCa.js).
-    ca: keys.MYSQL_CA_PEM || (tls !== 'off' ? awsCaFor(keys.MYSQL_HOST) : null),
+    ca: viaProxy ? null : keys.MYSQL_CA_PEM || (tls !== 'off' ? awsCaFor(keys.MYSQL_HOST) : null),
     ...(!keys.MYSQL_CA_PEM && tls !== 'off' && awsCaFor(keys.MYSQL_HOST) ? { caSource: 'aws' } : {}),
     policy,
     agentSchemas: agentSchemas(keys.MYSQL_AGENT_SCHEMAS),
@@ -306,7 +312,10 @@ async function listMysqlConnections(store = getStore()) {
   const profiles = (await store.listProfiles()).filter(profile => profile.provider === 'mysql');
   return Promise.all(profiles.map(async profile => {
     const keys = (await store.getRawKeys(profile.id)) || {};
-    return { id: profile.id, name: profile.name, engine: engineOf(keys), policy: policyOf(keys), ...(keys.MYSQL_AGENT_SCHEMAS ? { agentSchemas: agentSchemas(keys.MYSQL_AGENT_SCHEMAS) } : {}) };
+    // The cloud resources the connection was imported from (ARNs or GCP keys, space-separated: an
+    // Aurora cluster and its instances) link it to KUApps (#551).
+    const cloudResources = String(keys.DB_CLOUD_RESOURCE || '').split(/\s+/).filter(Boolean).slice(0, 32).map(item => item.slice(0, 512));
+    return { id: profile.id, name: profile.name, engine: engineOf(keys), policy: policyOf(keys), ...(keys.MYSQL_AGENT_SCHEMAS ? { agentSchemas: agentSchemas(keys.MYSQL_AGENT_SCHEMAS) } : {}), ...(cloudResources.length ? { cloudResources } : {}) };
   }));
 }
 
@@ -320,7 +329,7 @@ const POLICY_HINT = 'The user can change it in KUA → MySQL → Overview; do no
 // What the connect dialog shows to edit a connection (#544): every setting but the passwords.
 const DIALOG_KEYS = ['DB_ENGINE', 'MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYSQL_SOCKET', 'MYSQL_DATABASE', 'MYSQL_TLS', 'MYSQL_CA_PEM', 'MYSQL_ENVIRONMENT',
   'MYSQL_AI_LEVEL', 'MYSQL_AGENT_SCHEMAS', 'MYSQL_MASK_COLUMNS', 'MYSQL_WRITE_USER', 'MYSQL_ALLOW_DDL', 'MYSQL_WORKLOAD',
-  'DB_TRANSPORT', 'DB_SSM_TARGET', 'DB_SSH_HOST', 'DB_SSH_PORT', 'DB_SSH_USER', 'DB_SSH_HOST_KEY', 'DB_PROXY_HOST', 'DB_PROXY_PORT', 'DB_PROXY_USER',
+  'DB_CLOUD_RESOURCE', 'DB_TRANSPORT', 'DB_SSM_TARGET', 'DB_CLOUDSQL_INSTANCE', 'DB_CLOUDSQL_PRIVATE_IP', 'DB_SSH_HOST', 'DB_SSH_PORT', 'DB_SSH_USER', 'DB_SSH_HOST_KEY', 'DB_PROXY_HOST', 'DB_PROXY_PORT', 'DB_PROXY_USER',
   'DB_REDIS_MODE', 'DB_REDIS_MASTER', 'DB_REDIS_SENTINELS', 'DB_REDIS_SENTINEL_USER', 'DB_REDIS_NODES',
   'DB_MONGO_SRV', 'DB_MONGO_HOSTS', 'DB_MONGO_REPLICA_SET', 'DB_MONGO_AUTH_SOURCE', 'DB_SQLITE_PATH',
   'DB_AWS_PROFILE', 'DB_AWS_REGION', 'DB_DYNAMODB_ENDPOINT', 'DB_AUTH', 'DB_GCP_PROFILE'];

@@ -300,6 +300,7 @@
                   @explain="explainRegistryRelationship"
                   @open-map="workspaceView = 'map'"
                 @open-aws="openAwsResource"
+                @open-database="$emit('open-database', $event)"
                 @open-kubernetes-detail="$emit('open-kubernetes-detail', $event)"
                 @open-kubernetes-pods="$emit('open-kubernetes-pods', $event)"
                   @retry="registryId => openSignals({ filter: 'failed' })"
@@ -466,6 +467,7 @@
                 @explain="explainRegistryRelationship"
                 @open-map="workspaceView = 'map'"
                 @open-aws="openAwsResource"
+                @open-database="$emit('open-database', $event)"
                 @open-kubernetes-detail="$emit('open-kubernetes-detail', $event)"
                 @open-kubernetes-pods="$emit('open-kubernetes-pods', $event)"
                 @retry="registryId => openSignals({ filter: 'failed' })"
@@ -587,7 +589,7 @@ const props = defineProps({
 const emit = defineEmits([
   'update-view', 'open-observability', 'open-architecture', 'application-context',
   'open-kubernetes-logs', 'open-kubernetes-detail', 'open-kubernetes-pods',
-  'open-aws-resource', 'open-aws-logs',
+  'open-aws-resource', 'open-aws-logs', 'open-database',
 ])
 
 const { t } = useI18n()

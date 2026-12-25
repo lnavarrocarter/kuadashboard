@@ -498,6 +498,7 @@
             @open-kubernetes-pods="openArchitectureKubernetesPods"
             @open-aws-resource="openArchitectureAwsResource"
             @open-aws-logs="openArchitectureAwsLogs"
+            @open-database="openDatabaseConnection"
           />
           <AwsView
             ref="observabilityViewRef"
@@ -1526,6 +1527,12 @@ const databaseGroups = computed(() => {
   }
   return [...byGroup.entries()].sort(([a], [b]) => (a === '') - (b === '') || a.localeCompare(b)).map(([name, profiles]) => ({ name, profiles: profiles.sort((x, y) => x.name.localeCompare(y.name)) }))
 })
+// A KUApps resource opens the connection imported from it (#551).
+async function openDatabaseConnection(profileId) {
+  mysqlProfileId.value = profileId
+  mysqlTab.value = 'overview'
+  await setProvider('mysql')
+}
 function openDatabaseConnect(profileId) {
   modalData.databaseProfileId = profileId || ''
   modals.databaseConnect = true

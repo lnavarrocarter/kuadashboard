@@ -217,11 +217,11 @@ test('read query: level 2, a server-side row limit, masked columns and an audit 
 test('connections are listed with their policy and without contacting a server', async () => {
   const store = {
     listProfiles: async () => [{ id: 'm1', name: 'shop', provider: 'mysql' }, { id: 'a1', name: 'aws', provider: 'aws' }, { id: 'm2', name: 'crm', provider: 'mysql' }],
-    getRawKeys: async id => ({ m1: { MYSQL_AI_LEVEL: '2', MYSQL_ENVIRONMENT: 'production', MYSQL_PASSWORD: 'never-shown', MYSQL_AGENT_SCHEMAS: 'shop' }, m2: {} }[id]),
+    getRawKeys: async id => ({ m1: { MYSQL_AI_LEVEL: '2', MYSQL_ENVIRONMENT: 'production', MYSQL_PASSWORD: 'never-shown', MYSQL_AGENT_SCHEMAS: 'shop', DB_CLOUD_RESOURCE: 'arn:aws:rds:eu-west-1:123456789012:cluster:shop arn:aws:rds:eu-west-1:123456789012:db:shop-1' }, m2: {} }[id]),
   };
   const list = await listMysqlConnections(store);
   assert.deepEqual(list, [
-    { id: 'm1', name: 'shop', engine: 'mysql', policy: { level: 2, id: 'read', production: true, writeApproval: 'kua-ui' }, agentSchemas: ['shop'] },
+    { id: 'm1', name: 'shop', engine: 'mysql', policy: { level: 2, id: 'read', production: true, writeApproval: 'kua-ui' }, agentSchemas: ['shop'], cloudResources: ['arn:aws:rds:eu-west-1:123456789012:cluster:shop', 'arn:aws:rds:eu-west-1:123456789012:db:shop-1'] },
     { id: 'm2', name: 'crm', engine: 'mysql', policy: policyOf(0) },
   ]);
   assert.ok(!JSON.stringify(list).includes('never-shown'));
@@ -598,6 +598,11 @@ test('RDS IAM sign-in and import from AWS (#551): a token instead of a password,
   const cloudSql = { DB_ENGINE: 'postgres', MYSQL_HOST: '34.1.2.3', MYSQL_USER: 'kua@acme.iam', MYSQL_TLS: 'verify-ca', MYSQL_CA_PEM: 'CA', DB_AUTH: 'gcp-iam', DB_GCP_PROFILE: 'local:dev' };
   assert.deepEqual((await resolve(cloudSql)).iam, { provider: 'gcp', profile: 'local:dev' });
   await assert.rejects(resolve({ ...cloudSql, DB_GCP_PROFILE: '' }), { kind: 'invalid_profile' });
+  // Through the Auth Proxy: no host needed, plain local link, and the proxy signs in with IAM.
+  const proxied = await resolve({ DB_ENGINE: 'postgres', MYSQL_USER: 'kua@acme.iam', MYSQL_TLS: 'verify', MYSQL_CA_PEM: 'CA', DB_TRANSPORT: 'cloudsql-proxy', DB_CLOUDSQL_INSTANCE: 'acme-prod:europe-west1:shop', DB_GCP_PROFILE: 'local:dev', DB_AUTH: 'gcp-iam' });
+  assert.deepEqual([proxied.host, proxied.tls, proxied.ca, proxied.iam, proxied.transport.autoIam], ['acme-prod:europe-west1:shop', 'off', null, undefined, true]);
+  await assert.rejects(resolve({ DB_ENGINE: 'postgres', MYSQL_USER: 'u', DB_TRANSPORT: 'cloudsql-proxy', DB_CLOUDSQL_INSTANCE: 'acme-prod:europe-west1:shop', DB_GCP_PROFILE: 'p', DB_AUTH: 'aws-iam', DB_AWS_PROFILE: 'a' }), { kind: 'invalid_profile' });
+  await assert.rejects(resolve({ DB_ENGINE: 'redis', DB_TRANSPORT: 'cloudsql-proxy', DB_CLOUDSQL_INSTANCE: 'acme-prod:europe-west1:shop', DB_GCP_PROFILE: 'p' }), { kind: 'invalid_profile' });
   for (const bad of [{ MYSQL_TLS: 'off' }, { DB_AWS_PROFILE: '' }, { DB_ENGINE: 'redis' }, { DB_AUTH: 'kerberos' }, { MYSQL_SOCKET: '/run/mysqld.sock' }]) {
     await assert.rejects(resolve({ ...base, ...bad }), { kind: 'invalid_profile' }, JSON.stringify(bad));
   }

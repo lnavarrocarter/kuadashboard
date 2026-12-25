@@ -158,7 +158,7 @@ describe('Managed caches import (#551)', () => {
   beforeEach(() => { setActivePinia(createPinia()); settings.lang = 'en' })
 
   it('a Redis connection imports an ElastiCache cluster: configuration endpoint, cluster mode, TLS, and asks for the ACL user', async () => {
-    const listed = { region: 'eu-west-1', skipped: [], items: [{ kind: 'elasticache', id: 'carts', engine: 'redis', flavor: 'valkey', version: null, host: 'carts.abc.clustercfg.euw1.cache.amazonaws.com', port: 6379, mode: 'cluster', tls: true, auth: 'acl', public: false }] }
+    const listed = { region: 'eu-west-1', skipped: [], items: [{ kind: 'elasticache', id: 'carts', arn: 'arn:aws:elasticache:eu-west-1:1:replicationgroup:carts', engine: 'redis', flavor: 'valkey', version: null, host: 'carts.abc.clustercfg.euw1.cache.amazonaws.com', port: 6379, mode: 'cluster', tls: true, auth: 'acl', public: false }] }
     const calls = respond(url => (url.startsWith('/api/cloud/mysql/import/aws') ? [200, listed] : url === '/api/cloud/aws/local-profiles' ? [200, []] : [200, {}]))
     useEnvStore().profiles = [{ id: 'aws-1', name: 'Prod', provider: 'aws' }]
     const wrapper = mount(DatabaseConnectModal, { props: { show: true }, attachTo: document.body, global: { stubs: { Teleport: true } } })
@@ -175,6 +175,10 @@ describe('Managed caches import (#551)', () => {
     await flushPromises()
     expect(wrapper.vm.form).toMatchObject({ engine: 'redis', host: 'carts.abc.clustercfg.euw1.cache.amazonaws.com', port: '6379', redisMode: 'cluster', tls: 'verify', name: 'carts', group: 'AWS/eu-west-1' })
     expect(wrapper.get('[data-test="db-import-done"]').text()).toContain('ACL users')
+    // Imported, it is linked to its KUApps resource; the person can unlink it.
+    expect(wrapper.vm.form.cloudResource).toBe('arn:aws:elasticache:eu-west-1:1:replicationgroup:carts')
+    await wrapper.get('[data-test="db-unlink"]').trigger('click')
+    expect(wrapper.vm.form.cloudResource).toBe('')
     wrapper.unmount()
   })
 
@@ -193,6 +197,38 @@ describe('Managed caches import (#551)', () => {
     await flushPromises()
     expect(wrapper.vm.form).toMatchObject({ host: '10.1.0.3', port: '6378', redisMode: 'standalone', tls: 'verify-ca', ca: 'CA-PEM', group: 'GCP/acme/europe-west1-b' })
     expect(wrapper.get('[data-test="db-import-done"]').text()).toContain('AUTH token')
+    wrapper.unmount()
+  })
+})
+
+describe('Cloud SQL Auth Proxy (#551)', () => {
+  beforeEach(() => { setActivePinia(createPinia()); settings.lang = 'en' })
+
+  it('the proxy tab takes the connection name and a GCP profile, needs no host or TLS, and with GCP IAM sends no password', async () => {
+    const calls = respond(url => (url === '/api/cloud/gcp/gcloud-configs' ? [200, [{ name: 'dev' }]] : url === '/api/cloud/mysql/test' ? [200, { ok: true, version: '16.4', engine: 'postgres', transport: 'cloudsql-proxy', grants: [] }] : [200, {}]))
+    const wrapper = mount(DatabaseConnectModal, { props: { show: true }, attachTo: document.body, global: { stubs: { Teleport: true } } })
+    await flushPromises()
+    await wrapper.get('[data-test="db-engine-postgres"]').trigger('click')
+    await wrapper.get('[data-test="db-name"]').setValue('Shop')
+    await wrapper.get('[data-test="db-user"]').setValue('kua@acme.iam')
+    await wrapper.get('[data-test="db-auth-gcp-iam"]').trigger('click')
+    await wrapper.get('[data-test="db-tab-cloudsql-proxy"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="db-use-cloudsql-proxy"]').setValue(true)
+    expect(wrapper.get('[data-test="db-test"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="db-cloudsql-instance"]').setValue('acme-prod:europe-west1:shop')
+    await wrapper.get('[data-test="db-cloudsql-profile"]').setValue('local:dev')
+    await wrapper.get('[data-test="db-cloudsql-private-ip"]').setValue(true)
+    expect(wrapper.get('[data-test="db-test"]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('[data-test="db-tab-main"]').trigger('click')
+    expect(wrapper.find('[data-test="db-tls-modes"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="db-tls-proxy"]').exists()).toBe(true)
+    await wrapper.get('[data-test="db-test"]').trigger('click')
+    await flushPromises()
+    const keys = calls.find(call => call.url === '/api/cloud/mysql/test').body.keys
+    expect(keys).toMatchObject({ DB_TRANSPORT: 'cloudsql-proxy', DB_CLOUDSQL_INSTANCE: 'acme-prod:europe-west1:shop', DB_CLOUDSQL_PRIVATE_IP: 'true', DB_GCP_PROFILE: 'local:dev', DB_AUTH: 'gcp-iam' })
+    expect(keys.MYSQL_HOST).toBeUndefined()
+    expect(keys.MYSQL_PASSWORD).toBeUndefined()
     wrapper.unmount()
   })
 })
