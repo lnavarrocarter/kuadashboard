@@ -136,6 +136,19 @@ On top of that, for agents:
 The rehearsal runs with the write user in a transaction that rolls back, triggers and cascades included, and shows up to 5 rows before and after, masked. Approving checks the statement again. It aborts if the rows changed since the rehearsal, if an `UPDATE` would give other values, or if it touches another number of rows. Applied changes keep an undo, sealed like the data viewer's. The undo is a new request, and it aborts if those rows were written again since.
 
 **Redis and Valkey at levels 1 to 3.** Redis and Valkey connections offer every level. A connection can be one server or a master behind Sentinel: the connect dialog takes the first sentinel's host and port, more sentinels, the master's name and the sentinels' own user and password. KUA asks the sentinels where the master is and connects to it. A connection can also be a Redis Cluster: the dialog takes one node and, optionally, more. KUA asks them for the masters and their slots, reads every master for the overview, health and advisor (memory checks look at the fullest master), walks the keys master by master, and sends each value read and approved change to the master that owns the key. A cluster has database 0 only. Sentinel and Cluster connections cannot use an SSH tunnel or a proxy yet.
+
+**MongoDB, Atlas and DocumentDB at level 1.** MongoDB connections (engine `mongo`) offer level 1 for now; reading documents (level 2) and approved changes (level 3) come in later steps of #548. A connection is one host, a replica set (more hosts and its name) or a `mongodb+srv` name; the user authenticates against `admin` unless the connection names another database. Through an SSH tunnel or a proxy a connection reaches one host directly. At level 1 agents see:
+
+- **Overview:** the server (MongoDB, Atlas or DocumentDB, version, standalone, replica set or sharded), connections, memory, the WiredTiger cache, operation counters, the replica set members with their lag, and the databases with their size.
+- **Structure** (`describe_database` with a database name): each collection's documents, sizes and indexes with how often each was used since the server started, and the field paths and types of 20 sampled documents of the largest 30 collections. The server turns each sampled document into its field names and types (`$sample` and `$project`), so no value leaves it.
+- **Health:** the operations running now (kind, collection, duration, plan, never their command) and, where the profiler is on, its slow entries with the field names of their filter, never the values. KUA's own reads are left out.
+- **Advisor:** unused and redundant indexes, big collections with the `_id` index only, `COLLSCAN` queries, filters that come back often with no index starting with their fields, queries that examine far more documents than they return, long operations, connections near the limit, a dirty cache, queued operations, replica set members down or lagging, and a production database on one server. The query checks need the profiler on (`db.setProfilingLevel(1, { slowms: 100 })`); without it they say so.
+
+KUA refuses writes, `$out`, `$merge`, `$lookup`, JavaScript (`$where`, `$function`, `$accumulator`) and administration commands before sending them. A user with `clusterMonitor` and `read` on the databases (or `readAnyDatabase`) reads everything at level 1:
+
+```js
+db.getSiblingDB('admin').createUser({ user: 'kua_ro', pwd: '…', roles: ['clusterMonitor', 'readAnyDatabase'] })
+```
 - `describe_database` without `schema` gives the server, memory, clients and keyspace. With `schema` `db0`, `db1`… it gives a first page of key names, grouped by prefix.
 - `database_health` gives the slow log by command name and duration, never its arguments, plus a summary of clients (never their addresses) and latency events.
 - `list_redis_keys` walks the keyspace with `SCAN` and stops at its count, and its cursor continues from there. `KEYS` is never used.

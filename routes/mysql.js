@@ -36,7 +36,7 @@ const { desktopGate } = require('../lib/desktopGate');
 const express = require('express');
 const { getStore } = require('../lib/credentialStore');
 const { createMysqlClient } = require('../lib/mysql/client');
-const { connectionPolicy, requireLevel } = require('../lib/mysql/policy');
+const { LEVELS, connectionPolicy, requireLevel } = require('../lib/mysql/policy');
 const { agentSchemas, lexerSafeSqlMode, maskFragments, parseReadStatement, shapeResult } = require('../lib/mysql/readQuery');
 const { readHealth, readOverview, readSchema } = require('../lib/mysql/structure');
 const { safeError } = require('../lib/mysql/safeError');
@@ -57,18 +57,24 @@ const { createRedisClient } = require('../lib/redis/client');
 const redisReads = require('../lib/redis/reads');
 const { readValue: readRedisValue } = require('../lib/redis/values');
 const { evaluateRedisAdvisor, readRedisAdvisorFacts } = require('../lib/redis/advisor');
+const { createMongoClient } = require('../lib/mongo/client');
+const mongoReads = require('../lib/mongo/reads');
+const { evaluateMongoAdvisor, readMongoAdvisorFacts } = require('../lib/mongo/advisor');
 
 // The engine of a connection (#546): MySQL and MariaDB share one client; PostgreSQL has its own.
-// Redis and Valkey (#547) share one client.
-const ENGINES = new Set(['postgres', 'redis']);
+// Redis and Valkey (#547) share one client; MongoDB, Atlas and DocumentDB (#548) another.
+const ENGINES = new Set(['postgres', 'redis', 'mongo']);
 const engineOf = keys => (ENGINES.has(String(keys.DB_ENGINE || '').toLowerCase()) ? String(keys.DB_ENGINE).toLowerCase() : 'mysql');
-const CLIENTS = { postgres: createPostgresClient, redis: createRedisClient };
+const CLIENTS = { postgres: createPostgresClient, redis: createRedisClient, mongo: createMongoClient };
 const createDatabaseClient = (profile, options) => (CLIENTS[profile.engine] || createMysqlClient)(profile, options);
-const isSqlEngine = profile => profile.engine !== 'redis';
-/** What a Redis connection does not do yet in KUA: SQL, rows, changes and workload recording (#547). */
+const NOT_SQL = { redis: 'Redis', mongo: 'MongoDB' };
+const isSqlEngine = profile => !NOT_SQL[profile.engine];
+/** What Redis and MongoDB connections do not do in KUA: SQL, rows and workload recording. */
 function requireSqlEngine(profile, what) {
-  if (!isSqlEngine(profile)) throw Object.assign(new Error(`${what} is not available for Redis connections yet (#547)`), { kind: 'unsupported_engine' });
+  if (!isSqlEngine(profile)) throw Object.assign(new Error(`${what} is not available for ${NOT_SQL[profile.engine]} connections yet`), { kind: 'unsupported_engine' });
 }
+// MongoDB reads at level 1 only for now (#548): values and changes arrive in later steps.
+const MAX_LEVEL = { mongo: 1 };
 
 const ADVISOR_CACHE_MS = 60 * 1000;
 const MAX_WINDOW_HOURS = 30 * 24;
@@ -126,21 +132,46 @@ function redisTopologyFromKeys(keys) {
   return { sentinel: { master, sentinels, user: keys.DB_REDIS_SENTINEL_USER || null, password: keys.DB_REDIS_SENTINEL_PASSWORD || '' } };
 }
 
+/**
+ * MongoDB (#548): MYSQL_HOST and MYSQL_PORT name the server (or the SRV name with DB_MONGO_SRV),
+ * DB_MONGO_HOSTS more members of a replica set, DB_MONGO_REPLICA_SET its name and
+ * DB_MONGO_AUTH_SOURCE the database the user authenticates against (admin by default).
+ */
+function mongoFromKeys(keys) {
+  const srv = ['1', 'true', 'yes', 'on'].includes(String(keys.DB_MONGO_SRV || '').toLowerCase());
+  if (keys.MYSQL_SOCKET) throw Object.assign(new Error('A MongoDB connection uses a host name, not a Unix socket'), { kind: 'invalid_profile' });
+  const hosts = keys.DB_MONGO_HOSTS ? hostList(`${keys.MYSQL_HOST}:${keys.MYSQL_PORT || 27017}`, keys.DB_MONGO_HOSTS, 27017, 'replica set member').slice(1) : [];
+  if (srv && hosts.length) throw Object.assign(new Error('A mongodb+srv connection takes its hosts from DNS: leave DB_MONGO_HOSTS empty'), { kind: 'invalid_profile' });
+  if ((srv || hosts.length) && keys.DB_TRANSPORT && keys.DB_TRANSPORT !== 'direct') {
+    throw Object.assign(new Error('mongodb+srv and replica sets with several hosts cannot go through an SSH tunnel or a proxy yet'), { kind: 'invalid_profile' });
+  }
+  const replicaSet = String(keys.DB_MONGO_REPLICA_SET || '').trim();
+  const authSource = String(keys.DB_MONGO_AUTH_SOURCE || '').trim();
+  if (replicaSet && !/^[\w.-]{1,64}$/.test(replicaSet)) throw Object.assign(new Error('DB_MONGO_REPLICA_SET is a replica set name'), { kind: 'invalid_profile' });
+  if (authSource && !/^[^/\\. "$*<>:|?]{1,64}$/.test(authSource)) throw Object.assign(new Error('DB_MONGO_AUTH_SOURCE is a database name'), { kind: 'invalid_profile' });
+  return { srv, hosts, replicaSet: replicaSet || null, authSource: authSource || null };
+}
+
 /** A connection from its keys, stored or typed in the connect dialog and not yet saved (#544). */
 function profileFromKeys(keys) {
   const engine = engineOf(keys);
-  // A Redis server may have no user: the default user, with or without a password (#547).
-  if ((!keys.MYSQL_HOST && !keys.MYSQL_SOCKET) || (!keys.MYSQL_USER && engine !== 'redis')) {
+  // A Redis server may have no user: the default user, with or without a password (#547). A
+  // MongoDB server may run without authentication (#548).
+  if ((!keys.MYSQL_HOST && !keys.MYSQL_SOCKET) || (!keys.MYSQL_USER && !['redis', 'mongo'].includes(engine))) {
     throw Object.assign(new Error('The profile needs MYSQL_HOST (or MYSQL_SOCKET) and MYSQL_USER'), { kind: 'invalid_profile' });
   }
   const db = engine === 'redis' ? Number.parseInt(keys.MYSQL_DATABASE || '0', 10) : null;
   if (engine === 'redis' && (!Number.isInteger(db) || db < 0)) throw Object.assign(new Error('MYSQL_DATABASE is a database number for Redis'), { kind: 'invalid_profile' });
   const redisTopology = engine === 'redis' ? redisTopologyFromKeys(keys) : null;
+  const mongo = engine === 'mongo' ? mongoFromKeys(keys) : null;
+  const policy = connectionPolicy(keys);
+  if (MAX_LEVEL[engine] !== undefined && policy.level > MAX_LEVEL[engine]) Object.assign(policy, { level: MAX_LEVEL[engine], id: LEVELS[MAX_LEVEL[engine]].id });
   const tls = String(keys.MYSQL_TLS || 'verify').toLowerCase();
   if (!['verify', 'verify-ca', 'off'].includes(tls)) throw Object.assign(new Error('MYSQL_TLS must be "verify", "verify-ca" or "off"'), { kind: 'invalid_profile' });
   return {
     engine,
     ...(engine === 'redis' ? { db, ...(redisTopology || {}) } : {}),
+    ...(mongo ? { mongo } : {}),
     host: keys.MYSQL_HOST || 'localhost',
     socket: keys.MYSQL_SOCKET || null,
     // An SSH tunnel or a proxy in front of the server (#545); null connects directly.
@@ -151,7 +182,7 @@ function profileFromKeys(keys) {
     password: keys.MYSQL_PASSWORD || '',
     tls,
     ca: keys.MYSQL_CA_PEM || null,
-    policy: connectionPolicy(keys),
+    policy,
     agentSchemas: agentSchemas(keys.MYSQL_AGENT_SCHEMAS),
     maskColumns: maskFragments(keys.MYSQL_MASK_COLUMNS),
     // The write user runs only changes a person approved in KUA (#534); it is never used to read.
@@ -170,7 +201,7 @@ async function listWorkloadTargets(store = getStore()) {
     const keys = (await store.getRawKeys(profile.id)) || {};
     // Each engine samples its own counters (lib/postgres/workload.js for PostgreSQL, #546).
     // Redis records no workload yet (#547).
-    if (engineOf(keys) !== 'redis' && ['1', 'true', 'yes', 'on'].includes(String(keys.MYSQL_WORKLOAD || '').toLowerCase()) && (keys.MYSQL_HOST || keys.MYSQL_SOCKET) && keys.MYSQL_USER) targets.push(profile.id);
+    if (!NOT_SQL[engineOf(keys)] && ['1', 'true', 'yes', 'on'].includes(String(keys.MYSQL_WORKLOAD || '').toLowerCase()) && (keys.MYSQL_HOST || keys.MYSQL_SOCKET) && keys.MYSQL_USER) targets.push(profile.id);
   }
   return targets;
 }
@@ -195,7 +226,8 @@ const POLICY_HINT = 'The user can change it in KUA → MySQL → Overview; do no
 const DIALOG_KEYS = ['DB_ENGINE', 'MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYSQL_SOCKET', 'MYSQL_DATABASE', 'MYSQL_TLS', 'MYSQL_CA_PEM', 'MYSQL_ENVIRONMENT',
   'MYSQL_AI_LEVEL', 'MYSQL_AGENT_SCHEMAS', 'MYSQL_MASK_COLUMNS', 'MYSQL_WRITE_USER', 'MYSQL_ALLOW_DDL', 'MYSQL_WORKLOAD',
   'DB_TRANSPORT', 'DB_SSH_HOST', 'DB_SSH_PORT', 'DB_SSH_USER', 'DB_SSH_HOST_KEY', 'DB_PROXY_HOST', 'DB_PROXY_PORT', 'DB_PROXY_USER',
-  'DB_REDIS_MODE', 'DB_REDIS_MASTER', 'DB_REDIS_SENTINELS', 'DB_REDIS_SENTINEL_USER', 'DB_REDIS_NODES'];
+  'DB_REDIS_MODE', 'DB_REDIS_MASTER', 'DB_REDIS_SENTINELS', 'DB_REDIS_SENTINEL_USER', 'DB_REDIS_NODES',
+  'DB_MONGO_SRV', 'DB_MONGO_HOSTS', 'DB_MONGO_REPLICA_SET', 'DB_MONGO_AUTH_SOURCE'];
 const DIALOG_SECRETS = ['MYSQL_PASSWORD', 'MYSQL_WRITE_PASSWORD', 'DB_SSH_PASSWORD', 'DB_SSH_PRIVATE_KEY', 'DB_SSH_PASSPHRASE', 'DB_PROXY_PASSWORD', 'DB_REDIS_SENTINEL_PASSWORD'];
 
 function createMysqlRouter({
@@ -211,6 +243,8 @@ function createMysqlRouter({
   postgres = { overview: postgresReads.readOverview, schema: postgresReads.readSchema, health: postgresReads.readHealth },
   redis = { overview: redisReads.readOverview, schema: redisReads.readKeyspace, health: redisReads.readHealth, scan: redisReads.scanKeys, value: readRedisValue },
   redisAdvisor = { facts: readRedisAdvisorFacts, evaluate: evaluateRedisAdvisor },
+  mongo = { overview: mongoReads.readOverview, schema: mongoReads.readDatabase, health: mongoReads.readHealth },
+  mongoAdvisor = { facts: readMongoAdvisorFacts, evaluate: evaluateMongoAdvisor },
   advisorFacts = readAdvisorFacts,
   postgresAdvisor = { facts: readPostgresAdvisorFacts, evaluate: evaluatePostgresAdvisor },
   workload = null,
@@ -305,6 +339,13 @@ function createMysqlRouter({
           // A Redis user's "grants": who it is (ACL WHOAMI), and the database it opens.
           const user = await query('ACL', 'WHOAMI').catch(() => null);
           return { version: server.version, engine: server.engine, latencyMs, grants: [...(user ? [`user ${user}`] : []), `db ${profile.db}`, ...(server.sentinel ? [`master ${server.sentinel} via Sentinel`] : []), ...(client.session.cluster ? [`cluster, ${(await client.session.cluster.topology()).length} masters`] : [])], performanceSchema: null };
+        }
+        if (profile.engine === 'mongo') {
+          // A MongoDB user's "grants": its roles, as role@database.
+          const status = await query.command('admin', { connectionStatus: 1 }).catch(() => null);
+          const roles = (status?.authInfo?.authenticatedUserRoles || []).map(role => `${role.role}@${role.db}`);
+          const users = (status?.authInfo?.authenticatedUsers || []).map(user => `user ${user.user}@${user.db}`);
+          return { version: server.version, engine: 'mongo', flavor: server.flavor, topology: server.topology, latencyMs, grants: [...users, ...roles, server.topology === 'replicaset' ? `replica set ${server.setName}` : server.topology], performanceSchema: null };
         }
         if (server.engine === 'postgres') {
           // A PostgreSQL user's "grants": the roles it belongs to (pg_monitor shows others' activity).
@@ -476,7 +517,7 @@ function createMysqlRouter({
   }
 
   // Each engine reads its own catalogs into the same shapes.
-  const readsOf = client => (client.engine === 'postgres' ? postgres : client.engine === 'redis' ? redis : { overview, schema, health });
+  const readsOf = client => ({ postgres, redis, mongo }[client.engine] || { overview, schema, health });
   router.get('/overview', cached(() => 'overview', STRUCTURE_CACHE_MS, client => readsOf(client).overview(client.session)));
   router.get('/schemas/:schema', cached(req => `schema:${req.params.schema}`, STRUCTURE_CACHE_MS, (client, req) => readsOf(client).schema(client.session, req.params.schema)));
   router.get('/health', cached(() => 'health', HEALTH_CACHE_MS, client => readsOf(client).health(client.session)));
@@ -760,17 +801,19 @@ function createMysqlRouter({
       const profile = await profileFor(req, 1);
       const isPostgres = profile.engine === 'postgres';
       const isRedis = profile.engine === 'redis';
+      const isMongo = profile.engine === 'mongo';
       const hit = factsCache.get(profileId);
       let facts = hit && hit.engine === profile.engine && req.query.refresh !== '1' && now() - hit.at < ADVISOR_CACHE_MS ? hit.facts : null;
       if (!facts) {
-        facts = await (isRedis ? redisAdvisor.facts : isPostgres ? postgresAdvisor.facts : advisorFacts)(createClient(profile).session);
+        facts = await (isMongo ? mongoAdvisor.facts : isRedis ? redisAdvisor.facts : isPostgres ? postgresAdvisor.facts : advisorFacts)(createClient(profile).session);
         factsCache.set(profileId, { at: now(), engine: profile.engine, facts });
       }
       const window = windowOf(req);
       const schemas = scopeFor(req, profile);
       // PostgreSQL (#546): its own checks on its catalogs and statistics (lib/postgres/advisor.js).
       // Redis (#547): metrics and a sample of key names; no workload is recorded for it yet.
-      const report = isRedis
+      // MongoDB (#548): metrics, collections, indexes and the profiler's entries by field name.
+      const report = isMongo ? mongoAdvisor.evaluate({ facts, production: profile.policy.production }) : isRedis
         ? redisAdvisor.evaluate({ facts, production: profile.policy.production })
         : (isPostgres ? postgresAdvisor.evaluate : evaluateAdvisor)({ facts, workload: summaryFor(profileId, window, schemas, profile.engine), production: profile.policy.production, schemas });
       if (isAgent(req)) record(req, 'MySQL advisor read', { findings: report.findings.length, hours: window.hours });

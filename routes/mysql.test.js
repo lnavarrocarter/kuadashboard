@@ -525,6 +525,51 @@ test('Redis connections (#547): metrics, key names and the advisor at level 1; S
   } finally { await subject.close(); }
 });
 
+test('MongoDB connections (#548): level 1 reads go to lib/mongo, levels above 1 wait for later steps, SQL refused', async () => {
+  const resolve = keys => resolveMysqlProfile('m', { getRawKeys: async () => keys });
+  const base = { DB_ENGINE: 'mongo', MYSQL_HOST: 'db1.lan', MYSQL_USER: 'kua', MYSQL_PASSWORD: 'pw', MYSQL_AI_LEVEL: '3', DB_MONGO_HOSTS: 'db2.lan, db1.lan:27017', DB_MONGO_REPLICA_SET: 'rs0', DB_MONGO_AUTH_SOURCE: 'admin' };
+  const profile = await resolve(base);
+  assert.equal(profile.engine, 'mongo');
+  assert.equal(profile.policy.level, 1);
+  assert.deepEqual(profile.mongo, { srv: false, hosts: [{ host: 'db2.lan', port: 27017 }], replicaSet: 'rs0', authSource: 'admin' });
+  assert.equal((await resolve({ DB_ENGINE: 'mongo', MYSQL_HOST: 'local' })).user, null, 'no authentication');
+  assert.equal((await resolve({ DB_ENGINE: 'mongo', MYSQL_HOST: 'c0.mongodb.net', DB_MONGO_SRV: 'true' })).mongo.srv, true);
+  for (const bad of [{ MYSQL_SOCKET: '/tmp/m.sock' }, { DB_TRANSPORT: 'ssh' }, { DB_MONGO_SRV: 'true' }, { DB_MONGO_REPLICA_SET: 'a b' }, { DB_MONGO_AUTH_SOURCE: 'a.b' }]) {
+    await assert.rejects(resolve({ ...base, ...bad }), { kind: 'invalid_profile' }, JSON.stringify(bad));
+  }
+  // MongoDB records no workload (the advisor reads the profiler instead).
+  assert.deepEqual(await listWorkloadTargets({ listProfiles: async () => [{ id: 'm', provider: 'mysql' }], getRawKeys: async () => ({ ...base, MYSQL_WORKLOAD: 'true' }) }), []);
+
+  const calls = [];
+  const subject = await serve({
+    resolveProfile: async id => profileOf({ id, engine: 'mongo', mongo: {}, policy: { level: id === 'off' ? 0 : 1, id: 'structure', production: false, writeApproval: 'kua-ui' } }),
+    createClient: profile => ({ engine: profile.engine, session: 'mongo-session' }),
+    mongo: {
+      overview: async session => { calls.push(`overview ${session}`); return { server: { engine: 'mongo', version: '8.0.4' }, databases: [{ name: 'shop' }] }; },
+      schema: async (_session, name) => { calls.push(`database ${name}`); return { schema: name, collections: [] }; },
+      health: async () => { calls.push('health'); return { operations: { available: true } }; },
+    },
+    mongoAdvisor: {
+      facts: async session => { calls.push(`advisor ${session}`); return { overview: { server: { engine: 'mongo', topology: 'standalone' } }, health: { profiler: { available: false } }, databases: [] }; },
+      evaluate: require('../lib/mongo/advisor').evaluateMongoAdvisor,
+    },
+  });
+  try {
+    const agent = { 'X-Profile-Id': 'm', 'X-KUA-Actor': 'mcp' };
+    assert.equal((await subject.request('/overview', agent)).body.server.version, '8.0.4');
+    assert.equal((await subject.request('/schemas/shop', agent)).body.schema, 'shop');
+    assert.equal((await subject.request('/health', agent)).status, 200);
+    const advisor = await subject.request('/advisor', agent);
+    assert.equal(advisor.status, 200);
+    assert.ok(advisor.body.sources.some(source => source.id === 'profiler'));
+    assert.deepEqual(calls, ['overview mongo-session', 'database shop', 'health', 'advisor mongo-session']);
+    assert.equal((await subject.request('/overview', { 'X-Profile-Id': 'off', 'X-KUA-Actor': 'mcp' })).status, 403);
+    assert.equal((await subject.request('/keys', agent)).body.code, 'unsupported_engine');
+    const query = await subject.request('/query', agent, { sql: 'SELECT 1' });
+    assert.ok([400, 403].includes(query.status), String(query.status));
+  } finally { await subject.close(); }
+});
+
 test('Redis values (#547, level 2): agents need level 2 and get masked first pages; the person reads pages from the desktop app', async () => {
   const TOKEN = 'route-test-desktop-token-0123456789abcdef';
   require('../lib/desktopGate').desktopGate.setToken(TOKEN);
