@@ -1247,11 +1247,11 @@ test('Redis and MongoDB record their workload (#603): targets without a user, sa
   } finally { await subject.close(); }
 });
 
-test('Firestore connections (#550): a GCP profile or the local emulator, level 1 structure only, SQL refused', async () => {
+test('Firestore connections (#550): a GCP profile or the local emulator, structure at level 1, documents at 2 at most, SQL refused', async () => {
   const resolve = keys => resolveMysqlProfile('f', { getRawKeys: async () => keys });
   const base = { DB_ENGINE: 'firestore', DB_GCP_PROFILE: 'gcp-1', MYSQL_AI_LEVEL: '3' };
   const profile = await resolve(base);
-  assert.deepEqual([profile.engine, profile.gcp, profile.policy.level, profile.writer], ['firestore', { profile: 'gcp-1', project: null, database: '(default)', emulator: null }, 1, null]);
+  assert.deepEqual([profile.engine, profile.gcp, profile.policy.level, profile.writer], ['firestore', { profile: 'gcp-1', project: null, database: '(default)', emulator: null }, 2, null]);
   assert.deepEqual((await resolve({ ...base, DB_GCP_PROJECT: 'shop-prod', DB_FIRESTORE_DATABASE: 'orders-eu' })).gcp, { profile: 'gcp-1', project: 'shop-prod', database: 'orders-eu', emulator: null });
   assert.equal((await resolve({ DB_ENGINE: 'firestore', DB_FIRESTORE_EMULATOR: 'localhost:8080', DB_GCP_PROJECT: 'demo-app' })).gcp.emulator, 'http://localhost:8080', 'the emulator needs no profile');
   for (const bad of [{ DB_GCP_PROFILE: '' }, { DB_GCP_PROJECT: 'Not A Project!' }, { DB_FIRESTORE_DATABASE: 'Bad_DB' }, { DB_FIRESTORE_EMULATOR: 'collector.example.com:8080' }, { DB_FIRESTORE_EMULATOR: 'localhost:8080' }, { DB_TRANSPORT: 'ssh' }]) {

@@ -227,10 +227,10 @@ jobs:
           docker run -d --name kua-it-firestore -p 127.0.0.1:38080:8080 gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators gcloud emulators firestore start --host-port=0.0.0.0:8080
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:38080/ >/dev/null && break; sleep 2; done
 
-      - name: Run the Firestore integration test
+      - name: Run the Firestore integration tests
         env:
           KUA_FIRESTORE_IT: 127.0.0.1:38080
-        run: node --test lib/firestore/reads.integration.test.js
+        run: node --test lib/firestore/reads.integration.test.js lib/firestore/documents.integration.test.js
 
       - name: Run the data viewer integration tests
         env:

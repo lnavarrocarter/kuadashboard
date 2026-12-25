@@ -451,7 +451,7 @@
               <small class="text-dim">{{ t('databases.mongo.maskFieldsHint') }}</small>
             </label>
             <!-- SQLite level 2 (#549): column names to mask besides the built-in ones. -->
-            <label v-if="isSqlite || isDynamo" class="field-label">
+            <label v-if="isSqlite || isDynamo || isFirestore" class="field-label">
               <span class="db-label">{{ t('mysql.form.maskColumns') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
               <input v-model="form.maskColumns" class="ctrl-input" placeholder="salary, diagnosis" data-test="db-mask-columns" />
               <small class="text-dim">{{ t('mysql.form.maskColumnsHint') }}</small>
@@ -633,9 +633,9 @@ const isSqlite = computed(() => form.engine === 'sqlite')
 // MongoDB (#548) and SQLite (#549) connections take agents to level 1 for now: reading values and changes come later.
 const isDynamo = computed(() => form.engine === 'dynamodb')
 // SQLite rows (#549) and DynamoDB items (#550) at level 2 for now; MongoDB (#548) takes level 3.
-// Firestore (#550) at level 1 for now: documents and writes come later.
+// Firestore (#550) up to level 2 for now: approved writes come later.
 const isFirestore = computed(() => form.engine === 'firestore')
-const maxLevel = computed(() => (isFirestore.value ? '1' : ''))
+const maxLevel = computed(() => (isFirestore.value ? '2' : ''))
 // A SQLite file and the DynamoDB API take no tunnel: their dialog has the main and agents tabs only.
 const noTransport = computed(() => isSqlite.value || isDynamo.value || isFirestore.value)
 const visibleTabs = computed(() => (noTransport.value ? TABS.filter(tab => !TRANSPORT_TABS.has(tab.id)) : TABS))
@@ -812,7 +812,7 @@ function onStringToggle() {
 /** The keys of a SQLite file, a DynamoDB or a Firestore connection: no server, user or tunnel settings. */
 function serverlessKeys() {
   const common = { MYSQL_ENVIRONMENT: form.environment, MYSQL_AI_LEVEL: form.level, DB_TRANSPORT: 'direct' }
-  if (isFirestore.value) return { DB_ENGINE: 'firestore', DB_GCP_PROFILE: form.gcpProfile, DB_GCP_PROJECT: form.gcpProject.trim(), DB_FIRESTORE_DATABASE: form.firestoreDatabase.trim(), DB_FIRESTORE_EMULATOR: form.firestoreEmulator.trim(), ...common }
+  if (isFirestore.value) return { DB_ENGINE: 'firestore', DB_GCP_PROFILE: form.gcpProfile, DB_GCP_PROJECT: form.gcpProject.trim(), DB_FIRESTORE_DATABASE: form.firestoreDatabase.trim(), DB_FIRESTORE_EMULATOR: form.firestoreEmulator.trim(), MYSQL_MASK_COLUMNS: form.maskColumns.trim(), ...common }
   if (isSqlite.value) return { DB_ENGINE: 'sqlite', DB_SQLITE_PATH: form.sqlitePath.trim(), DB_SQLITE_WRITES: form.sqliteWrites ? 'true' : 'false', MYSQL_MASK_COLUMNS: form.maskColumns.trim(), ...common }
   return { DB_ENGINE: 'dynamodb', DB_AWS_PROFILE: form.awsProfile, DB_AWS_REGION: form.awsRegion.trim(), DB_DYNAMODB_ENDPOINT: form.dynamoEndpoint.trim(), DB_DYNAMODB_WRITE_PROFILE: form.dynamoWriteProfile, MYSQL_MASK_COLUMNS: form.maskColumns.trim(), ...common }
 }

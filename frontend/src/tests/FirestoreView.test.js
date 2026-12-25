@@ -38,7 +38,7 @@ function respond(handler) {
 describe('Firestore databases (#550)', () => {
   beforeEach(() => { setActivePinia(createPinia()); settings.lang = 'en' })
 
-  it('the overview shows the settings, counts and the cost of the read, and offers agents level 1 only', async () => {
+  it('the overview shows the settings, counts and the cost of the read, and offers agents up to level 2', async () => {
     respond(url => (url.includes('/overview') ? [200, OVERVIEW] : [200, {}]))
     const wrapper = mount(FirestoreView, { props: { profileId: 'f1', activeService: 'overview' } })
     await flushPromises()
@@ -46,8 +46,8 @@ describe('Firestore databases (#550)', () => {
     expect(wrapper.get('[data-test="firestore-card-collections"]').text()).toContain('2')
     expect(wrapper.get('[data-test="firestore-card-pitr"]').classes()).toContain('warn')
     expect(wrapper.get('[data-test="firestore-cost"]').text()).toContain('1 billed document reads ($0.0000003)')
-    expect(wrapper.get('[data-test="firestore-level-1"] input').attributes('disabled')).toBeUndefined()
-    expect(wrapper.get('[data-test="firestore-level-2"] input').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-test="firestore-level-2"] input').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('[data-test="firestore-level-3"] input').attributes('disabled')).toBeDefined()
   })
 
   it('the collections list their indexes and TTL, and one opens its composite indexes without another call', async () => {
@@ -70,7 +70,7 @@ describe('Firestore databases (#550)', () => {
     expect(wrapper.find('[data-test="firestore-admin-unavailable"]').exists()).toBe(true)
   })
 
-  it('the dialog takes a GCP profile or the emulator, no tunnel or user, and agents up to level 1', async () => {
+  it('the dialog takes a GCP profile or the emulator, no tunnel or user, masked fields, and agents up to level 2', async () => {
     const store = useEnvStore()
     store.profiles = [{ id: 'gcp-1', name: 'Shop GCP', provider: 'gcp' }]
     const calls = respond(url => (url.includes('/gcloud-configs') ? [200, [{ name: 'dev' }]] : url === '/api/cloud/mysql/test' ? [200, { ok: true, version: 'Firestore', engine: 'firestore', grants: [] }] : [200, {}]))
@@ -87,11 +87,12 @@ describe('Firestore databases (#550)', () => {
     expect(wrapper.get('[data-test="db-test"]').attributes('disabled')).toBeDefined()
     await wrapper.get('[data-test="db-firestore-project"]').setValue('demo-app')
     await wrapper.get('[data-test="db-tab-agents"]').trigger('click')
-    expect(wrapper.findAll('[data-test="db-level"] option').map(option => option.attributes('disabled') !== undefined)).toEqual([false, false, true, true])
+    expect(wrapper.findAll('[data-test="db-level"] option').map(option => option.attributes('disabled') !== undefined)).toEqual([false, false, false, true])
     expect(wrapper.find('[data-test="db-firestore-levels"]').exists()).toBe(true)
+    await wrapper.get('[data-test="db-mask-columns"]').setValue('nickname')
     await wrapper.get('[data-test="db-test"]').trigger('click')
     await flushPromises()
-    expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys).toMatchObject({ DB_ENGINE: 'firestore', DB_GCP_PROJECT: 'demo-app', DB_FIRESTORE_EMULATOR: 'localhost:8080' })
+    expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys).toMatchObject({ DB_ENGINE: 'firestore', DB_GCP_PROJECT: 'demo-app', DB_FIRESTORE_EMULATOR: 'localhost:8080', MYSQL_MASK_COLUMNS: 'nickname' })
     wrapper.unmount()
   })
 })
