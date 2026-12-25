@@ -417,7 +417,7 @@
               <small class="text-dim">{{ t('databases.mongo.maskFieldsHint') }}</small>
             </label>
             <!-- SQLite level 2 (#549): column names to mask besides the built-in ones. -->
-            <label v-if="isSqlite" class="field-label">
+            <label v-if="isSqlite || isDynamo" class="field-label">
               <span class="db-label">{{ t('mysql.form.maskColumns') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
               <input v-model="form.maskColumns" class="ctrl-input" placeholder="salary, diagnosis" data-test="db-mask-columns" />
               <small class="text-dim">{{ t('mysql.form.maskColumnsHint') }}</small>
@@ -586,8 +586,8 @@ const isSrv = computed(() => isMongo.value && form.mongoMode === 'srv')
 const isSqlite = computed(() => form.engine === 'sqlite')
 // MongoDB (#548) and SQLite (#549) connections take agents to level 1 for now: reading values and changes come later.
 const isDynamo = computed(() => form.engine === 'dynamodb')
-// MongoDB documents (#548) and SQLite rows (#549) at level 2; DynamoDB stays at level 1 for now.
-const maxLevel = computed(() => (isMongo.value || isSqlite.value ? '2' : isDynamo.value ? '1' : ''))
+// MongoDB documents (#548), SQLite rows (#549) and DynamoDB items (#550) at level 2 for now.
+const maxLevel = computed(() => (isMongo.value || isSqlite.value || isDynamo.value ? '2' : ''))
 // A SQLite file and the DynamoDB API take no tunnel: their dialog has the main and agents tabs only.
 const noTransport = computed(() => isSqlite.value || isDynamo.value)
 const visibleTabs = computed(() => (noTransport.value ? TABS.filter(tab => !TRANSPORT_TABS.has(tab.id)) : TABS))
@@ -765,7 +765,7 @@ function onStringToggle() {
 function serverlessKeys() {
   const common = { MYSQL_ENVIRONMENT: form.environment, MYSQL_AI_LEVEL: form.level, DB_TRANSPORT: 'direct' }
   if (isSqlite.value) return { DB_ENGINE: 'sqlite', DB_SQLITE_PATH: form.sqlitePath.trim(), MYSQL_MASK_COLUMNS: form.maskColumns.trim(), ...common }
-  return { DB_ENGINE: 'dynamodb', DB_AWS_PROFILE: form.awsProfile, DB_AWS_REGION: form.awsRegion.trim(), DB_DYNAMODB_ENDPOINT: form.dynamoEndpoint.trim(), ...common }
+  return { DB_ENGINE: 'dynamodb', DB_AWS_PROFILE: form.awsProfile, DB_AWS_REGION: form.awsRegion.trim(), DB_DYNAMODB_ENDPOINT: form.dynamoEndpoint.trim(), MYSQL_MASK_COLUMNS: form.maskColumns.trim(), ...common }
 }
 
 /** The profile keys of the form; on edit, only what changed, and never a blank password. */

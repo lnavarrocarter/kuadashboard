@@ -91,7 +91,10 @@ describe('DynamoDB tables (#550)', () => {
     await wrapper.get('[data-test="db-tab-agents"]').trigger('click')
     expect(wrapper.find('[data-test="db-dynamo-levels"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="db-write-user"]').exists()).toBe(false)
-    expect(wrapper.findAll('[data-test="db-level"] option').map(option => option.attributes('disabled') !== undefined)).toEqual([false, false, true, true])
+    // Level 2 reads items, billed by AWS (#550); level 3 is not offered yet.
+    expect(wrapper.findAll('[data-test="db-level"] option').map(option => option.attributes('disabled') !== undefined)).toEqual([false, false, false, true])
+    expect(wrapper.get('[data-test="db-dynamo-levels"]').text()).toMatch(/billed/i)
+    expect(wrapper.find('[data-test="db-mask-columns"]').exists()).toBe(true)
     await wrapper.get('[data-test="db-test"]').trigger('click')
     await flushPromises()
     expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys).toEqual({ DB_ENGINE: 'dynamodb', DB_AWS_PROFILE: 'aws-1', DB_AWS_REGION: 'eu-west-1', MYSQL_ENVIRONMENT: 'development', MYSQL_AI_LEVEL: '0' })
