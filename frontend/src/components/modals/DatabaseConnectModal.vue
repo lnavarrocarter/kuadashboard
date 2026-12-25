@@ -427,6 +427,15 @@
               <input v-model="form.maskColumns" class="ctrl-input" placeholder="salary, diagnosis" data-test="db-mask-columns" />
               <small class="text-dim">{{ t('mysql.form.maskColumnsHint') }}</small>
             </label>
+            <!-- DynamoDB level 3 (#550): approved item changes run with this AWS profile. -->
+            <label v-if="isDynamo" class="field-label">
+              <span class="db-label">{{ t('databases.dynamo.writeProfile') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+              <select v-model="form.dynamoWriteProfile" class="ctrl-select" data-test="db-dynamo-write-profile">
+                <option value="">{{ t('databases.dynamo.noWriteProfile') }}</option>
+                <option v-for="option in awsProfiles" :key="option.id" :value="option.id">{{ option.label }}</option>
+              </select>
+              <small class="text-dim">{{ t('databases.dynamo.writeProfileHint') }}</small>
+            </label>
             <!-- MongoDB (#548) takes a write user for level 3, like Redis; its mask field is above. -->
             <template v-if="!isSqlite && !isDynamo">
             <label v-if="!isMongo" class="field-label">
@@ -556,7 +565,7 @@ const blank = () => ({
   // SQLite (#549): the file's absolute path on this computer, and whether the person may change it.
   sqlitePath: '', sqliteWrites: false,
   // DynamoDB (#550): an AWS profile id (or local:<name>), a region and an optional endpoint.
-  awsProfile: '', awsRegion: '', dynamoEndpoint: '',
+  awsProfile: '', awsRegion: '', dynamoEndpoint: '', dynamoWriteProfile: '',
   // IAM sign-in to RDS and Aurora (#551): password or aws-iam, signed with awsProfile.
   auth: 'password',
   ssmTarget: '',
@@ -593,7 +602,7 @@ const isSqlite = computed(() => form.engine === 'sqlite')
 // MongoDB (#548) and SQLite (#549) connections take agents to level 1 for now: reading values and changes come later.
 const isDynamo = computed(() => form.engine === 'dynamodb')
 // SQLite rows (#549) and DynamoDB items (#550) at level 2 for now; MongoDB (#548) takes level 3.
-const maxLevel = computed(() => (isDynamo.value ? '2' : ''))
+const maxLevel = computed(() => '')
 // A SQLite file and the DynamoDB API take no tunnel: their dialog has the main and agents tabs only.
 const noTransport = computed(() => isSqlite.value || isDynamo.value)
 const visibleTabs = computed(() => (noTransport.value ? TABS.filter(tab => !TRANSPORT_TABS.has(tab.id)) : TABS))
@@ -771,7 +780,7 @@ function onStringToggle() {
 function serverlessKeys() {
   const common = { MYSQL_ENVIRONMENT: form.environment, MYSQL_AI_LEVEL: form.level, DB_TRANSPORT: 'direct' }
   if (isSqlite.value) return { DB_ENGINE: 'sqlite', DB_SQLITE_PATH: form.sqlitePath.trim(), DB_SQLITE_WRITES: form.sqliteWrites ? 'true' : 'false', MYSQL_MASK_COLUMNS: form.maskColumns.trim(), ...common }
-  return { DB_ENGINE: 'dynamodb', DB_AWS_PROFILE: form.awsProfile, DB_AWS_REGION: form.awsRegion.trim(), DB_DYNAMODB_ENDPOINT: form.dynamoEndpoint.trim(), MYSQL_MASK_COLUMNS: form.maskColumns.trim(), ...common }
+  return { DB_ENGINE: 'dynamodb', DB_AWS_PROFILE: form.awsProfile, DB_AWS_REGION: form.awsRegion.trim(), DB_DYNAMODB_ENDPOINT: form.dynamoEndpoint.trim(), DB_DYNAMODB_WRITE_PROFILE: form.dynamoWriteProfile, MYSQL_MASK_COLUMNS: form.maskColumns.trim(), ...common }
 }
 
 /** The profile keys of the form; on edit, only what changed, and never a blank password. */
@@ -923,7 +932,7 @@ async function load() {
       mongoHosts: settings.DB_MONGO_HOSTS || '', replicaSet: settings.DB_MONGO_REPLICA_SET || '', authSource: settings.DB_MONGO_AUTH_SOURCE || '',
       sqlitePath: settings.DB_SQLITE_PATH || '',
       sqliteWrites: ['1', 'true', 'yes', 'on'].includes(String(settings.DB_SQLITE_WRITES || '').toLowerCase()),
-      awsProfile: settings.DB_AWS_PROFILE || '', awsRegion: settings.DB_AWS_REGION || '', dynamoEndpoint: settings.DB_DYNAMODB_ENDPOINT || '',
+      awsProfile: settings.DB_AWS_PROFILE || '', awsRegion: settings.DB_AWS_REGION || '', dynamoEndpoint: settings.DB_DYNAMODB_ENDPOINT || '', dynamoWriteProfile: settings.DB_DYNAMODB_WRITE_PROFILE || '',
       auth: ['aws-iam', 'gcp-iam'].includes(settings.DB_AUTH) ? settings.DB_AUTH : 'password',
       gcpProfile: settings.DB_GCP_PROFILE || '',
       cloudsqlInstance: settings.DB_CLOUDSQL_INSTANCE || '', cloudsqlPrivateIp: settings.DB_CLOUDSQL_PRIVATE_IP === 'true',

@@ -219,7 +219,7 @@ jobs:
             node -e "fetch(process.env.KUA_DYNAMO_IT).then(() => process.exit(0), () => process.exit(1))" && break
             sleep 2
           done
-          node --test lib/dynamodb/reads.integration.test.js
+          node --test lib/dynamodb/reads.integration.test.js lib/dynamodb/changes.integration.test.js
 
       - name: Run the data viewer integration tests
         env:

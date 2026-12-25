@@ -37,7 +37,7 @@ function respond(handler) {
 describe('DynamoDB tables (#550)', () => {
   beforeEach(() => { setActivePinia(createPinia()); settings.lang = 'en' })
 
-  it('the overview counts tables and those without PITR, holds agents at level 1 and shows the IAM policy of free calls', async () => {
+  it('the overview counts tables and those without PITR, offers agents every level and shows the IAM policy of free calls', async () => {
     respond(url => (url.includes('/overview') ? [200, OVERVIEW] : [200, {}]))
     const wrapper = mount(DynamoView, { props: { profileId: 'd1', activeService: 'overview' } })
     await flushPromises()
@@ -46,7 +46,8 @@ describe('DynamoDB tables (#550)', () => {
     expect(wrapper.get('[data-test="dynamo-card-ondemand"]').text()).toContain('1 provisioned')
     expect(wrapper.get('[data-test="dynamo-card-pitr"]').classes()).toContain('warn')
     expect(wrapper.get('[data-test="dynamo-card-pitr"]').text()).toContain('1')
-    expect(wrapper.findAll('[data-test^="dynamo-level-"] input').map(input => input.attributes('disabled') !== undefined)).toEqual([false, false, true, true])
+    // Every level (#550): items at 2, approved changes at 3.
+    expect(wrapper.findAll('[data-test^="dynamo-level-"] input').map(input => input.attributes('disabled') !== undefined)).toEqual([false, false, false, false])
     const iam = JSON.parse(wrapper.get('[data-test="dynamo-iam"]').text())
     expect(iam.Statement[0].Action.every(action => /^dynamodb:(List|Describe)/.test(action))).toBe(true)
   })
@@ -73,7 +74,7 @@ describe('DynamoDB tables (#550)', () => {
     expect(wrapper.get('[data-test="dynamo-limits"]').text()).toContain('5 provisioned now')
   })
 
-  it('the dialog picks an AWS profile KUA has, takes no tunnel or user, and keeps agents at level 1', async () => {
+  it('the dialog picks an AWS profile KUA has, takes no tunnel or user, and a write profile for level 3', async () => {
     const calls = respond(url => (url === '/api/cloud/aws/local-profiles' ? [200, [{ name: 'dev' }]] : url === '/api/cloud/mysql/test' ? [200, { ok: true, version: 'DynamoDB', engine: 'dynamodb', latencyMs: 30, grants: ['region eu-west-1', 'AWS', 'ListTables, DescribeTable (no cost)'] }] : [200, {}]))
     useEnvStore().profiles = [{ id: 'aws-1', name: 'Prod account', provider: 'aws' }, { id: 'g1', name: 'GCP', provider: 'gcp' }]
     const wrapper = mount(DatabaseConnectModal, { props: { show: true }, attachTo: document.body, global: { stubs: { Teleport: true } } })
@@ -91,13 +92,18 @@ describe('DynamoDB tables (#550)', () => {
     await wrapper.get('[data-test="db-tab-agents"]').trigger('click')
     expect(wrapper.find('[data-test="db-dynamo-levels"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="db-write-user"]').exists()).toBe(false)
-    // Level 2 reads items, billed by AWS (#550); level 3 is not offered yet.
-    expect(wrapper.findAll('[data-test="db-level"] option').map(option => option.attributes('disabled') !== undefined)).toEqual([false, false, false, true])
+    // Level 2 reads items and level 3 requests changes, billed by AWS (#550).
+    expect(wrapper.findAll('[data-test="db-level"] option').map(option => option.attributes('disabled') !== undefined)).toEqual([false, false, false, false])
     expect(wrapper.get('[data-test="db-dynamo-levels"]').text()).toMatch(/billed/i)
     expect(wrapper.find('[data-test="db-mask-columns"]').exists()).toBe(true)
     await wrapper.get('[data-test="db-test"]').trigger('click')
     await flushPromises()
     expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys).toEqual({ DB_ENGINE: 'dynamodb', DB_AWS_PROFILE: 'aws-1', DB_AWS_REGION: 'eu-west-1', MYSQL_ENVIRONMENT: 'development', MYSQL_AI_LEVEL: '0' })
+    // Level 3 runs with a write profile the person picks from the same AWS profiles.
+    await wrapper.get('[data-test="db-dynamo-write-profile"]').setValue('aws-1')
+    await wrapper.get('[data-test="db-test"]').trigger('click')
+    await flushPromises()
+    expect(calls.filter(call => call.url === '/api/cloud/mysql/test').at(-1).body.keys.DB_DYNAMODB_WRITE_PROFILE).toBe('aws-1')
     expect(wrapper.text()).toContain('ListTables, DescribeTable (no cost)')
     wrapper.unmount()
   })
