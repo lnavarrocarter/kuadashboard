@@ -1246,3 +1246,44 @@ test('Redis and MongoDB record their workload (#603): targets without a user, sa
     for (const id of ['s', 'd']) assert.equal((await subject.request('/workload/sample', { 'X-Profile-Id': id }, {})).body.code, 'unsupported_engine', id);
   } finally { await subject.close(); }
 });
+
+test('Firestore connections (#550): a GCP profile or the local emulator, level 1 structure only, SQL refused', async () => {
+  const resolve = keys => resolveMysqlProfile('f', { getRawKeys: async () => keys });
+  const base = { DB_ENGINE: 'firestore', DB_GCP_PROFILE: 'gcp-1', MYSQL_AI_LEVEL: '3' };
+  const profile = await resolve(base);
+  assert.deepEqual([profile.engine, profile.gcp, profile.policy.level, profile.writer], ['firestore', { profile: 'gcp-1', project: null, database: '(default)', emulator: null }, 1, null]);
+  assert.deepEqual((await resolve({ ...base, DB_GCP_PROJECT: 'shop-prod', DB_FIRESTORE_DATABASE: 'orders-eu' })).gcp, { profile: 'gcp-1', project: 'shop-prod', database: 'orders-eu', emulator: null });
+  assert.equal((await resolve({ DB_ENGINE: 'firestore', DB_FIRESTORE_EMULATOR: 'localhost:8080', DB_GCP_PROJECT: 'demo-app' })).gcp.emulator, 'http://localhost:8080', 'the emulator needs no profile');
+  for (const bad of [{ DB_GCP_PROFILE: '' }, { DB_GCP_PROJECT: 'Not A Project!' }, { DB_FIRESTORE_DATABASE: 'Bad_DB' }, { DB_FIRESTORE_EMULATOR: 'collector.example.com:8080' }, { DB_FIRESTORE_EMULATOR: 'localhost:8080' }, { DB_TRANSPORT: 'ssh' }]) {
+    await assert.rejects(resolve({ ...base, ...bad, ...(bad.DB_FIRESTORE_EMULATOR === 'localhost:8080' ? { DB_GCP_PROFILE: '' } : {}) }), { kind: 'invalid_profile' }, JSON.stringify(bad));
+  }
+  assert.deepEqual(await listWorkloadTargets({ listProfiles: async () => [{ id: 'f', provider: 'mysql' }], getRawKeys: async () => ({ ...base, MYSQL_WORKLOAD: 'true' }) }), []);
+
+  const calls = [];
+  const subject = await serve({
+    resolveProfile: async id => profileOf({ id, engine: 'firestore', gcp: { profile: 'gcp-1' }, policy: { level: id === 'off' ? 0 : 1, id: 'structure', production: false, writeApproval: 'kua-ui' } }),
+    createClient: profile => ({ engine: profile.engine, session: 'firestore-session' }),
+    firestore: {
+      overview: async session => { calls.push(`overview ${session}`); return { server: { engine: 'firestore', project: 'shop-prod' }, collections: { available: true, items: [{ name: 'orders' }] }, cost: { reads: 1, usd: 3e-7 } }; },
+      schema: async (_session, name) => { calls.push(`collection ${name}`); return { schema: name, collection: { name } }; },
+      health: async () => { calls.push('health'); return { database: { available: true } }; },
+    },
+    firestoreAdvisor: {
+      facts: async session => { calls.push(`advisor ${session}`); return { overview: { server: { project: 'shop-prod', database: '(default)' }, database: { available: true, id: '(default)', pitr: true, deleteProtection: true }, indexes: { available: true, items: [] }, ttl: { available: true, items: [] } } }; },
+      evaluate: require('../lib/firestore/advisor').evaluateFirestoreAdvisor,
+    },
+  });
+  try {
+    const agent = { 'X-Profile-Id': 'f', 'X-KUA-Actor': 'mcp' };
+    const overview = (await subject.request('/overview', agent)).body;
+    assert.deepEqual([overview.collections.items[0].name, overview.cost.reads], ['orders', 1]);
+    assert.equal((await subject.request('/schemas/orders', agent)).body.collection.name, 'orders');
+    assert.equal((await subject.request('/health', agent)).status, 200);
+    const advisor = (await subject.request('/advisor', agent)).body;
+    assert.deepEqual([advisor.findings, advisor.sources.map(source => source.id)], [[], ['usage']]);
+    assert.deepEqual(calls, ['overview firestore-session', 'collection orders', 'health', 'advisor firestore-session']);
+    assert.equal((await subject.request('/overview', { 'X-Profile-Id': 'off', 'X-KUA-Actor': 'mcp' })).status, 403);
+    const refused = await subject.request('/query', agent, { sql: 'SELECT 1' });
+    assert.ok([400, 403].includes(refused.status));
+  } finally { await subject.close(); }
+});

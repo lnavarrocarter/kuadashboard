@@ -40,6 +40,8 @@ export const isMongoEngine = engine => engine === 'mongo'
 export const isSqliteEngine = engine => engine === 'sqlite'
 // DynamoDB tables of an AWS profile (#550): tables and indexes, no SQL.
 export const isDynamoEngine = engine => engine === 'dynamodb'
+// Firestore databases of a GCP profile (#550): collections and indexes, no SQL.
+export const isFirestoreEngine = engine => engine === 'firestore'
 
 /**
  * The database connections linked to a KUApps resource (#551): those imported from its ARN (RDS

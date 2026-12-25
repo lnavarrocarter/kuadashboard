@@ -80,6 +80,34 @@
             </label>
             <small class="text-dim" data-test="db-dynamo-cost">{{ t('databases.dynamo.freeCalls') }}</small>
           </template>
+          <!-- Firestore (#550): a GCP profile KUA already has, the project and database, or the local emulator. -->
+          <template v-else-if="activeTab === 'main' && isFirestore">
+            <div class="db-row">
+              <label class="field-label db-grow">
+                <span class="db-label">{{ t('databases.firestore.gcpProfile') }} <span v-if="!form.firestoreEmulator.trim()" class="db-required">*</span></span>
+                <select v-model="form.gcpProfile" class="ctrl-select" data-test="db-firestore-profile">
+                  <option value="">{{ t(form.firestoreEmulator.trim() ? 'databases.firestore.noProfile' : 'databases.dynamo.chooseProfile') }}</option>
+                  <option v-for="option in gcpProfiles" :key="option.id" :value="option.id">{{ option.label }}</option>
+                </select>
+              </label>
+              <label class="field-label db-grow">
+                <span class="db-label">{{ t('databases.firestore.project') }} <small class="text-dim">{{ t(form.firestoreEmulator.trim() ? 'databases.firestore.required' : 'databases.connect.optional') }}</small></span>
+                <input v-model="form.gcpProject" class="ctrl-input" placeholder="my-project" autocomplete="off" data-test="db-firestore-project" />
+              </label>
+              <label class="field-label db-grow">
+                <span class="db-label">{{ t('databases.firestore.database') }}</span>
+                <input v-model="form.firestoreDatabase" class="ctrl-input code-input" placeholder="(default)" autocomplete="off" data-test="db-firestore-database" />
+              </label>
+            </div>
+            <small v-if="!gcpProfiles.length" class="text-dim" data-test="db-gcp-none">{{ t('databases.import.noGcpProfiles') }}</small>
+            <small v-else class="text-dim">{{ t('databases.firestore.profileHint') }}</small>
+            <label class="field-label">
+              <span class="db-label">{{ t('databases.firestore.emulatorHost') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+              <input v-model="form.firestoreEmulator" class="ctrl-input code-input" placeholder="localhost:8080" autocomplete="off" data-test="db-firestore-emulator" />
+              <small class="text-dim">{{ t('databases.firestore.emulatorHint') }}</small>
+            </label>
+            <small class="text-dim" data-test="db-firestore-cost">{{ t('databases.firestore.costHint') }}</small>
+          </template>
           <template v-else-if="activeTab === 'main'">
             <label class="db-switch">
               <input type="checkbox" v-model="useString" data-test="db-use-string" @change="onStringToggle" />
@@ -409,8 +437,9 @@
             <small v-if="isMongo" class="text-dim" data-test="db-mongo-levels">{{ t('databases.mongo.levelsHint') }}</small>
             <small v-if="isSqlite" class="text-dim" data-test="db-sqlite-levels">{{ t('databases.sqlite.levelsHint') }}</small>
             <small v-if="isDynamo" class="text-dim" data-test="db-dynamo-levels">{{ t('databases.dynamo.levelsHint') }}</small>
+            <small v-if="isFirestore" class="text-dim" data-test="db-firestore-levels">{{ t('databases.firestore.levelsHint') }}</small>
             <!-- Schemas and DDL are for SQL engines. Redis (#547) masks key and field names and takes a write user for level 3. -->
-            <label v-if="!isRedis && !isSqlite && !isDynamo" class="field-label">
+            <label v-if="!isRedis && !isSqlite && !isDynamo && !isFirestore" class="field-label">
               <span class="db-label">{{ t(isMongo ? 'databases.mongo.agentDatabases' : 'mysql.form.agentSchemas') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
               <input v-model="form.agentSchemas" class="ctrl-input" placeholder="shop, crm" data-test="db-agent-schemas" />
               <small class="text-dim">{{ t(isMongo ? 'databases.mongo.agentDatabasesHint' : 'mysql.form.agentSchemasHint') }}</small>
@@ -437,7 +466,7 @@
               <small class="text-dim">{{ t('databases.dynamo.writeProfileHint') }}</small>
             </label>
             <!-- MongoDB (#548) takes a write user for level 3, like Redis; its mask field is above. -->
-            <template v-if="!isSqlite && !isDynamo">
+            <template v-if="!isSqlite && !isDynamo && !isFirestore">
             <label v-if="!isMongo" class="field-label">
               <span class="db-label">{{ t(isRedis ? 'databases.redis.maskNames' : 'mysql.form.maskColumns') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
               <input v-model="form.maskColumns" class="ctrl-input" :placeholder="isRedis ? 'nickname, iban' : 'salary, diagnosis'" data-test="db-mask-columns" />
@@ -470,7 +499,7 @@
               <span>{{ result.performanceSchema === false ? t('databases.connect.psOff') : result.performanceSchema ? t('databases.connect.psOn') : '' }}</span>
               <span v-if="result.writer" :class="result.writer.ok ? '' : 'text-red'">{{ result.writer.ok ? t('databases.connect.writerOk') : t('databases.connect.writerBad', { error: result.writer.error }) }}</span>
               <details v-if="result.grants?.length">
-                <summary>{{ t(isSqlite ? 'databases.sqlite.access' : isDynamo ? 'databases.dynamo.access' : 'databases.connect.grants', { n: result.grants.length }) }}</summary>
+                <summary>{{ t(isSqlite ? 'databases.sqlite.access' : isDynamo || isFirestore ? 'databases.dynamo.access' : 'databases.connect.grants', { n: result.grants.length }) }}</summary>
                 <pre class="db-grants">{{ result.grants.join('\n') }}</pre>
               </details>
             </template>
@@ -530,7 +559,7 @@ const ENGINES = [
   { id: 'mongo', label: 'MongoDB', icon: 'leaf', ready: true, port: 27017 },
   { id: 'sqlite', label: 'SQLite', icon: 'file', ready: true },
   { id: 'dynamodb', label: 'DynamoDB', icon: 'table', ready: true },
-  { id: 'firestore', label: 'Firestore', icon: 'flame', ready: false, issue: 550 },
+  { id: 'firestore', label: 'Firestore', icon: 'flame', ready: true },
 ]
 const MYSQL_FAMILY = new Set(['mysql', 'mariadb'])
 // Plans (#558): Free keeps agents at level 1; 2 and 3 show as Pro. A level already saved stays selectable.
@@ -566,6 +595,8 @@ const blank = () => ({
   sqlitePath: '', sqliteWrites: false,
   // DynamoDB (#550): an AWS profile id (or local:<name>), a region and an optional endpoint.
   awsProfile: '', awsRegion: '', dynamoEndpoint: '', dynamoWriteProfile: '',
+  // Firestore (#550): with gcpProfile, an optional project and database, or the local emulator.
+  gcpProject: '', firestoreDatabase: '', firestoreEmulator: '',
   // IAM sign-in to RDS and Aurora (#551): password or aws-iam, signed with awsProfile.
   auth: 'password',
   ssmTarget: '',
@@ -602,9 +633,11 @@ const isSqlite = computed(() => form.engine === 'sqlite')
 // MongoDB (#548) and SQLite (#549) connections take agents to level 1 for now: reading values and changes come later.
 const isDynamo = computed(() => form.engine === 'dynamodb')
 // SQLite rows (#549) and DynamoDB items (#550) at level 2 for now; MongoDB (#548) takes level 3.
-const maxLevel = computed(() => '')
+// Firestore (#550) at level 1 for now: documents and writes come later.
+const isFirestore = computed(() => form.engine === 'firestore')
+const maxLevel = computed(() => (isFirestore.value ? '1' : ''))
 // A SQLite file and the DynamoDB API take no tunnel: their dialog has the main and agents tabs only.
-const noTransport = computed(() => isSqlite.value || isDynamo.value)
+const noTransport = computed(() => isSqlite.value || isDynamo.value || isFirestore.value)
 const visibleTabs = computed(() => (noTransport.value ? TABS.filter(tab => !TRANSPORT_TABS.has(tab.id)) : TABS))
 // The AWS profiles KUA has: stored ones, and those of ~/.aws when the AWS plugin can list them.
 const localAwsProfiles = ref([])
@@ -747,7 +780,7 @@ async function browseFile() {
   if (chosen) form.sqlitePath = chosen
 }
 // A Redis server may have no user: the default one (#547); a MongoDB server may run without authentication (#548).
-const canTest = computed(() => (isSqlite.value ? Boolean(form.sqlitePath.trim()) : isDynamo.value ? Boolean(form.awsProfile) : Boolean((form.host.trim() || form.socket.trim() || viaProxy.value) && (form.user.trim() || isRedis.value || isMongo.value) && (!isSentinel.value || form.redisMaster.trim()) && (!isAwsIam.value || Boolean(form.awsProfile)) && (!isGcpIam.value || Boolean(form.gcpProfile)) && (form.transport !== 'ssm' || Boolean(form.awsProfile && form.ssmTarget.trim())) && (!viaProxy.value || Boolean(form.gcpProfile && form.cloudsqlInstance.trim())) && !stringError.value)))
+const canTest = computed(() => (isSqlite.value ? Boolean(form.sqlitePath.trim()) : isDynamo.value ? Boolean(form.awsProfile) : isFirestore.value ? Boolean(form.firestoreEmulator.trim() ? form.gcpProject.trim() : form.gcpProfile) : Boolean((form.host.trim() || form.socket.trim() || viaProxy.value) && (form.user.trim() || isRedis.value || isMongo.value) && (!isSentinel.value || form.redisMaster.trim()) && (!isAwsIam.value || Boolean(form.awsProfile)) && (!isGcpIam.value || Boolean(form.gcpProfile)) && (form.transport !== 'ssm' || Boolean(form.awsProfile && form.ssmTarget.trim())) && (!viaProxy.value || Boolean(form.gcpProfile && form.cloudsqlInstance.trim())) && !stringError.value)))
 const canSave = computed(() => Boolean(form.name.trim() && canTest.value))
 
 function chooseEngine(id) {
@@ -776,9 +809,10 @@ function onStringToggle() {
   if (useString.value) connectionString.value = form.host || form.socket ? buildConnectionString(form) : ''
 }
 
-/** The keys of a SQLite file or a DynamoDB connection: no server, user or tunnel settings. */
+/** The keys of a SQLite file, a DynamoDB or a Firestore connection: no server, user or tunnel settings. */
 function serverlessKeys() {
   const common = { MYSQL_ENVIRONMENT: form.environment, MYSQL_AI_LEVEL: form.level, DB_TRANSPORT: 'direct' }
+  if (isFirestore.value) return { DB_ENGINE: 'firestore', DB_GCP_PROFILE: form.gcpProfile, DB_GCP_PROJECT: form.gcpProject.trim(), DB_FIRESTORE_DATABASE: form.firestoreDatabase.trim(), DB_FIRESTORE_EMULATOR: form.firestoreEmulator.trim(), ...common }
   if (isSqlite.value) return { DB_ENGINE: 'sqlite', DB_SQLITE_PATH: form.sqlitePath.trim(), DB_SQLITE_WRITES: form.sqliteWrites ? 'true' : 'false', MYSQL_MASK_COLUMNS: form.maskColumns.trim(), ...common }
   return { DB_ENGINE: 'dynamodb', DB_AWS_PROFILE: form.awsProfile, DB_AWS_REGION: form.awsRegion.trim(), DB_DYNAMODB_ENDPOINT: form.dynamoEndpoint.trim(), DB_DYNAMODB_WRITE_PROFILE: form.dynamoWriteProfile, MYSQL_MASK_COLUMNS: form.maskColumns.trim(), ...common }
 }
@@ -935,6 +969,7 @@ async function load() {
       awsProfile: settings.DB_AWS_PROFILE || '', awsRegion: settings.DB_AWS_REGION || '', dynamoEndpoint: settings.DB_DYNAMODB_ENDPOINT || '', dynamoWriteProfile: settings.DB_DYNAMODB_WRITE_PROFILE || '',
       auth: ['aws-iam', 'gcp-iam'].includes(settings.DB_AUTH) ? settings.DB_AUTH : 'password',
       gcpProfile: settings.DB_GCP_PROFILE || '',
+      gcpProject: settings.DB_GCP_PROJECT || '', firestoreDatabase: settings.DB_FIRESTORE_DATABASE || '', firestoreEmulator: settings.DB_FIRESTORE_EMULATOR || '',
       cloudsqlInstance: settings.DB_CLOUDSQL_INSTANCE || '', cloudsqlPrivateIp: settings.DB_CLOUDSQL_PRIVATE_IP === 'true',
       cloudResource: settings.DB_CLOUD_RESOURCE || '',
       ssmTarget: settings.DB_SSM_TARGET || '',
@@ -965,7 +1000,7 @@ watch(activeTab, refreshIcons)
 // A SQLite file takes no tunnel: leaving a transport tab or setting behind would hide it.
 watch(noTransport, none => { if (none && TRANSPORT_TABS.has(activeTab.value)) activeTab.value = 'main'; refreshIcons() })
 watch(() => isDynamo.value || isAwsIam.value || activeTab.value === 'ssm', needs => { if (needs && !localAwsProfiles.value.length) loadLocalAwsProfiles() }, { immediate: true })
-watch(() => isGcpIam.value || activeTab.value === 'cloudsql-proxy', needs => { if (needs && !localGcpConfigs.value.length) loadGcpConfigs() }, { immediate: true })
+watch(() => isGcpIam.value || isFirestore.value || activeTab.value === 'cloudsql-proxy', needs => { if (needs && !localGcpConfigs.value.length) loadGcpConfigs() }, { immediate: true })
 
 defineExpose({ form, keysOf })
 </script>
