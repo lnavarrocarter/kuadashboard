@@ -578,8 +578,8 @@ test('SQLite files (#549): a path on this computer, level 1 reads of the real fi
 test('RDS IAM sign-in and import from AWS (#551): a token instead of a password, TLS required, the dialog lists databases', async () => {
   const resolve = keys => resolveMysqlProfile('r', { getRawKeys: async () => keys });
   const base = { DB_ENGINE: 'postgres', MYSQL_HOST: 'shop.cluster-x.eu-west-1.rds.amazonaws.com', MYSQL_USER: 'kua_ro', DB_AUTH: 'aws-iam', DB_AWS_PROFILE: 'aws-1' };
-  assert.deepEqual((await resolve(base)).iam, { profile: 'aws-1', region: null });
-  assert.deepEqual((await resolve({ ...base, DB_ENGINE: 'mariadb', DB_AWS_REGION: 'eu-west-1' })).iam, { profile: 'aws-1', region: 'eu-west-1' });
+  assert.deepEqual((await resolve(base)).iam, { provider: 'aws', profile: 'aws-1', region: null });
+  assert.deepEqual((await resolve({ ...base, DB_ENGINE: 'mariadb', DB_AWS_REGION: 'eu-west-1' })).iam, { provider: 'aws', profile: 'aws-1', region: 'eu-west-1' });
   assert.equal((await resolve({ ...base, DB_AUTH: 'password' })).iam, undefined);
   // Amazon's RDS bundle verifies RDS/Aurora/DocumentDB hosts unless the connection brings its own CA.
   const bundled = await resolve(base);
@@ -594,6 +594,10 @@ test('RDS IAM sign-in and import from AWS (#551): a token instead of a password,
   assert.deepEqual(ssm.transport, { kind: 'ssm', target: 'i-0123456789abcdef0', profile: 'aws-1', region: null });
   assert.equal(ssm.host, base.MYSQL_HOST);
   await assert.rejects(resolve({ ...base, DB_TRANSPORT: 'ssm', DB_SSM_TARGET: 'bastion' }), { kind: 'invalid_profile' });
+  // Cloud SQL IAM (gcp-iam): the GCP profile's account signs in.
+  const cloudSql = { DB_ENGINE: 'postgres', MYSQL_HOST: '34.1.2.3', MYSQL_USER: 'kua@acme.iam', MYSQL_TLS: 'verify-ca', MYSQL_CA_PEM: 'CA', DB_AUTH: 'gcp-iam', DB_GCP_PROFILE: 'local:dev' };
+  assert.deepEqual((await resolve(cloudSql)).iam, { provider: 'gcp', profile: 'local:dev' });
+  await assert.rejects(resolve({ ...cloudSql, DB_GCP_PROFILE: '' }), { kind: 'invalid_profile' });
   for (const bad of [{ MYSQL_TLS: 'off' }, { DB_AWS_PROFILE: '' }, { DB_ENGINE: 'redis' }, { DB_AUTH: 'kerberos' }, { MYSQL_SOCKET: '/run/mysqld.sock' }]) {
     await assert.rejects(resolve({ ...base, ...bad }), { kind: 'invalid_profile' }, JSON.stringify(bad));
   }
@@ -602,6 +606,7 @@ test('RDS IAM sign-in and import from AWS (#551): a token instead of a password,
   const subject = await serve({
     resolveProfile: async () => { throw new Error('no profile is read to import'); },
     listCloudDatabases: async input => { asked.push(input); return { region: 'eu-west-1', items: [{ kind: 'cluster', id: 'shop', engine: 'postgres' }], truncated: false }; },
+    listGcpCloudSql: async input => { asked.push(input); return { project: 'acme', items: [{ kind: 'instance', id: 'shop', engine: 'postgres' }] }; },
   });
   try {
     const listed = await subject.request('/import/aws?profile=aws-1&region=eu-west-1', {});
@@ -610,6 +615,9 @@ test('RDS IAM sign-in and import from AWS (#551): a token instead of a password,
     assert.deepEqual(asked, [{ profile: 'aws-1', region: 'eu-west-1' }]);
     assert.equal((await subject.request('/import/aws?profile=aws-1', { 'X-KUA-Actor': 'mcp' })).status, 403);
     assert.equal(asked.length, 1);
+    assert.equal((await subject.request('/import/gcp?profile=local:dev&project=acme', {})).body.project, 'acme');
+    assert.deepEqual(asked[1], { profile: 'local:dev', project: 'acme' });
+    assert.equal((await subject.request('/import/gcp?profile=local:dev', { 'X-KUA-Actor': 'mcp' })).status, 403);
   } finally { await subject.close(); }
 });
 

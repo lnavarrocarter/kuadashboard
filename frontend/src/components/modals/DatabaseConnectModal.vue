@@ -91,33 +91,41 @@
             <template v-else>
               <!-- Import from AWS (#551): an RDS instance or an Aurora/DocumentDB cluster fills the fields. -->
               <div v-if="canImport" class="db-import" data-test="db-import">
-                <button v-if="!importOpen" class="btn sm" type="button" data-test="db-import-open" @click="openImport"><i data-lucide="cloud-download"></i> {{ t('databases.import.open') }}</button>
+                <div v-if="!importOpen" class="db-import-buttons">
+                  <button class="btn sm" type="button" data-test="db-import-open" @click="openImport('aws')"><i data-lucide="cloud-download"></i> {{ t('databases.import.open') }}</button>
+                  <button v-if="form.engine !== 'mariadb' && form.engine !== 'mongo'" class="btn sm" type="button" data-test="db-import-open-gcp" @click="openImport('gcp')"><i data-lucide="cloud-download"></i> {{ t('databases.import.openGcp') }}</button>
+                </div>
                 <template v-else>
                   <div class="db-row">
                     <label class="field-label db-grow">
-                      <span class="db-label">{{ t('databases.dynamo.awsProfile') }}</span>
+                      <span class="db-label">{{ t(importProvider === 'gcp' ? 'databases.import.gcpProfile' : 'databases.dynamo.awsProfile') }}</span>
                       <select v-model="importProfile" class="ctrl-select" data-test="db-import-profile">
                         <option value="" disabled>{{ t('databases.dynamo.chooseProfile') }}</option>
-                        <option v-for="option in awsProfiles" :key="option.id" :value="option.id">{{ option.label }}</option>
+                        <option v-for="option in importProvider === 'gcp' ? gcpProfiles : awsProfiles" :key="option.id" :value="option.id">{{ option.label }}</option>
                       </select>
                     </label>
-                    <label class="field-label db-grow">
+                    <label v-if="importProvider === 'gcp'" class="field-label db-grow">
+                      <span class="db-label">{{ t('databases.import.project') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+                      <input v-model="importRegion" class="ctrl-input" placeholder="my-project" autocomplete="off" data-test="db-import-project" />
+                    </label>
+                    <label v-else class="field-label db-grow">
                       <span class="db-label">{{ t('databases.dynamo.region') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
                       <input v-model="importRegion" class="ctrl-input" placeholder="us-east-1" autocomplete="off" data-test="db-import-region" />
                     </label>
                     <button class="btn sm db-import-list" type="button" :disabled="!importProfile || importing" data-test="db-import-list" @click="listImport">{{ importing ? t('common.loading') : t('databases.import.list') }}</button>
                   </div>
-                  <small v-if="!awsProfiles.length" class="text-dim">{{ t('databases.dynamo.noProfiles') }}</small>
+                  <small v-if="importProvider === 'aws' && !awsProfiles.length" class="text-dim">{{ t('databases.dynamo.noProfiles') }}</small>
+                  <small v-if="importProvider === 'gcp' && !gcpProfiles.length" class="text-dim">{{ t('databases.import.noGcpProfiles') }}</small>
                   <p v-if="importError" class="text-red db-import-error" data-test="db-import-error">{{ importError }}</p>
                   <div v-if="importResult" class="db-import-items" data-test="db-import-items">
-                    <small v-if="!importResult.items.length" class="text-dim">{{ t('databases.import.none', { region: importResult.region }) }}</small>
+                    <small v-if="!importResult.items.length" class="text-dim">{{ t(importProvider === 'gcp' ? 'databases.import.noneGcp' : 'databases.import.none', { region: importResult.region, project: importResult.project }) }}</small>
                     <button v-for="item in importResult.items" :key="`${item.kind}:${item.id}`" type="button" class="db-import-item" :disabled="!item.engine || !item.host" :data-test="`db-import-item-${item.id}`" @click="applyImport(item)">
                       <strong>{{ item.id }}</strong>
-                      <span>{{ item.rdsEngine }} {{ item.version }} · {{ t(`databases.import.kind.${item.kind}`) }}{{ item.members ? ` (${item.members})` : '' }}</span>
+                      <span>{{ item.rdsEngine || item.version }} {{ item.rdsEngine ? item.version : '' }} · {{ t(`databases.import.kind.${item.kind}`) }}{{ item.members ? ` (${item.members})` : '' }}{{ item.region && importProvider === 'gcp' ? ` · ${item.region}` : '' }}</span>
                       <small>{{ item.public ? t('databases.import.public') : t('databases.import.private') }}{{ item.iamAuth ? ' · IAM' : '' }}{{ item.engine ? '' : ` · ${t('databases.import.unsupported')}` }}</small>
                     </button>
                   </div>
-                  <small class="text-dim">{{ t('databases.import.hint') }}</small>
+                  <small class="text-dim">{{ t(importProvider === 'gcp' ? 'databases.import.hintGcp' : 'databases.import.hint') }}</small>
                 </template>
                 <p v-if="imported" class="db-import-done" data-test="db-import-done">{{ t('databases.import.done', { id: imported.id }) }} <template v-if="!imported.public">{{ t('databases.import.privateHint') }}</template></p>
               </div>
@@ -189,10 +197,20 @@
               <div v-if="supportsIam" class="field-label">
                 {{ t('databases.import.auth') }}
                 <div class="db-seg" data-test="db-auth-modes">
-                  <button v-for="mode in ['password', 'aws-iam']" :key="mode" type="button" :class="['db-seg-btn', { active: form.auth === mode }]" :data-test="`db-auth-${mode}`" @click="setAuth(mode)">{{ t(`databases.import.authMode.${mode}`) }}</button>
+                  <button v-for="mode in authModes" :key="mode" type="button" :class="['db-seg-btn', { active: form.auth === mode }]" :data-test="`db-auth-${mode}`" @click="setAuth(mode)">{{ t(`databases.import.authMode.${mode}`) }}</button>
                 </div>
               </div>
-              <template v-if="isIam">
+              <template v-if="isGcpIam">
+                <label class="field-label">
+                  <span class="db-label">{{ t('databases.import.gcpSignWith') }} <span class="db-required">*</span></span>
+                  <select v-model="form.gcpProfile" class="ctrl-select" data-test="db-gcp-iam-profile">
+                    <option value="" disabled>{{ t('databases.dynamo.chooseProfile') }}</option>
+                    <option v-for="option in gcpProfiles" :key="option.id" :value="option.id">{{ option.label }}</option>
+                  </select>
+                </label>
+                <small class="text-dim" data-test="db-gcp-iam-hint">{{ t('databases.import.gcpIamHint') }}</small>
+              </template>
+              <template v-if="isAwsIam">
                 <div class="db-row">
                   <label class="field-label db-grow">
                     <span class="db-label">{{ t('databases.import.signWith') }} <span class="db-required">*</span></span>
@@ -502,6 +520,8 @@ const blank = () => ({
   // IAM sign-in to RDS and Aurora (#551): password or aws-iam, signed with awsProfile.
   auth: 'password',
   ssmTarget: '',
+  // Cloud SQL IAM (#551): the GCP profile whose account signs in.
+  gcpProfile: '',
 })
 const form = reactive(blank())
 const NO_SECRETS = () => ({ MYSQL_PASSWORD: false, MYSQL_WRITE_PASSWORD: false, DB_SSH_PASSWORD: false, DB_SSH_PRIVATE_KEY: false, DB_SSH_PASSPHRASE: false, DB_PROXY_PASSWORD: false, DB_REDIS_SENTINEL_PASSWORD: false })
@@ -542,7 +562,22 @@ const awsProfiles = computed(() => [
 ])
 // IAM sign-in and Import from AWS (#551).
 const supportsIam = computed(() => ['mysql', 'mariadb', 'postgres'].includes(form.engine))
-const isIam = computed(() => supportsIam.value && form.auth === 'aws-iam')
+const isAwsIam = computed(() => supportsIam.value && form.auth === 'aws-iam')
+const isGcpIam = computed(() => supportsIam.value && form.engine !== 'mariadb' && form.auth === 'gcp-iam')
+const isIam = computed(() => isAwsIam.value || isGcpIam.value)
+const importProvider = ref('aws')
+// Cloud SQL has no MariaDB: GCP IAM is for MySQL and PostgreSQL.
+const authModes = computed(() => (form.engine === 'mariadb' ? ['password', 'aws-iam'] : ['password', 'aws-iam', 'gcp-iam']))
+// GCP profiles KUA has: stored ones and local gcloud configurations.
+const localGcpConfigs = ref([])
+const gcpProfiles = computed(() => [
+  ...envStore.profiles.filter(profile => profile.provider === 'gcp').map(profile => ({ id: profile.id, label: profile.name })),
+  ...localGcpConfigs.value.map(config => ({ id: `local:${config.name}`, label: `${config.name} (gcloud)` })),
+  ...(form.gcpProfile && !envStore.profiles.some(profile => profile.id === form.gcpProfile) && !localGcpConfigs.value.some(config => `local:${config.name}` === form.gcpProfile) ? [{ id: form.gcpProfile, label: form.gcpProfile }] : []),
+])
+async function loadGcpConfigs() {
+  try { localGcpConfigs.value = await apiFetch('/api/cloud/gcp/gcloud-configs') || [] } catch { localGcpConfigs.value = [] }
+}
 const canImport = computed(() => ['mysql', 'mariadb', 'postgres', 'mongo'].includes(form.engine))
 const isAwsHost = computed(() => /\.(rds|docdb)\.amazonaws\.com$/i.test(form.host.trim()) && !/\.(us-gov|cn)-/i.test(form.host))
 const importOpen = ref(false)
@@ -554,14 +589,19 @@ const importResult = ref(null)
 const imported = ref(null)
 function setAuth(mode) {
   form.auth = mode
-  if (mode === 'aws-iam') {
-    if (form.tls === 'off') form.tls = 'verify'
-    if (!localAwsProfiles.value.length) loadLocalAwsProfiles()
-  }
+  if (mode !== 'password' && form.tls === 'off') form.tls = 'verify'
+  if (mode === 'aws-iam' && !localAwsProfiles.value.length) loadLocalAwsProfiles()
+  if (mode === 'gcp-iam' && !localGcpConfigs.value.length) loadGcpConfigs()
 }
-function openImport() {
+function openImport(provider = 'aws') {
+  importProvider.value = provider
+  importProfile.value = ''
+  importRegion.value = ''
+  importResult.value = null
+  importError.value = ''
   importOpen.value = true
-  if (!localAwsProfiles.value.length) loadLocalAwsProfiles()
+  if (provider === 'aws' && !localAwsProfiles.value.length) loadLocalAwsProfiles()
+  if (provider === 'gcp' && !localGcpConfigs.value.length) loadGcpConfigs()
   refreshIcons()
 }
 async function listImport() {
@@ -569,8 +609,9 @@ async function listImport() {
   importError.value = ''
   importResult.value = null
   try {
-    const query = new URLSearchParams({ profile: importProfile.value, ...(importRegion.value.trim() ? { region: importRegion.value.trim() } : {}) })
-    importResult.value = await apiFetch(`/api/cloud/mysql/import/aws?${query}`)
+    const scope = importProvider.value === 'gcp' ? 'project' : 'region'
+    const query = new URLSearchParams({ profile: importProfile.value, ...(importRegion.value.trim() ? { [scope]: importRegion.value.trim() } : {}) })
+    importResult.value = await apiFetch(`/api/cloud/mysql/import/${importProvider.value}?${query}`)
   } catch (error) {
     importError.value = error.message
   } finally {
@@ -579,6 +620,7 @@ async function listImport() {
 }
 /** The chosen database fills the form; the person still picks the user KUA signs in as. */
 function applyImport(item) {
+  if (importProvider.value === 'gcp') return applyGcpImport(item)
   const label = awsProfiles.value.find(option => option.id === importProfile.value)?.label || ''
   form.engine = item.engine
   form.host = item.host
@@ -598,6 +640,24 @@ function applyImport(item) {
   imported.value = item
   importOpen.value = false
 }
+/** A Cloud SQL instance: its address, its own CA (chain only: the certificate names the instance). */
+function applyGcpImport(item) {
+  form.engine = item.engine
+  form.host = item.host || ''
+  form.port = String(item.port)
+  form.socket = ''
+  if (!form.name.trim()) form.name = item.id
+  if (!form.group.trim()) form.group = ['GCP', importResult.value?.project, item.region].filter(Boolean).join('/')
+  form.ca = item.ca || form.ca
+  form.tls = item.ca ? 'verify-ca' : 'verify'
+  form.transport = 'direct'
+  if (item.iamAuth) {
+    form.auth = 'gcp-iam'
+    form.gcpProfile = importProfile.value
+  }
+  imported.value = item
+  importOpen.value = false
+}
 async function loadLocalAwsProfiles() {
   try { localAwsProfiles.value = await apiFetch('/api/cloud/aws/local-profiles') || [] } catch { localAwsProfiles.value = [] }
 }
@@ -611,7 +671,7 @@ async function browseFile() {
   if (chosen) form.sqlitePath = chosen
 }
 // A Redis server may have no user: the default one (#547); a MongoDB server may run without authentication (#548).
-const canTest = computed(() => (isSqlite.value ? Boolean(form.sqlitePath.trim()) : isDynamo.value ? Boolean(form.awsProfile) : Boolean((form.host.trim() || form.socket.trim()) && (form.user.trim() || isRedis.value || isMongo.value) && (!isSentinel.value || form.redisMaster.trim()) && (!isIam.value || Boolean(form.awsProfile)) && (form.transport !== 'ssm' || Boolean(form.awsProfile && form.ssmTarget.trim())) && !stringError.value)))
+const canTest = computed(() => (isSqlite.value ? Boolean(form.sqlitePath.trim()) : isDynamo.value ? Boolean(form.awsProfile) : Boolean((form.host.trim() || form.socket.trim()) && (form.user.trim() || isRedis.value || isMongo.value) && (!isSentinel.value || form.redisMaster.trim()) && (!isAwsIam.value || Boolean(form.awsProfile)) && (!isGcpIam.value || Boolean(form.gcpProfile)) && (form.transport !== 'ssm' || Boolean(form.awsProfile && form.ssmTarget.trim())) && !stringError.value)))
 const canSave = computed(() => Boolean(form.name.trim() && canTest.value))
 
 function chooseEngine(id) {
@@ -665,10 +725,11 @@ function keysOf() {
     MYSQL_WRITE_USER: form.writeUser.trim(),
     MYSQL_ALLOW_DDL: form.allowDdl ? 'true' : 'false',
     DB_TRANSPORT: form.transport,
-    DB_AUTH: isIam.value ? 'aws-iam' : '',
+    DB_AUTH: isIam.value ? form.auth : '',
+    DB_GCP_PROFILE: isGcpIam.value ? form.gcpProfile : '',
     // One AWS profile signs IAM tokens and starts the SSM session (#551).
-    DB_AWS_PROFILE: isIam.value || form.transport === 'ssm' ? form.awsProfile : '',
-    DB_AWS_REGION: isIam.value || form.transport === 'ssm' ? form.awsRegion.trim() : '',
+    DB_AWS_PROFILE: isAwsIam.value || form.transport === 'ssm' ? form.awsProfile : '',
+    DB_AWS_REGION: isAwsIam.value || form.transport === 'ssm' ? form.awsRegion.trim() : '',
     DB_SSM_TARGET: form.transport === 'ssm' ? form.ssmTarget.trim() : '',
     ...(isRedis.value ? {
       DB_REDIS_MODE: form.redisMode,
@@ -792,7 +853,8 @@ async function load() {
       mongoHosts: settings.DB_MONGO_HOSTS || '', replicaSet: settings.DB_MONGO_REPLICA_SET || '', authSource: settings.DB_MONGO_AUTH_SOURCE || '',
       sqlitePath: settings.DB_SQLITE_PATH || '',
       awsProfile: settings.DB_AWS_PROFILE || '', awsRegion: settings.DB_AWS_REGION || '', dynamoEndpoint: settings.DB_DYNAMODB_ENDPOINT || '',
-      auth: settings.DB_AUTH === 'aws-iam' ? 'aws-iam' : 'password',
+      auth: ['aws-iam', 'gcp-iam'].includes(settings.DB_AUTH) ? settings.DB_AUTH : 'password',
+      gcpProfile: settings.DB_GCP_PROFILE || '',
       ssmTarget: settings.DB_SSM_TARGET || '',
     })
     savedLevel.value = form.level
@@ -820,7 +882,8 @@ watch(() => [props.show, props.profileId], ([show]) => { if (show) load() }, { i
 watch(activeTab, refreshIcons)
 // A SQLite file takes no tunnel: leaving a transport tab or setting behind would hide it.
 watch(noTransport, none => { if (none && TRANSPORT_TABS.has(activeTab.value)) activeTab.value = 'main'; refreshIcons() })
-watch(() => isDynamo.value || isIam.value || activeTab.value === 'ssm', needs => { if (needs && !localAwsProfiles.value.length) loadLocalAwsProfiles() }, { immediate: true })
+watch(() => isDynamo.value || isAwsIam.value || activeTab.value === 'ssm', needs => { if (needs && !localAwsProfiles.value.length) loadLocalAwsProfiles() }, { immediate: true })
+watch(isGcpIam, needs => { if (needs && !localGcpConfigs.value.length) loadGcpConfigs() }, { immediate: true })
 
 defineExpose({ form, keysOf })
 </script>
@@ -856,7 +919,7 @@ defineExpose({ form, keysOf })
 .modal-header .btn-close { margin-left: auto; }
 .db-label { display: inline-flex; align-items: baseline; gap: 6px; }
 .db-import { display: grid; gap: 6px; }
-.db-import > .btn { justify-self: start; }
+.db-import-buttons { display: flex; gap: 8px; }
 .db-import-list { align-self: flex-end; }
 .db-import-error { margin: 0; font-size: 12px; }
 .db-import-items { display: grid; gap: 4px; max-height: 220px; overflow: auto; }

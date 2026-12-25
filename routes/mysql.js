@@ -67,6 +67,7 @@ const { checkEndpoint, checkRegion, createDynamoClient } = require('../lib/dynam
 const dynamoReads = require('../lib/dynamodb/reads');
 const { evaluateDynamoAdvisor, readDynamoAdvisorFacts } = require('../lib/dynamodb/advisor');
 const { listAwsDatabases } = require('../lib/databases/cloudImport');
+const { listGcpDatabases } = require('../lib/databases/cloudSql');
 const { awsCaFor } = require('../lib/databases/awsCa');
 
 // The engine of a connection (#546): MySQL and MariaDB share one client; PostgreSQL has its own.
@@ -224,13 +225,19 @@ function dynamoFromKeys(keys) {
 function iamFromKeys(keys, engine, tls) {
   const auth = String(keys.DB_AUTH || 'password').toLowerCase();
   if (auth === 'password') return null;
-  if (auth !== 'aws-iam') throw Object.assign(new Error('DB_AUTH must be "password" or "aws-iam"'), { kind: 'invalid_profile' });
-  if (!['mysql', 'postgres'].includes(engine)) throw Object.assign(new Error('IAM sign-in is for RDS and Aurora MySQL, MariaDB and PostgreSQL'), { kind: 'invalid_profile' });
+  if (!['aws-iam', 'gcp-iam'].includes(auth)) throw Object.assign(new Error('DB_AUTH must be "password", "aws-iam" or "gcp-iam"'), { kind: 'invalid_profile' });
+  if (!['mysql', 'postgres'].includes(engine)) throw Object.assign(new Error('IAM sign-in is for MySQL, MariaDB and PostgreSQL on RDS, Aurora and Cloud SQL'), { kind: 'invalid_profile' });
   if (tls === 'off') throw Object.assign(new Error('IAM sign-in sends its token as the password: turn TLS on for this connection'), { kind: 'invalid_profile' });
-  if (keys.MYSQL_SOCKET) throw Object.assign(new Error('IAM sign-in needs the host name of the RDS server, not a socket'), { kind: 'invalid_profile' });
+  if (keys.MYSQL_SOCKET) throw Object.assign(new Error('IAM sign-in needs the host name of the server, not a socket'), { kind: 'invalid_profile' });
+  // Cloud SQL (gcp-iam): the GCP profile's access token is the password of an IAM database user.
+  if (auth === 'gcp-iam') {
+    const gcpProfile = String(keys.DB_GCP_PROFILE || '').trim();
+    if (!/^[\w:.@-]{1,200}$/.test(gcpProfile)) throw Object.assign(new Error('Cloud SQL IAM sign-in needs DB_GCP_PROFILE, the GCP profile whose account signs in'), { kind: 'invalid_profile' });
+    return { provider: 'gcp', profile: gcpProfile };
+  }
   const awsProfile = String(keys.DB_AWS_PROFILE || '').trim();
   if (!awsProfile || awsProfile.length > 200) throw Object.assign(new Error('IAM sign-in needs DB_AWS_PROFILE, the AWS profile that signs the token'), { kind: 'invalid_profile' });
-  return { profile: awsProfile, region: checkRegion(String(keys.DB_AWS_REGION || '').trim() || null) };
+  return { provider: 'aws', profile: awsProfile, region: checkRegion(String(keys.DB_AWS_REGION || '').trim() || null) };
 }
 
 /** A connection from its keys, stored or typed in the connect dialog and not yet saved (#544). */
@@ -315,7 +322,7 @@ const DIALOG_KEYS = ['DB_ENGINE', 'MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYS
   'DB_TRANSPORT', 'DB_SSM_TARGET', 'DB_SSH_HOST', 'DB_SSH_PORT', 'DB_SSH_USER', 'DB_SSH_HOST_KEY', 'DB_PROXY_HOST', 'DB_PROXY_PORT', 'DB_PROXY_USER',
   'DB_REDIS_MODE', 'DB_REDIS_MASTER', 'DB_REDIS_SENTINELS', 'DB_REDIS_SENTINEL_USER', 'DB_REDIS_NODES',
   'DB_MONGO_SRV', 'DB_MONGO_HOSTS', 'DB_MONGO_REPLICA_SET', 'DB_MONGO_AUTH_SOURCE', 'DB_SQLITE_PATH',
-  'DB_AWS_PROFILE', 'DB_AWS_REGION', 'DB_DYNAMODB_ENDPOINT', 'DB_AUTH'];
+  'DB_AWS_PROFILE', 'DB_AWS_REGION', 'DB_DYNAMODB_ENDPOINT', 'DB_AUTH', 'DB_GCP_PROFILE'];
 const DIALOG_SECRETS = ['MYSQL_PASSWORD', 'MYSQL_WRITE_PASSWORD', 'DB_SSH_PASSWORD', 'DB_SSH_PRIVATE_KEY', 'DB_SSH_PASSPHRASE', 'DB_PROXY_PASSWORD', 'DB_REDIS_SENTINEL_PASSWORD'];
 
 function createMysqlRouter({
@@ -338,6 +345,7 @@ function createMysqlRouter({
   dynamodb = { overview: dynamoReads.readOverview, schema: dynamoReads.readTable, health: dynamoReads.readHealth },
   dynamoAdvisor = { facts: readDynamoAdvisorFacts, evaluate: evaluateDynamoAdvisor },
   listCloudDatabases = listAwsDatabases,
+  listGcpCloudSql = listGcpDatabases,
   advisorFacts = readAdvisorFacts,
   postgresAdvisor = { facts: readPostgresAdvisorFacts, evaluate: evaluatePostgresAdvisor },
   workload = null,
@@ -463,7 +471,7 @@ function createMysqlRouter({
         writer = await createClient(profile).writeSession(async (query, server) => ({ ok: true, version: server.version }))
           .catch(error => ({ ok: false, error: error.message, code: error.kind || 'failed' }));
       }
-      res.json({ ok: true, ...result, tls: profile.tls, transport: profile.transport?.kind || 'direct', auth: profile.iam ? 'aws-iam' : 'password', ...(profile.caSource ? { caSource: profile.caSource } : {}), writer });
+      res.json({ ok: true, ...result, tls: profile.tls, transport: profile.transport?.kind || 'direct', auth: profile.iam ? `${profile.iam.provider}-iam` : 'password', ...(profile.caSource ? { caSource: profile.caSource } : {}), writer });
     } catch (error) {
       // hop says which part failed (ssh, proxy or the database); an unknown SSH host key comes with
       // its fingerprint so the person can compare it and pin it.
@@ -629,6 +637,14 @@ function createMysqlRouter({
     if (isAgent(req)) return res.status(403).json({ error: 'Importing databases is done by the person in KUA', code: 'forbidden' });
     try {
       res.json(await listCloudDatabases({ profile: String(req.query.profile || ''), region: String(req.query.region || '') || null }));
+    } catch (error) { fail(res, error); }
+  });
+
+  // Import from GCP (#551): the Cloud SQL instances of a GCP profile's project, with their CA.
+  router.get('/import/gcp', async (req, res) => {
+    if (isAgent(req)) return res.status(403).json({ error: 'Importing databases is done by the person in KUA', code: 'forbidden' });
+    try {
+      res.json(await listGcpCloudSql({ profile: String(req.query.profile || ''), project: String(req.query.project || '') || null }));
     } catch (error) { fail(res, error); }
   });
 
