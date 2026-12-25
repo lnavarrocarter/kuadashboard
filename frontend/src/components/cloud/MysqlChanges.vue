@@ -29,6 +29,7 @@
       <ul class="my-facts">
         <li v-if="plan.engine === 'redis'" data-test="mysql-change-redis">{{ t('mysql.changes.redisWatch') }}</li>
         <li v-else-if="plan.engine === 'mongo'" data-test="mysql-change-mongo">{{ t('mysql.changes.mongoExact') }}</li>
+        <li v-else-if="plan.engine === 'sqlite'" data-test="mysql-change-sqlite">{{ t('mysql.changes.sqliteCopy') }}</li>
         <li v-else-if="plan.kind !== 'ddl'">{{ t('mysql.changes.expectedRows', { count: plan.expectedRows ?? '—' }) }}</li>
         <li v-if="plan.ddlImpact" :class="{ 'my-warn': plan.ddlImpact.algorithm === 'copy' || plan.ddlImpact.lock !== 'none' }" data-test="mysql-change-online">{{ online(plan.ddlImpact) }}</li>
         <li v-if="plan.tableInfo">{{ t('mysql.changes.tableSize', { rows: plan.tableInfo.rowsEstimate ?? '—', size: bytes((plan.tableInfo.dataBytes || 0) + (plan.tableInfo.indexBytes || 0)) }) }}</li>

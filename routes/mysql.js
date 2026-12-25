@@ -87,9 +87,9 @@ const isSqlEngine = profile => !NOT_SQL[profile.engine];
 function requireSqlEngine(profile, what) {
   if (!isSqlEngine(profile)) throw Object.assign(new Error(`${what} is not available for ${NOT_SQL[profile.engine]} connections yet`), { kind: 'unsupported_engine' });
 }
-// SQLite rows (#549) and DynamoDB items (#550) at level 2: their changes arrive in later steps.
-// MongoDB (#548) takes every level: documents at 2, approved changes at 3.
-const MAX_LEVEL = { mongo: 3, sqlite: 2, dynamodb: 2 };
+// DynamoDB items (#550) at level 2: their changes arrive in a later step. MongoDB (#548) and
+// SQLite files (#549) take every level: reads at 2, approved changes at 3.
+const MAX_LEVEL = { mongo: 3, sqlite: 3, dynamodb: 2 };
 /** Changes to rows: a SQLite file only when its connection allows them (#549). */
 function requireWritableEngine(profile) {
   if (profile.engine === 'sqlite' && !profile.writer) throw Object.assign(new Error('This SQLite connection does not allow changes: allow them in the connection\'s settings'), { kind: 'no_writer' });

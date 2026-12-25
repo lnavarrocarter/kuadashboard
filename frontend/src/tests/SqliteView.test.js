@@ -40,7 +40,7 @@ function respond(handler) {
 describe('SQLite files (#549)', () => {
   beforeEach(() => { setActivePinia(createPinia()); settings.lang = 'en'; delete window.kuaElectron })
 
-  it('the view names the file, says rows are not counted, holds agents at level 1, and shows the file\'s pages for health', async () => {
+  it('the view names the file, says rows are not counted, offers agents every level, and shows the file\'s pages for health', async () => {
     respond(url => (url.includes('/overview') ? [200, OVERVIEW] : url.includes('/health') ? [200, HEALTH] : [200, {}]))
     const wrapper = mount(MysqlView, { props: { profileId: 's1', activeService: 'overview' } })
     await flushPromises()
@@ -48,11 +48,9 @@ describe('SQLite files (#549)', () => {
     expect(wrapper.get('[data-test="mysql-card-file"]').text()).toContain('40 MiB')
     expect(wrapper.find('[data-test="mysql-card-schemas"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="sqlite-no-stats"]').exists()).toBe(true)
-    // Level 2 reads rows (#549); level 3 is a later step.
-    expect(wrapper.get('[data-test="mysql-level-3"] input').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('[data-test="mysql-level-2"] input').attributes('disabled')).toBeUndefined()
-    expect(wrapper.get('[data-test="mysql-level-1"] input').attributes('disabled')).toBeUndefined()
-    expect(wrapper.find('[data-test="mysql-level-soon"]').exists()).toBe(true)
+    // Every level is offered (#549): rows at 2, approved changes at 3.
+    for (const level of [1, 2, 3]) expect(wrapper.get(`[data-test="mysql-level-${level}"] input`).attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-test="mysql-level-soon"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="mysql-grant"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="sqlite-read-only"]').exists()).toBe(true)
 
@@ -64,7 +62,7 @@ describe('SQLite files (#549)', () => {
     expect(wrapper.find('[data-test="mysql-processes"]').exists()).toBe(false)
   })
 
-  it('the dialog takes a file path, hides server settings and tunnels, and takes agents up to level 2', async () => {
+  it('the dialog takes a file path, hides server settings and tunnels, and takes agents up to level 3', async () => {
     const calls = respond(url => (url === '/api/cloud/mysql/test' ? [200, { ok: true, version: '3.54.1', engine: 'sqlite', latencyMs: 4, grants: ['read-only app.db'] }] : [200, {}]))
     window.kuaElectron = { openFileDialog: vi.fn(async () => '/home/me/app.db') }
     const wrapper = mount(DatabaseConnectModal, { props: { show: true }, attachTo: document.body, global: { stubs: { Teleport: true } } })
@@ -82,11 +80,10 @@ describe('SQLite files (#549)', () => {
     expect(wrapper.find('[data-test="db-sqlite-levels"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="db-agent-schemas"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="db-write-user"]').exists()).toBe(false)
-    // Level 2 reads rows (#549); level 3 is not offered yet. Columns to mask are the connection's.
+    // Level 2 reads rows and level 3 requests changes (#549). Columns to mask are the connection's.
     const levels = wrapper.findAll('[data-test="db-level"] option')
-    expect(levels[3].attributes('disabled')).toBeDefined()
-    expect(levels[3].text()).toMatch(/soon/i)
-    expect(levels[2].text()).not.toMatch(/soon/i)
+    expect(levels[3].attributes('disabled')).toBeUndefined()
+    expect(levels.map(option => option.text()).join(' ')).not.toMatch(/soon/i)
     expect(wrapper.find('[data-test="db-mask-columns"]').exists()).toBe(true)
     await wrapper.get('[data-test="db-test"]').trigger('click')
     await flushPromises()
