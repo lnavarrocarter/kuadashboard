@@ -70,6 +70,9 @@ const sqliteReads = require('../lib/sqlite/structure');
 const { evaluateSqliteAdvisor, readSqliteAdvisorFacts } = require('../lib/sqlite/advisor');
 const { checkEndpoint, checkRegion, createDynamoClient } = require('../lib/dynamodb/client');
 const dynamoReads = require('../lib/dynamodb/reads');
+const { checkEmulator: checkFirestoreEmulator, checkTarget: checkFirestoreTarget, createFirestoreClient } = require('../lib/firestore/client');
+const firestoreReads = require('../lib/firestore/reads');
+const { evaluateFirestoreAdvisor, readFirestoreAdvisorFacts } = require('../lib/firestore/advisor');
 const { evaluateDynamoAdvisor, readDynamoAdvisorFacts } = require('../lib/dynamodb/advisor');
 const { listAwsDatabases } = require('../lib/databases/cloudImport');
 const { listGcpDatabases } = require('../lib/databases/cloudSql');
@@ -79,13 +82,14 @@ const { awsCaFor } = require('../lib/databases/awsCa');
 // The engine of a connection (#546): MySQL and MariaDB share one client; PostgreSQL has its own.
 // Redis and Valkey (#547) share one client; MongoDB, Atlas and DocumentDB (#548) another; SQLite
 // files on this computer (#549) a third; DynamoDB tables of an AWS profile (#550) a fourth.
-const ENGINES = new Set(['postgres', 'redis', 'mongo', 'sqlite', 'dynamodb']);
+// Firestore databases of a GCP profile (#550) a fifth.
+const ENGINES = new Set(['postgres', 'redis', 'mongo', 'sqlite', 'dynamodb', 'firestore']);
 const engineOf = keys => (ENGINES.has(String(keys.DB_ENGINE || '').toLowerCase()) ? String(keys.DB_ENGINE).toLowerCase() : 'mysql');
-const CLIENTS = { postgres: createPostgresClient, redis: createRedisClient, mongo: createMongoClient, sqlite: createSqliteClient, dynamodb: createDynamoClient };
+const CLIENTS = { postgres: createPostgresClient, redis: createRedisClient, mongo: createMongoClient, sqlite: createSqliteClient, dynamodb: createDynamoClient, firestore: createFirestoreClient };
 const createDatabaseClient = (profile, options) => (CLIENTS[profile.engine] || createMysqlClient)(profile, options);
-const NOT_SQL = { redis: 'Redis', mongo: 'MongoDB', dynamodb: 'DynamoDB' };
+/** What Redis, MongoDB, DynamoDB and Firestore connections do not do in KUA: SQL and rows. */
+const NOT_SQL = { redis: 'Redis', mongo: 'MongoDB', dynamodb: 'DynamoDB', firestore: 'Firestore' };
 const isSqlEngine = profile => !NOT_SQL[profile.engine];
-/** What Redis, MongoDB and DynamoDB connections do not do in KUA: SQL and rows. */
 // Engines whose workload KUA records (#541, #546; Redis/Valkey and MongoDB #603): not SQLite files
 // (no statement statistics) nor DynamoDB (its metrics are CloudWatch's, billed).
 const WORKLOAD_ENGINES = new Set(['mysql', 'postgres', 'redis', 'mongo']);
@@ -98,7 +102,8 @@ function requireSqlEngine(profile, what) {
 }
 // MongoDB (#548), SQLite files (#549) and DynamoDB (#550) take every level: reads at 2,
 // approved changes at 3.
-const MAX_LEVEL = { mongo: 3, sqlite: 3, dynamodb: 3 };
+// Firestore (#550) starts at level 1: its structure, never a document.
+const MAX_LEVEL = { mongo: 3, sqlite: 3, dynamodb: 3, firestore: 1 };
 /** Changes to rows: a SQLite file only when its connection allows them (#549). */
 function requireWritableEngine(profile) {
   if (profile.engine === 'sqlite' && !profile.writer) throw Object.assign(new Error('This SQLite connection does not allow changes: allow them in the connection\'s settings'), { kind: 'no_writer' });
@@ -244,6 +249,29 @@ function dynamoFromKeys(keys) {
 }
 
 /**
+ * Firestore (#550): DB_GCP_PROFILE is a GCP profile KUA already has (a stored profile id or
+ * local:<gcloud config>); DB_GCP_PROJECT another project than the profile's; DB_FIRESTORE_DATABASE
+ * a named database ((default) otherwise); DB_FIRESTORE_EMULATOR the emulator on this computer, which
+ * needs no profile (checked by lib/firestore/client.js).
+ */
+function firestoreFromKeys(keys) {
+  const gcp = {
+    profile: String(keys.DB_GCP_PROFILE || '').trim() || null,
+    project: String(keys.DB_GCP_PROJECT || '').trim() || null,
+    database: String(keys.DB_FIRESTORE_DATABASE || '').trim() || '(default)',
+    emulator: String(keys.DB_FIRESTORE_EMULATOR || '').trim() || null,
+  };
+  if (keys.DB_TRANSPORT && keys.DB_TRANSPORT !== 'direct') throw Object.assign(new Error('Firestore is reached through the Google API: it takes no SSH tunnel or proxy'), { kind: 'invalid_profile' });
+  gcp.emulator = checkFirestoreEmulator(gcp.emulator);
+  if (gcp.emulator && !gcp.project) throw Object.assign(new Error('The Firestore emulator needs DB_GCP_PROJECT, the project id the app uses'), { kind: 'invalid_profile' });
+  checkFirestoreTarget(gcp);
+  return {
+    engine: 'firestore', gcp, host: null, socket: null, transport: null, database: gcp.database, user: null, password: '', tls: 'verify', ca: null,
+    policy: policyOf(keys), agentSchemas: [], maskColumns: maskFragments(keys.MYSQL_MASK_COLUMNS), writer: null, allowDdl: false, workload: false,
+  };
+}
+
+/**
  * IAM sign-in to RDS and Aurora (#551): DB_AUTH=aws-iam signs a token per session with the AWS
  * profile DB_AWS_PROFILE (lib/databases/rdsIam.js) instead of a stored password. The token goes as
  * a clear-text password, so TLS must be on; a Unix socket is never an RDS server.
@@ -271,6 +299,7 @@ function profileFromKeys(keys) {
   const engine = engineOf(keys);
   if (engine === 'sqlite') return sqliteFromKeys(keys);
   if (engine === 'dynamodb') return dynamoFromKeys(keys);
+  if (engine === 'firestore') return firestoreFromKeys(keys);
   // A Redis server may have no user: the default user, with or without a password (#547). A
   // MongoDB server may run without authentication (#548).
   // Through the Cloud SQL Auth Proxy (#551) the instance's connection name replaces the host.
@@ -361,7 +390,7 @@ const DIALOG_KEYS = ['DB_ENGINE', 'MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYS
   'DB_CLOUD_RESOURCE', 'DB_TRANSPORT', 'DB_SSM_TARGET', 'DB_CLOUDSQL_INSTANCE', 'DB_CLOUDSQL_PRIVATE_IP', 'DB_SSH_HOST', 'DB_SSH_PORT', 'DB_SSH_USER', 'DB_SSH_HOST_KEY', 'DB_PROXY_HOST', 'DB_PROXY_PORT', 'DB_PROXY_USER',
   'DB_REDIS_MODE', 'DB_REDIS_MASTER', 'DB_REDIS_SENTINELS', 'DB_REDIS_SENTINEL_USER', 'DB_REDIS_NODES',
   'DB_MONGO_SRV', 'DB_MONGO_HOSTS', 'DB_MONGO_REPLICA_SET', 'DB_MONGO_AUTH_SOURCE', 'DB_SQLITE_PATH', 'DB_SQLITE_WRITES', 'DB_DYNAMODB_WRITE_PROFILE',
-  'DB_AWS_PROFILE', 'DB_AWS_REGION', 'DB_DYNAMODB_ENDPOINT', 'DB_AUTH', 'DB_GCP_PROFILE'];
+  'DB_AWS_PROFILE', 'DB_AWS_REGION', 'DB_DYNAMODB_ENDPOINT', 'DB_AUTH', 'DB_GCP_PROFILE', 'DB_GCP_PROJECT', 'DB_FIRESTORE_DATABASE', 'DB_FIRESTORE_EMULATOR'];
 const DIALOG_SECRETS = ['MYSQL_PASSWORD', 'MYSQL_WRITE_PASSWORD', 'DB_SSH_PASSWORD', 'DB_SSH_PRIVATE_KEY', 'DB_SSH_PASSPHRASE', 'DB_PROXY_PASSWORD', 'DB_REDIS_SENTINEL_PASSWORD'];
 
 function createMysqlRouter({
@@ -383,6 +412,8 @@ function createMysqlRouter({
   sqliteAdvisor = { facts: readSqliteAdvisorFacts, evaluate: evaluateSqliteAdvisor },
   dynamodb = { overview: dynamoReads.readOverview, schema: dynamoReads.readTable, health: dynamoReads.readHealth },
   dynamoAdvisor = { facts: readDynamoAdvisorFacts, evaluate: evaluateDynamoAdvisor },
+  firestore = { overview: firestoreReads.readOverview, schema: firestoreReads.readCollection, health: firestoreReads.readHealth },
+  firestoreAdvisor = { facts: readFirestoreAdvisorFacts, evaluate: evaluateFirestoreAdvisor },
   listCloudDatabases = listAwsDatabases,
   listGcpCloudSql = listGcpDatabases,
   listCaches = { aws: listAwsCaches, gcp: listGcpCaches },
@@ -491,6 +522,11 @@ function createMysqlRouter({
         if (server.engine === 'dynamodb') {
           // The AWS profile's "grants": where KUA reads, and that only free calls are made.
           return { version: server.version, engine: 'dynamodb', latencyMs, grants: [`region ${server.region}`, server.local ? `DynamoDB Local ${server.endpoint}` : (server.endpoint ? `endpoint ${server.endpoint}` : 'AWS'), 'ListTables, DescribeTable (no cost)', 'GetItem, Query, Scan at level 2 (billed, cost in each answer)'], performanceSchema: null };
+        }
+        if (server.engine === 'firestore') {
+          // The GCP profile's "grants": where KUA reads, and what each call costs.
+          await query('listCollectionIds');
+          return { version: server.version, engine: 'firestore', latencyMs, grants: [`project ${server.project}`, `database ${server.database}`, server.emulator ? `emulator ${server.endpoint}` : 'Google Cloud', 'Database, composite indexes, TTL policies (Admin API, no cost listed)', 'listCollectionIds: 1 billed document read per page'], performanceSchema: null };
         }
         if (server.engine === 'sqlite') {
           // A SQLite file has no user: what KUA may do with it is read it.
@@ -675,7 +711,7 @@ function createMysqlRouter({
   }
 
   // Each engine reads its own catalogs into the same shapes.
-  const readsOf = client => ({ postgres, redis, mongo, sqlite, dynamodb }[client.engine] || { overview, schema, health });
+  const readsOf = client => ({ postgres, redis, mongo, sqlite, dynamodb, firestore }[client.engine] || { overview, schema, health });
   router.get('/overview', cached(() => 'overview', STRUCTURE_CACHE_MS, client => readsOf(client).overview(client.session)));
   router.get('/schemas/:schema', cached(req => `schema:${req.params.schema}`, STRUCTURE_CACHE_MS, (client, req) => readsOf(client).schema(client.session, req.params.schema)));
   router.get('/health', cached(() => 'health', HEALTH_CACHE_MS, client => readsOf(client).health(client.session)));
@@ -1023,10 +1059,11 @@ function createMysqlRouter({
       const isMongo = profile.engine === 'mongo';
       const isSqlite = profile.engine === 'sqlite';
       const isDynamo = profile.engine === 'dynamodb';
+      const isFirestore = profile.engine === 'firestore';
       const hit = factsCache.get(profileId);
       let facts = hit && hit.engine === profile.engine && req.query.refresh !== '1' && now() - hit.at < ADVISOR_CACHE_MS ? hit.facts : null;
       if (!facts) {
-        facts = await (isDynamo ? dynamoAdvisor.facts : isSqlite ? sqliteAdvisor.facts : isMongo ? mongoAdvisor.facts : isRedis ? redisAdvisor.facts : isPostgres ? postgresAdvisor.facts : advisorFacts)(createClient(profile).session);
+        facts = await (isFirestore ? firestoreAdvisor.facts : isDynamo ? dynamoAdvisor.facts : isSqlite ? sqliteAdvisor.facts : isMongo ? mongoAdvisor.facts : isRedis ? redisAdvisor.facts : isPostgres ? postgresAdvisor.facts : advisorFacts)(createClient(profile).session);
         factsCache.set(profileId, { at: now(), engine: profile.engine, facts });
       }
       const window = windowOf(req);
@@ -1037,7 +1074,8 @@ function createMysqlRouter({
       // its recorded workload (#603).
       // SQLite (#549): the file's structure and pages; it keeps no statement statistics.
       // DynamoDB (#550): tables, backups and limits from free calls; no CloudWatch metrics.
-      const report = isDynamo ? dynamoAdvisor.evaluate({ facts, production: profile.policy.production }) : isSqlite ? sqliteAdvisor.evaluate({ facts }) : isMongo ? mongoAdvisor.evaluate({ facts, production: profile.policy.production, workload: summaryFor(profileId, window, schemas, profile.engine) }) : isRedis
+      // Firestore (#550): the database's settings, composite indexes and TTL policies.
+      const report = isFirestore ? firestoreAdvisor.evaluate({ facts, production: profile.policy.production }) : isDynamo ? dynamoAdvisor.evaluate({ facts, production: profile.policy.production }) : isSqlite ? sqliteAdvisor.evaluate({ facts }) : isMongo ? mongoAdvisor.evaluate({ facts, production: profile.policy.production, workload: summaryFor(profileId, window, schemas, profile.engine) }) : isRedis
         ? redisAdvisor.evaluate({ facts, production: profile.policy.production, workload: summaryFor(profileId, window, schemas, profile.engine) })
         : (isPostgres ? postgresAdvisor.evaluate : evaluateAdvisor)({ facts, workload: summaryFor(profileId, window, schemas, profile.engine), production: profile.policy.production, schemas });
       if (isAgent(req)) record(req, 'MySQL advisor read', { findings: report.findings.length, hours: window.hours });

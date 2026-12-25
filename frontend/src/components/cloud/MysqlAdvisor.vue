@@ -134,7 +134,7 @@ const isPostgres = computed(() => props.engine === 'postgres' || report.value?.s
 const isRedis = computed(() => props.engine === 'redis' || props.engine === 'valkey')
 // SQLite (#549) keeps no statement statistics to record either.
 const isMongo = computed(() => props.engine === 'mongo')
-const noWorkload = computed(() => ['sqlite', 'dynamodb'].includes(props.engine))
+const noWorkload = computed(() => ['sqlite', 'dynamodb', 'firestore'].includes(props.engine))
 // Redis (#603): the share of lookups that found their key, in the window.
 const hitRate = computed(() => {
   const counters = workload.value?.counters || {}

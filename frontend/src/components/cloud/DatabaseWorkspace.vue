@@ -95,7 +95,7 @@
             <MysqlSqlEditor v-else-if="tab.kind === 'sql'" :profile-id="tab.profileId" :engine="engineOf(tab.profileId)" :draft-id="tab.id"
               :schemas="overviewOf(tab.profileId).schemas?.items || []" :tables="overviewOf(tab.profileId).tables?.items || []"
               :initial-schema="tab.schema || ''" :initial-text="tab.text || ''" />
-            <!-- Redis, MongoDB and DynamoDB (#547, #548, #550) open their own view: keys, collections or tables. -->
+            <!-- Redis, MongoDB, DynamoDB and Firestore (#547, #548, #550) open their own view: keys, collections or tables. -->
             <component :is="ENGINE_VIEWS[engineOf(tab.profileId)]" v-else-if="tab.kind === 'engine' || (tab.kind === 'health' && notSql(tab.profileId))"
               :profile-id="tab.profileId" :active-service="tab.kind === 'health' ? 'health' : tab.service" :focus="focusOf(tab)" @navigate="service => openEngine(tab.profileId, service)" />
             <MysqlView v-else-if="tab.kind === 'health'" :profile-id="tab.profileId" active-service="health" />
@@ -170,6 +170,7 @@ import MysqlSqlEditor from './MysqlSqlEditor.vue'
 import MysqlTableStructure from './MysqlTableStructure.vue'
 import MysqlView from './MysqlView.vue'
 import DynamoView from './DynamoView.vue'
+import FirestoreView from './FirestoreView.vue'
 import MongoView from './MongoView.vue'
 import RedisView from './RedisView.vue'
 import { databaseEngineOf, refreshDatabaseEngines } from '../../composables/useDatabaseEngines'
@@ -189,12 +190,12 @@ const envStore = useEnvStore()
 
 const STORAGE_KEY = 'kua.dbWorkspace'
 const SYSTEM = new Set(['information_schema', 'performance_schema', 'mysql', 'sys', 'pg_catalog'])
-const ENGINE_SHORT = { mysql: 'MY', mariadb: 'MA', postgres: 'PG', redis: 'RD', valkey: 'VK', mongo: 'MG', sqlite: 'SL', dynamodb: 'DY' }
-const ENGINE_LABELS = { mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', redis: 'Redis', valkey: 'Valkey', mongo: 'MongoDB', sqlite: 'SQLite', dynamodb: 'DynamoDB' }
+const ENGINE_SHORT = { mysql: 'MY', mariadb: 'MA', postgres: 'PG', redis: 'RD', valkey: 'VK', mongo: 'MG', sqlite: 'SL', dynamodb: 'DY', firestore: 'FS' }
+const ENGINE_LABELS = { mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', redis: 'Redis', valkey: 'Valkey', mongo: 'MongoDB', sqlite: 'SQLite', dynamodb: 'DynamoDB', firestore: 'Firestore' }
 const KIND_ICONS = { data: 'table', structure: 'columns-3', sql: 'file-code', diagram: 'network', health: 'activity', engine: 'layout-list' }
 // Engines without SQL show their own view in a tab, on the item picked in the tree.
-const ENGINE_VIEWS = { redis: RedisView, valkey: RedisView, mongo: MongoView, dynamodb: DynamoView }
-const ENGINE_SERVICE = { redis: 'keys', valkey: 'keys', mongo: 'collections', dynamodb: 'tables' }
+const ENGINE_VIEWS = { redis: RedisView, valkey: RedisView, mongo: MongoView, dynamodb: DynamoView, firestore: FirestoreView }
+const ENGINE_SERVICE = { redis: 'keys', valkey: 'keys', mongo: 'collections', dynamodb: 'tables', firestore: 'collections' }
 const ITEM_ICONS = { view: 'eye', collection: 'braces', dynamodb: 'rows-3', keyspace: 'key-round' }
 const KINDS = new Set(Object.keys(KIND_ICONS))
 
@@ -238,6 +239,10 @@ function schemasOf(id) {
   if (engine === 'dynamodb') {
     const region = overview.server?.region || 'tables'
     return [{ name: region, system: false, loaded: true, tables: (overview.tables?.items || []).map(item => ({ schema: region, name: item.name, type: 'dynamodb', estimatedRows: item.items ?? null })) }]
+  }
+  if (engine === 'firestore') {
+    const database = overview.server?.database || '(default)'
+    return [{ name: database, system: false, loaded: true, tables: (overview.collections?.items || []).map(item => ({ schema: database, name: item.name, type: 'collection', estimatedRows: null })) }]
   }
   if (ENGINE_VIEWS[engine]) {
     // Redis: the databases that hold keys, and the connection's own even when it is empty.
@@ -335,6 +340,7 @@ function focusOf(tab) {
   const engine = engineOf(tab.profileId)
   if (engine === 'mongo') return { database: tab.schema, collection: tab.table }
   if (engine === 'dynamodb') return { table: tab.table }
+  if (engine === 'firestore') return { collection: tab.table }
   return { db: Number.parseInt(String(tab.table).replace(/^db/, ''), 10) || 0 }
 }
 function toggleConnection(id) {
@@ -606,6 +612,7 @@ watch([tree, tabs, activeId, menu, () => finder.open, finderItems, closing, () =
 .dbw-engine.eng-mongo { background: #00684a; color: #fff; }
 .dbw-engine.eng-sqlite { background: #0f80cc; color: #fff; }
 .dbw-engine.eng-dynamodb { background: #4053d6; color: #fff; }
+.dbw-engine.eng-firestore { background: #f5a623; color: #1b1b1b; }
 .dbw-prod { font-size: 9px; font-weight: 700; padding: 0 4px; border-radius: 3px; border: 1px solid #e5484d; color: #e5484d; }
 .dbw-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: transparent; border: 1px solid var(--text-dim); }
 .dbw-dot.st-ready { background: #3fb950; border-color: #3fb950; }

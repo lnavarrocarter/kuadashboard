@@ -221,6 +221,17 @@ jobs:
           done
           node --test lib/dynamodb/reads.integration.test.js lib/dynamodb/changes.integration.test.js
 
+      # The Firestore emulator needs its own command, so it runs here rather than as a service (#550).
+      - name: Start the Firestore emulator
+        run: |
+          docker run -d --name kua-it-firestore -p 127.0.0.1:38080:8080 gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators gcloud emulators firestore start --host-port=0.0.0.0:8080
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:38080/ >/dev/null && break; sleep 2; done
+
+      - name: Run the Firestore integration test
+        env:
+          KUA_FIRESTORE_IT: 127.0.0.1:38080
+        run: node --test lib/firestore/reads.integration.test.js
+
       - name: Run the data viewer integration tests
         env:
           KUA_MYSQL_IT: mysql84=127.0.0.1:33084,maria11=127.0.0.1:33011
