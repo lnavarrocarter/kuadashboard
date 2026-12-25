@@ -62,6 +62,7 @@ const mongoReads = require('../lib/mongo/reads');
 const { readDocuments: readMongoDocuments } = require('../lib/mongo/documents');
 const { evaluateMongoAdvisor, readMongoAdvisorFacts } = require('../lib/mongo/advisor');
 const { createSqliteClient } = require('../lib/sqlite/client');
+const { sqliteAgentExplain, sqliteAgentRead } = require('../lib/sqlite/agentRead');
 const sqliteReads = require('../lib/sqlite/structure');
 const { evaluateSqliteAdvisor, readSqliteAdvisorFacts } = require('../lib/sqlite/advisor');
 const { checkEndpoint, checkRegion, createDynamoClient } = require('../lib/dynamodb/client');
@@ -85,9 +86,9 @@ const isSqlEngine = profile => !NOT_SQL[profile.engine];
 function requireSqlEngine(profile, what) {
   if (!isSqlEngine(profile)) throw Object.assign(new Error(`${what} is not available for ${NOT_SQL[profile.engine]} connections yet`), { kind: 'unsupported_engine' });
 }
-// SQLite (#549) and DynamoDB (#550) read at level 1 only for now; MongoDB reads documents at
-// level 2 (#548): its changes arrive in a later step.
-const MAX_LEVEL = { mongo: 2, sqlite: 1, dynamodb: 1 };
+// MongoDB (#548) reads documents and SQLite files (#549) rows at level 2: their changes arrive in
+// later steps. DynamoDB (#550) reads at level 1 for now.
+const MAX_LEVEL = { mongo: 2, sqlite: 2, dynamodb: 1 };
 /** Changes to rows: SQLite files are read-only in KUA for now (#549). */
 function requireWritableEngine(profile) {
   if (profile.engine === 'sqlite') throw Object.assign(new Error('KUA opens SQLite files read-only for now; changes come in a later step'), { kind: 'unsupported_engine' });
@@ -550,6 +551,11 @@ function createMysqlRouter({
   router.post('/explain', readRoute('MySQL query explained', async (profile, req) => {
     // PostgreSQL (#546): its own guard, schemas and column origins (lib/postgres/agentRead.js).
     if (profile.engine === 'postgres') return runAgentRead(createClient(profile).session, profile, { sql: req.body?.sql, mode: 'explain' });
+    // SQLite (#549): the read-only reader decides what runs (lib/sqlite/agentRead.js).
+    if (profile.engine === 'sqlite') {
+      const answer = await sqliteAgentExplain(createClient(profile).session, { sql: req.body?.sql });
+      return { answer, details: { steps: answer.plan.length } };
+    }
     const parsed = parseReadStatement(req.body?.sql, { mode: 'explain' });
     const answer = await safeSession(profile, parsed, async (query, server) => {
       // MariaDB has no FORMAT=TRADITIONAL.
@@ -561,6 +567,10 @@ function createMysqlRouter({
 
   router.post('/query', readRoute('MySQL rows read', async (profile, req) => {
     if (profile.engine === 'postgres') return runAgentRead(createClient(profile).session, profile, { sql: req.body?.sql, limit: req.body?.limit, mode: 'read' });
+    if (profile.engine === 'sqlite') {
+      const answer = await sqliteAgentRead(createClient(profile).session, { sql: req.body?.sql, limit: req.body?.limit }, { mask: profile.maskColumns || [] });
+      return { answer, details: { statement: answer.statement, rows: answer.rowCount, truncated: answer.truncated, masked: answer.masked } };
+    }
     const parsed = parseReadStatement(req.body?.sql, { mode: 'read', limit: req.body?.limit });
     const answer = await safeSession(profile, parsed, async (query, server) => {
       const result = await query(parsed.sql, [], {

@@ -62,7 +62,7 @@ describe('SQLite files (#549)', () => {
     expect(wrapper.find('[data-test="mysql-processes"]').exists()).toBe(false)
   })
 
-  it('the dialog takes a file path, hides server settings and tunnels, and keeps agents at level 1', async () => {
+  it('the dialog takes a file path, hides server settings and tunnels, and takes agents up to level 2', async () => {
     const calls = respond(url => (url === '/api/cloud/mysql/test' ? [200, { ok: true, version: '3.54.1', engine: 'sqlite', latencyMs: 4, grants: ['read-only app.db'] }] : [200, {}]))
     window.kuaElectron = { openFileDialog: vi.fn(async () => '/home/me/app.db') }
     const wrapper = mount(DatabaseConnectModal, { props: { show: true }, attachTo: document.body, global: { stubs: { Teleport: true } } })
@@ -80,7 +80,12 @@ describe('SQLite files (#549)', () => {
     expect(wrapper.find('[data-test="db-sqlite-levels"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="db-agent-schemas"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="db-write-user"]').exists()).toBe(false)
-    expect(wrapper.findAll('[data-test="db-level"] option').map(option => option.attributes('disabled') !== undefined)).toEqual([false, false, true, true])
+    // Level 2 reads rows (#549); level 3 is not offered yet. Columns to mask are the connection's.
+    const levels = wrapper.findAll('[data-test="db-level"] option')
+    expect(levels[3].attributes('disabled')).toBeDefined()
+    expect(levels[3].text()).toMatch(/soon/i)
+    expect(levels[2].text()).not.toMatch(/soon/i)
+    expect(wrapper.find('[data-test="db-mask-columns"]').exists()).toBe(true)
     await wrapper.get('[data-test="db-test"]').trigger('click')
     await flushPromises()
     expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys).toEqual({ DB_ENGINE: 'sqlite', DB_SQLITE_PATH: '/home/me/app.db', MYSQL_ENVIRONMENT: 'development', MYSQL_AI_LEVEL: '0' })

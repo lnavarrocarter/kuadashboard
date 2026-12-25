@@ -8543,7 +8543,7 @@ export default {
   "databases.sqlite.fileHint": "A database file on this computer. KUA checks that it is SQLite before opening it.",
   "databases.sqlite.fileHintBrowser": "The absolute path of a database file on the computer KUA runs on. The desktop app offers a file picker.",
   "databases.sqlite.readOnly": "KUA opens the file read-only: nothing changes it, its journal or its WAL, even while another program writes to it. KUA never opens its own databases.",
-  "databases.sqlite.levelsHint": "SQLite files take agents to level 1 for now: reading rows (level 2) and approved changes (level 3) come later.",
+  "databases.sqlite.levelsHint": "SQLite files take agents up to level 2: one statement that reads rows, refused by the read-only reader if it would change anything, with sensitive columns masked. Approved changes (level 3) come later.",
   "databases.sqlite.fileSize": "File",
   "databases.sqlite.noStatistics": "Row counts come from the statistics ANALYZE leaves; this file has none yet, and KUA does not count rows to show them. PRAGMA optimize collects them.",
   "databases.sqlite.readOnlyView": "KUA opens SQLite files read-only, from this computer: there is no user to create or grant. Agents see the structure at level 1; rows and changes come in later steps.",

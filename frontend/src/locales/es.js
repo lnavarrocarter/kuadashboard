@@ -8542,7 +8542,7 @@ export default {
   "databases.sqlite.fileHint": "Un archivo de base de datos en este equipo. KUA comprueba que sea SQLite antes de abrirlo.",
   "databases.sqlite.fileHintBrowser": "La ruta absoluta de un archivo de base de datos en el equipo donde corre KUA. La app de escritorio ofrece un selector de archivos.",
   "databases.sqlite.readOnly": "KUA abre el archivo en solo lectura: nada lo cambia, ni a su journal o su WAL, aunque otro programa esté escribiendo en él. KUA nunca abre sus propias bases.",
-  "databases.sqlite.levelsHint": "Por ahora los archivos SQLite llevan a los agentes hasta el nivel 1: leer filas (nivel 2) y cambios aprobados (nivel 3) vienen después.",
+  "databases.sqlite.levelsHint": "Los archivos SQLite llevan a los agentes hasta el nivel 2: una sentencia que lee filas, rechazada por el lector de solo lectura si cambiaría algo, con las columnas sensibles enmascaradas. Los cambios aprobados (nivel 3) llegan después.",
   "databases.sqlite.fileSize": "Archivo",
   "databases.sqlite.noStatistics": "El conteo de filas sale de las estadísticas que deja ANALYZE; este archivo aún no las tiene, y KUA no cuenta filas para mostrarlas. PRAGMA optimize las reúne.",
   "databases.sqlite.readOnlyView": "KUA abre los archivos SQLite en solo lectura, desde este equipo: no hay usuario que crear ni permisos que dar. Los agentes ven la estructura en nivel 1; las filas y los cambios vienen en pasos siguientes.",
