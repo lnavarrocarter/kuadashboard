@@ -525,7 +525,7 @@ test('Redis connections (#547): metrics, key names and the advisor at level 1; S
   } finally { await subject.close(); }
 });
 
-test('SQLite files (#549): a path on this computer, level 1 reads of the real file, viewer and SQL editor read-only', async () => {
+test('SQLite files (#549): a path on this computer, level 1 and 2 reads of the real file, viewer and SQL editor read-only', async () => {
   const fs = require('node:fs');
   const os = require('node:os');
   const path = require('node:path');
@@ -535,10 +535,10 @@ test('SQLite files (#549): a path on this computer, level 1 reads of the real fi
   const db = new Database(file);
   db.exec("CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT); INSERT INTO users (email) VALUES ('ana@example.com');");
   db.close();
-  const base = { DB_ENGINE: 'sqlite', DB_SQLITE_PATH: file, MYSQL_AI_LEVEL: '2' };
+  const base = { DB_ENGINE: 'sqlite', DB_SQLITE_PATH: file, MYSQL_AI_LEVEL: '3' };
   const resolve = keys => resolveMysqlProfile('s', { getRawKeys: async () => keys });
   const profile = await resolve(base);
-  assert.deepEqual([profile.engine, profile.file, profile.policy.level, profile.user, profile.transport, profile.writer], ['sqlite', file, 1, null, null, null]);
+  assert.deepEqual([profile.engine, profile.file, profile.policy.level, profile.user, profile.transport, profile.writer], ['sqlite', file, 2, null, null, null]);
   await assert.rejects(resolve({ DB_ENGINE: 'sqlite' }), { kind: 'invalid_profile' });
   await assert.rejects(resolve({ ...base, DB_TRANSPORT: 'ssh' }), { kind: 'invalid_profile' });
   assert.deepEqual(await listWorkloadTargets({ listProfiles: async () => [{ id: 's', provider: 'mysql' }], getRawKeys: async () => ({ ...base, MYSQL_WORKLOAD: 'true' }) }), []);
@@ -552,7 +552,7 @@ test('SQLite files (#549): a path on this computer, level 1 reads of the real fi
     assert.equal(tested.body.ok, true, JSON.stringify(tested.body));
     assert.deepEqual([tested.body.engine, tested.body.grants], ['sqlite', ['read-only app.db']]);
     const overview = await subject.request('/overview', agent);
-    assert.deepEqual([overview.status, overview.body.server.engine, overview.body.policy.level], [200, 'sqlite', 1]);
+    assert.deepEqual([overview.status, overview.body.server.engine, overview.body.policy.level], [200, 'sqlite', 2]);
     assert.deepEqual(overview.body.tables.items.map(table => table.name), ['users']);
     assert.equal((await subject.request('/schemas/main', agent)).body.columns.items.length, 2);
     assert.equal((await subject.request('/health', agent)).body.status.journalMode, 'delete');
@@ -560,7 +560,11 @@ test('SQLite files (#549): a path on this computer, level 1 reads of the real fi
     assert.equal(advisor.status, 200);
     assert.ok(advisor.body.passed.includes('sqlite_no_primary_key'));
     assert.equal((await subject.request('/overview', { 'X-Profile-Id': 'off', 'X-KUA-Actor': 'mcp' })).status, 403);
-    assert.ok([400, 403].includes((await subject.request('/query', agent, { sql: 'SELECT 1' })).status));
+    // Level 2 (#549): one statement that reads, masked; anything else is refused by the reader.
+    const read2 = await subject.request('/query', agent, { sql: 'SELECT id, email FROM users' });
+    assert.deepEqual([read2.status, read2.body.rows, read2.body.masked], [200, [[1, '[masked]']], ['email']]);
+    assert.equal((await subject.request('/query', agent, { sql: 'DELETE FROM users' })).body.code, 'invalid_query');
+    assert.equal((await subject.request('/explain', agent, { sql: 'SELECT * FROM users WHERE id = 1' })).status, 200);
     // The person, in the desktop app: rows and SQL that reads; changes wait for a later step.
     const desktop = { 'X-Profile-Id': 's', 'X-KUA-Desktop-Token': TOKEN };
     const rows = await subject.request('/data/rows', desktop, { schema: 'main', table: 'users' });
