@@ -48,7 +48,9 @@ describe('SQLite files (#549)', () => {
     expect(wrapper.get('[data-test="mysql-card-file"]').text()).toContain('40 MiB')
     expect(wrapper.find('[data-test="mysql-card-schemas"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="sqlite-no-stats"]').exists()).toBe(true)
-    expect(wrapper.get('[data-test="mysql-level-2"] input').attributes('disabled')).toBeDefined()
+    // Level 2 reads rows (#549); level 3 is a later step.
+    expect(wrapper.get('[data-test="mysql-level-3"] input').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-test="mysql-level-2"] input').attributes('disabled')).toBeUndefined()
     expect(wrapper.get('[data-test="mysql-level-1"] input').attributes('disabled')).toBeUndefined()
     expect(wrapper.find('[data-test="mysql-level-soon"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="mysql-grant"]').exists()).toBe(false)
@@ -88,7 +90,16 @@ describe('SQLite files (#549)', () => {
     expect(wrapper.find('[data-test="db-mask-columns"]').exists()).toBe(true)
     await wrapper.get('[data-test="db-test"]').trigger('click')
     await flushPromises()
-    expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys).toEqual({ DB_ENGINE: 'sqlite', DB_SQLITE_PATH: '/home/me/app.db', MYSQL_ENVIRONMENT: 'development', MYSQL_AI_LEVEL: '0' })
+    expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys).toEqual({ DB_ENGINE: 'sqlite', DB_SQLITE_PATH: '/home/me/app.db', DB_SQLITE_WRITES: 'false', MYSQL_ENVIRONMENT: 'development', MYSQL_AI_LEVEL: '0' })
+    // Changes to the file (#549): off by default, and the dialog says what turning them on does.
+    await wrapper.get('[data-test="db-tab-main"]').trigger('click')
+    expect(wrapper.find('[data-test="db-sqlite-readonly"]').exists()).toBe(true)
+    await wrapper.get('[data-test="db-sqlite-writes"]').setValue(true)
+    expect(wrapper.find('[data-test="db-sqlite-readonly"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="db-sqlite-writes-hint"]').text()).toMatch(/copies the file/)
+    await wrapper.get('[data-test="db-test"]').trigger('click')
+    await flushPromises()
+    expect(calls.filter(call => call.url === '/api/cloud/mysql/test').at(-1).body.keys.DB_SQLITE_WRITES).toBe('true')
     wrapper.unmount()
   })
 

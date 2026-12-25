@@ -168,6 +168,8 @@
       <div v-if="lastApplied && !hasPending" class="dv-applied" data-test="data-applied">
         <i data-lucide="check-circle-2"></i>
         <span>{{ t('databases.edit.applied', { n: lastApplied.total }) }}</span>
+        <!-- SQLite (#549): the copy KUA took of the file before the change -->
+        <span v-if="'backup' in lastApplied" class="text-dim dv-backup" data-test="data-backup">{{ lastApplied.backup ? t('databases.edit.backup', { path: lastApplied.backup }) : t('databases.edit.noBackup') }}</span>
         <span class="dv-spacer"></span>
         <template v-if="lastApplied.undoId">
           <input v-if="page?.production" v-model="undoConfirm" class="ctrl-input dv-confirm" :placeholder="table" data-test="data-undo-confirm" />
@@ -282,7 +284,7 @@ const rangeText = computed(() => {
 })
 const readOnlyReason = computed(() => {
   if (!page.value?.keyKind) return t('databases.edit.readOnlyNoKey')
-  if (!page.value?.writer) return t('databases.edit.readOnlyNoWriter')
+  if (!page.value?.writer) return t(page.value?.engine === 'sqlite' ? 'databases.edit.readOnlySqlite' : 'databases.edit.readOnlyNoWriter')
   return t('databases.edit.readOnly')
 })
 
@@ -772,6 +774,7 @@ defineExpose({ state, save, buildEdits: () => buildEdits(page.value, state) })
 .dv-pending { background: color-mix(in srgb, var(--yellow) 16%, var(--bg-panel)); border: 1px solid var(--yellow); }
 .dv-applied { background: color-mix(in srgb, var(--green) 14%, var(--bg-panel)); border: 1px solid var(--green); }
 .dv-pending i, .dv-applied i { width: 16px; height: 16px; }
+.dv-backup { font-size: 12px; overflow-wrap: anywhere; }
 .dv-confirm { width: 160px; }
 .dv-review { width: min(860px, 94vw); }
 .dv-locked { align-self: center; color: var(--text-dim); }
