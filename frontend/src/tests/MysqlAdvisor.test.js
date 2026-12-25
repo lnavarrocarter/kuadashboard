@@ -66,4 +66,45 @@ describe('MysqlAdvisor (#541)', () => {
     await flushPromises()
     expect(calls.some(call => call.url.includes('/advisor?hours=168'))).toBe(true)
   })
+
+  it('Redis records its workload too (#603): commands per second, hit rate and commands by time', async () => {
+    const redisLoad = {
+      ...WORKLOAD, counters: { keyspace_hits: 300, keyspace_misses: 700, evicted_keys: 4 },
+      digests: [{ digest: 'GET', schema: null, text: 'GET', calls: 900, avgMs: 0.02, share: 0.7 }],
+    }
+    respond(url => [200, url.includes('/advisor') ? { ...REPORT, recording: true } : { recording: true, workload: redisLoad }])
+    const wrapper = mount(MysqlAdvisor, { props: { profileId: 'r1', engine: 'redis' } })
+    await flushPromises()
+    expect(wrapper.find('[data-test="mysql-advisor-recording"]').exists()).toBe(true)
+    const load = wrapper.get('[data-test="mysql-advisor-load"]').text()
+    expect(load).toContain('Commands/s')
+    expect(wrapper.get('[data-test="mysql-advisor-hit-rate"]').text()).toContain('30%')
+    expect(load).toContain('Keys evicted')
+    const digests = wrapper.get('[data-test="mysql-advisor-digests"]').text()
+    expect(digests).toContain('Command')
+    expect(digests).toContain('GET')
+    expect(wrapper.text()).toContain('Commands by time')
+  })
+
+  it('MongoDB shows operations per second, documents examined per returned and collections by time (#603)', async () => {
+    const mongoLoad = {
+      ...WORKLOAD, counters: { scanned_objects: 50000, returned_documents: 100 },
+      digests: [{ digest: 'shop.orders', schema: 'shop', text: 'orders', calls: 40, avgMs: 12, share: 0.9 }],
+    }
+    respond(url => [200, url.includes('/advisor') ? { ...REPORT, recording: true } : { recording: true, workload: mongoLoad }])
+    const wrapper = mount(MysqlAdvisor, { props: { profileId: 'g1', engine: 'mongo' } })
+    await flushPromises()
+    expect(wrapper.get('[data-test="mysql-advisor-load"]').text()).toContain('Operations/s')
+    expect(wrapper.get('[data-test="mysql-advisor-examined"]').text()).toContain('500')
+    expect(wrapper.get('[data-test="mysql-advisor-digests"]').text()).toContain('shop · orders')
+  })
+
+  it('SQLite and DynamoDB connections record no workload', async () => {
+    respond(url => [200, url.includes('/advisor') ? REPORT : {}])
+    for (const engine of ['sqlite', 'dynamodb']) {
+      const wrapper = mount(MysqlAdvisor, { props: { profileId: 'x', engine } })
+      await flushPromises()
+      expect(wrapper.find('[data-test="mysql-advisor-recording"]').exists()).toBe(false)
+    }
+  })
 })

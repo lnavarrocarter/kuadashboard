@@ -1,6 +1,6 @@
 <template>
   <div class="my-advisor" data-test="mysql-advisor">
-    <!-- Redis (#547) and MongoDB (#548) record no workload: their checks read the server's own counters and profiler. -->
+    <!-- SQLite files (#549) and DynamoDB (#550) record no workload; Redis and MongoDB do since #603. -->
     <section v-if="!noWorkload" class="my-recording" data-test="mysql-advisor-recording">
       <div class="my-recording-head">
         <label class="my-switch">
@@ -25,9 +25,12 @@
     <p v-if="loading && !report" class="text-dim">{{ t('mysql.advisor.loading') }}</p>
 
     <section v-if="workload?.enough" class="my-load" data-test="mysql-advisor-load">
-      <div class="my-stat"><span class="text-dim">{{ t(isPostgres ? 'databases.postgres.tps' : 'mysql.advisor.qps') }}</span><strong>{{ workload.rates.qps }}</strong></div>
+      <div class="my-stat"><span class="text-dim">{{ t(isPostgres ? 'databases.postgres.tps' : isRedis ? 'databases.redis.load.cps' : isMongo ? 'databases.mongo.load.ops' : 'mysql.advisor.qps') }}</span><strong>{{ workload.rates.qps }}</strong></div>
       <div class="my-stat"><span class="text-dim">{{ t('mysql.advisor.peakConnections') }}</span><strong>{{ workload.peak.threadsConnected }}</strong></div>
-      <div class="my-stat"><span class="text-dim">{{ t(isPostgres ? 'databases.postgres.peakActive' : 'mysql.advisor.peakRunning') }}</span><strong>{{ workload.peak.threadsRunning }}</strong></div>
+      <div class="my-stat"><span class="text-dim">{{ t(isPostgres ? 'databases.postgres.peakActive' : isRedis ? 'databases.redis.load.peakBlocked' : isMongo ? 'databases.mongo.load.peakActive' : 'mysql.advisor.peakRunning') }}</span><strong>{{ workload.peak.threadsRunning }}</strong></div>
+      <div v-if="isRedis && hitRate !== null" class="my-stat" :class="{ 'my-warn': hitRate < 0.8 }" data-test="mysql-advisor-hit-rate"><span class="text-dim">{{ t('databases.redis.load.hitRate') }}</span><strong>{{ percent(hitRate) }}</strong></div>
+      <div v-if="isRedis" class="my-stat" :class="{ 'my-warn': workload.counters.evicted_keys > 0 }"><span class="text-dim">{{ t('databases.redis.load.evicted') }}</span><strong>{{ workload.counters.evicted_keys }}</strong></div>
+      <div v-if="isMongo && examinedPerReturned !== null" class="my-stat" :class="{ 'my-warn': examinedPerReturned >= 100 }" data-test="mysql-advisor-examined"><span class="text-dim">{{ t('databases.mongo.load.examinedPerReturned') }}</span><strong>{{ examinedPerReturned }}</strong></div>
       <div v-if="workload.restarts" class="my-stat my-warn"><span class="text-dim">{{ t('mysql.advisor.restarts') }}</span><strong>{{ workload.restarts }}</strong></div>
       <svg v-if="sparkline" class="my-spark" viewBox="0 0 200 40" preserveAspectRatio="none" role="img" :aria-label="t(isPostgres ? 'databases.postgres.tpsOverTime' : 'mysql.advisor.qpsOverTime')">
         <polyline :points="sparkline" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" />
@@ -64,7 +67,23 @@
       </ul>
     </section>
 
-    <section v-if="workload?.digests?.length" class="my-digests">
+    <!-- Redis and MongoDB (#603): commands or collections, their calls and time; no rows per call. -->
+    <section v-if="workload?.digests?.length && (isRedis || isMongo)" class="my-digests">
+      <h4>{{ t(isRedis ? 'databases.redis.load.topCommands' : 'databases.mongo.load.topCollections') }}</h4>
+      <table class="cloud-table" data-test="mysql-advisor-digests">
+        <thead><tr>
+          <th>{{ t(isRedis ? 'mysql.advisor.field.command' : 'mysql.advisor.field.collection') }}</th><th>{{ t('mysql.advisor.field.calls') }}</th><th>{{ t('mysql.advisor.field.avgMs') }}</th><th>{{ t('mysql.advisor.field.share') }}</th>
+        </tr></thead>
+        <tbody>
+          <tr v-for="digest in workload.digests.slice(0, 15)" :key="`${digest.schema}:${digest.digest}`">
+            <td class="mono-xs my-text" :title="digest.text">{{ digest.schema ? `${digest.schema} · ` : '' }}{{ digest.text }}</td>
+            <td>{{ digest.calls }}</td><td>{{ digest.avgMs }}</td><td>{{ percent(digest.share) }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="text-dim my-hint">{{ t(isRedis ? 'databases.redis.load.commandsHint' : 'databases.mongo.load.collectionsHint') }}</p>
+    </section>
+    <section v-else-if="workload?.digests?.length" class="my-digests">
       <h4>{{ t('mysql.advisor.topStatements') }}</h4>
       <table class="cloud-table" data-test="mysql-advisor-digests">
         <thead><tr>
@@ -114,7 +133,19 @@ const recording = computed(() => Boolean(report.value?.recording))
 const isPostgres = computed(() => props.engine === 'postgres' || report.value?.server?.engine === 'postgres')
 const isRedis = computed(() => props.engine === 'redis' || props.engine === 'valkey')
 // SQLite (#549) keeps no statement statistics to record either.
-const noWorkload = computed(() => isRedis.value || ['mongo', 'sqlite', 'dynamodb'].includes(props.engine))
+const isMongo = computed(() => props.engine === 'mongo')
+const noWorkload = computed(() => ['sqlite', 'dynamodb'].includes(props.engine))
+// Redis (#603): the share of lookups that found their key, in the window.
+const hitRate = computed(() => {
+  const counters = workload.value?.counters || {}
+  const lookups = (counters.keyspace_hits || 0) + (counters.keyspace_misses || 0)
+  return lookups ? counters.keyspace_hits / lookups : null
+})
+// MongoDB (#603): documents examined for each one returned, in the window.
+const examinedPerReturned = computed(() => {
+  const counters = workload.value?.counters || {}
+  return counters.returned_documents ? Math.round((counters.scanned_objects || 0) / counters.returned_documents) : null
+})
 const coverage = computed(() => report.value?.coverage || { samples: 0, since: null })
 const lastError = computed(() => report.value?.lastError || null)
 const headers = () => ({ headers: { 'X-Profile-Id': props.profileId } })

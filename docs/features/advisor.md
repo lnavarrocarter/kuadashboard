@@ -94,6 +94,21 @@ For a PostgreSQL connection, **Databases → Advisor** runs its own checks on th
 
 **Record workload** works the same as for MySQL. It samples the database's counters (transactions, blocks, temporary files, deadlocks), its active sessions and, when `pg_stat_statements` is installed, the statements that extension normalizes (constants replaced by `$1`, `$2`…). Utility statements, which could carry values, are left out. Suggestions such as `DROP INDEX CONCURRENTLY`, `VACUUM (ANALYZE)` or `ALTER SYSTEM SET` are for you to review; KUA does not run them.
 
+### Redis, Valkey and MongoDB workload
+
+**Record workload** is also offered for Redis, Valkey and MongoDB connections. Every 5 minutes KUA keeps their counters and nothing else: no key name, value, document or filter.
+
+- **Redis and Valkey:** a sample comes from `INFO`. It keeps commands processed, cache hits and misses, evictions, expirations, connections received and rejected, connected and blocked clients, memory and the number of keys, plus the calls and time of each command by name (`commandstats`). The read user only needs `+info`. In a Redis Cluster every master is read and the numbers are added up. A `CONFIG RESETSTAT` counts as a reset, as a restart does, so no number goes negative.
+- **MongoDB:** a sample comes from `serverStatus` and `top`. It keeps operations by type, documents examined and returned, operation latencies, connections and active clients, plus the operations and time of each `database.collection`. Both commands need the `clusterMonitor` role. Without `top`, the counters are still kept and the advisor says why the collections are missing.
+
+With enough samples in the window, the advisor adds these checks:
+
+- **Redis and Valkey:** keys evicted in the window, a hit rate under 80% over at least 1,000 lookups, and commands slower than 1 ms on average.
+- **MongoDB:** 100 or more documents examined for each one returned, and a collection that takes half the time or more.
+- **Both:** server restarts.
+
+SQLite files and DynamoDB tables record no workload. A SQLite file keeps no statement statistics, and DynamoDB metrics are CloudWatch's, which are billed.
+
 ## Scheduled analysis
 
 Below the findings, **Scheduled analysis** makes KUA analyse that scope on its own, so the history and the posture alerts keep moving while nobody has the overview open: every 6, 12 or 24 hours on Pro, and also every hour on Team. A scheduled run calls the same route as the overview, so its results match an interactive scan.
