@@ -84,6 +84,7 @@
             <small>{{ t(`databases.mongo.levelHint.${level}`) }}</small>
           </label>
         </div>
+        <p v-if="policy.level === 3 && overview && !overview.hasWriter" class="text-dim mg-hint" data-test="mongo-no-writer">{{ t('databases.mongo.writerNeeded') }}</p>
         <p v-if="levelError" class="alert-error" role="alert">{{ levelError }}</p>
       </section>
       <details class="mg-grant">
@@ -211,19 +212,26 @@
     <div v-if="activeService === 'advisor'" class="tab-panel" data-test="mongo-advisor">
       <MysqlAdvisor :profile-id="profileId" engine="mongo" />
     </div>
+
+    <!-- Requests (#548, level 3): insertOne, updateOne and deleteOne agents asked for, approved in the desktop app -->
+    <div v-if="activeService === 'changes'" class="tab-panel" data-test="mongo-changes">
+      <MysqlChanges :profile-id="profileId" />
+    </div>
   </div>
 </template>
 
 <script setup>
 // The view of a MongoDB, Atlas or DocumentDB connection (#548, epic #552): the overview, the
 // collections of a database with their indexes and sampled field types, health and the advisor.
-// Level 1 only: nothing here reads a document's values.
+// Nothing here reads a document's values; agents read them at level 2 and request changes at level 3,
+// which the person approves under Requests.
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { createIcons, icons } from 'lucide'
 import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
 import { useEnvStore } from '../../stores/useEnvStore'
 import MysqlAdvisor from './MysqlAdvisor.vue'
+import MysqlChanges from './MysqlChanges.vue'
 
 const props = defineProps({
   profileId: { type: String, required: true },
@@ -238,8 +246,8 @@ const { apiFetch } = useApi()
 const envStore = useEnvStore()
 
 const LEVELS = [0, 1, 2, 3]
-// Levels 2 and 3 arrive in later steps of #548.
-const MAX_LEVEL = 1
+// Every level: documents at level 2, approved changes at level 3 (#548).
+const MAX_LEVEL = 3
 const CREATE_USER = "db.getSiblingDB('admin').createUser({ user: 'kua_ro', pwd: passwordPrompt(), roles: ['clusterMonitor', 'readAnyDatabase'] })"
 const PROFILER = "db.getSiblingDB('shop').setProfilingLevel(1, { slowms: 100 })"
 
