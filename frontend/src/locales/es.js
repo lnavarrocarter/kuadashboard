@@ -8593,7 +8593,7 @@ export default {
   "databases.mongo.agentDatabases": "Bases que los agentes pueden leer",
   "databases.mongo.agentDatabasesHint": "Separadas por comas. Vacío: todas menos admin, config y local.",
   "databases.mongo.maskFields": "Más campos a enmascarar",
-  "databases.mongo.maskFieldsHint": "Nombres de campo separados por comas, enmascarados como password, token o email. Los agentes tampoco pueden filtrar ni ordenar por ellos.",
+  "databases.mongo.maskFieldsHint": "Nombres de campo separados por comas, enmascarados como password, token o email. Como en MySQL, los agentes pueden filtrar y ordenar por ellos, pero no copiarlos con otro nombre.",
   "databases.import.noneCaches": "No hay cachés ElastiCache ni MemoryDB en {region}.",
   "databases.import.noneGcpCaches": "No hay instancias de Memorystore for Redis en {project}.",
   "databases.import.hintCaches": "KUA las lista con llamadas Describe y list gratuitas (ElastiCache, MemoryDB, Memorystore) y solo rellena el formulario; nunca lee un token AUTH ni una contraseña.",
