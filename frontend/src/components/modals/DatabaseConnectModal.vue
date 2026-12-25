@@ -51,6 +51,30 @@
             </div>
             <small class="text-dim" data-test="db-sqlite-readonly">{{ t('databases.sqlite.readOnly') }}</small>
           </template>
+          <!-- DynamoDB (#550): an AWS profile KUA already has, its region and, optionally, an endpoint. -->
+          <template v-else-if="activeTab === 'main' && isDynamo">
+            <div class="db-row">
+              <label class="field-label db-grow">
+                <span class="db-label">{{ t('databases.dynamo.awsProfile') }} <span class="db-required">*</span></span>
+                <select v-model="form.awsProfile" class="ctrl-select" data-test="db-aws-profile">
+                  <option value="" disabled>{{ t('databases.dynamo.chooseProfile') }}</option>
+                  <option v-for="option in awsProfiles" :key="option.id" :value="option.id">{{ option.label }}</option>
+                </select>
+              </label>
+              <label class="field-label db-grow">
+                <span class="db-label">{{ t('databases.dynamo.region') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+                <input v-model="form.awsRegion" class="ctrl-input" placeholder="us-east-1" autocomplete="off" data-test="db-aws-region" />
+              </label>
+            </div>
+            <small v-if="!awsProfiles.length" class="text-dim" data-test="db-aws-none">{{ t('databases.dynamo.noProfiles') }}</small>
+            <small v-else class="text-dim">{{ t('databases.dynamo.profileHint') }}</small>
+            <label class="field-label">
+              <span class="db-label">{{ t('databases.dynamo.endpoint') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+              <input v-model="form.dynamoEndpoint" class="ctrl-input code-input" placeholder="http://localhost:8000" autocomplete="off" data-test="db-dynamo-endpoint" />
+              <small class="text-dim">{{ t('databases.dynamo.endpointHint') }}</small>
+            </label>
+            <small class="text-dim" data-test="db-dynamo-cost">{{ t('databases.dynamo.freeCalls') }}</small>
+          </template>
           <template v-else-if="activeTab === 'main'">
             <label class="db-switch">
               <input type="checkbox" v-model="useString" data-test="db-use-string" @change="onStringToggle" />
@@ -262,13 +286,14 @@
             <small class="text-dim">{{ t('databases.connect.levelHint') }}</small>
             <small v-if="isMongo" class="text-dim" data-test="db-mongo-levels">{{ t('databases.mongo.levelsHint') }}</small>
             <small v-if="isSqlite" class="text-dim" data-test="db-sqlite-levels">{{ t('databases.sqlite.levelsHint') }}</small>
+            <small v-if="isDynamo" class="text-dim" data-test="db-dynamo-levels">{{ t('databases.dynamo.levelsHint') }}</small>
             <!-- Schemas and DDL are for SQL engines. Redis (#547) masks key and field names and takes a write user for level 3. -->
-            <label v-if="!isRedis && !isMongo && !isSqlite" class="field-label">
+            <label v-if="!isRedis && !isMongo && !isSqlite && !isDynamo" class="field-label">
               <span class="db-label">{{ t('mysql.form.agentSchemas') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
               <input v-model="form.agentSchemas" class="ctrl-input" placeholder="shop, crm" data-test="db-agent-schemas" />
               <small class="text-dim">{{ t('mysql.form.agentSchemasHint') }}</small>
             </label>
-            <template v-if="!isMongo && !isSqlite">
+            <template v-if="!isMongo && !isSqlite && !isDynamo">
             <label class="field-label">
               <span class="db-label">{{ t(isRedis ? 'databases.redis.maskNames' : 'mysql.form.maskColumns') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
               <input v-model="form.maskColumns" class="ctrl-input" :placeholder="isRedis ? 'nickname, iban' : 'salary, diagnosis'" data-test="db-mask-columns" />
@@ -301,7 +326,7 @@
               <span>{{ result.performanceSchema === false ? t('databases.connect.psOff') : result.performanceSchema ? t('databases.connect.psOn') : '' }}</span>
               <span v-if="result.writer" :class="result.writer.ok ? '' : 'text-red'">{{ result.writer.ok ? t('databases.connect.writerOk') : t('databases.connect.writerBad', { error: result.writer.error }) }}</span>
               <details v-if="result.grants?.length">
-                <summary>{{ t(isSqlite ? 'databases.sqlite.access' : 'databases.connect.grants', { n: result.grants.length }) }}</summary>
+                <summary>{{ t(isSqlite ? 'databases.sqlite.access' : isDynamo ? 'databases.dynamo.access' : 'databases.connect.grants', { n: result.grants.length }) }}</summary>
                 <pre class="db-grants">{{ result.grants.join('\n') }}</pre>
               </details>
             </template>
@@ -332,7 +357,7 @@
 <script setup>
 // The connect dialog of the Databases tab (#544, epic #552): name, group, server type and the
 // connection by fields or URL, tested before it is saved. MySQL and MariaDB today; the other
-// engines of the epic appear as coming soon. MongoDB (#548) and SQLite files (#549) at level 1. Raising what agents may do still needs the desktop
+// engines of the epic appear as coming soon. MongoDB (#548), SQLite files (#549) and DynamoDB (#550) at level 1. Raising what agents may do still needs the desktop
 // app (#539): the server answers DESKTOP_REQUIRED and the dialog shows it.
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { createIcons, icons } from 'lucide'
@@ -360,7 +385,7 @@ const ENGINES = [
   { id: 'redis', label: 'Redis / Valkey', icon: 'layers', ready: true, port: 6379 },
   { id: 'mongo', label: 'MongoDB', icon: 'leaf', ready: true, port: 27017 },
   { id: 'sqlite', label: 'SQLite', icon: 'file', ready: true },
-  { id: 'dynamodb', label: 'DynamoDB', icon: 'table', ready: false, issue: 550 },
+  { id: 'dynamodb', label: 'DynamoDB', icon: 'table', ready: true },
   { id: 'firestore', label: 'Firestore', icon: 'flame', ready: false, issue: 550 },
 ]
 const MYSQL_FAMILY = new Set(['mysql', 'mariadb'])
@@ -393,6 +418,8 @@ const blank = () => ({
   mongoMode: 'standalone', mongoHosts: '', replicaSet: '', authSource: '',
   // SQLite (#549): the file's absolute path on this computer.
   sqlitePath: '',
+  // DynamoDB (#550): an AWS profile id (or local:<name>), a region and an optional endpoint.
+  awsProfile: '', awsRegion: '', dynamoEndpoint: '',
 })
 const form = reactive(blank())
 const NO_SECRETS = () => ({ MYSQL_PASSWORD: false, MYSQL_WRITE_PASSWORD: false, DB_SSH_PASSWORD: false, DB_SSH_PRIVATE_KEY: false, DB_SSH_PASSPHRASE: false, DB_PROXY_PASSWORD: false, DB_REDIS_SENTINEL_PASSWORD: false })
@@ -418,9 +445,22 @@ const isMongo = computed(() => form.engine === 'mongo')
 const isSrv = computed(() => isMongo.value && form.mongoMode === 'srv')
 const isSqlite = computed(() => form.engine === 'sqlite')
 // MongoDB (#548) and SQLite (#549) connections take agents to level 1 for now: reading values and changes come later.
-const maxLevel = computed(() => (isMongo.value || isSqlite.value ? '1' : ''))
-// A SQLite file has no server to tunnel to: its dialog has the main and agents tabs only.
-const visibleTabs = computed(() => (isSqlite.value ? TABS.filter(tab => !TRANSPORT_TABS.has(tab.id)) : TABS))
+const isDynamo = computed(() => form.engine === 'dynamodb')
+const maxLevel = computed(() => (isMongo.value || isSqlite.value || isDynamo.value ? '1' : ''))
+// A SQLite file and the DynamoDB API take no tunnel: their dialog has the main and agents tabs only.
+const noTransport = computed(() => isSqlite.value || isDynamo.value)
+const visibleTabs = computed(() => (noTransport.value ? TABS.filter(tab => !TRANSPORT_TABS.has(tab.id)) : TABS))
+// The AWS profiles KUA has: stored ones, and those of ~/.aws when the AWS plugin can list them.
+const localAwsProfiles = ref([])
+const awsProfiles = computed(() => [
+  ...envStore.profiles.filter(profile => profile.provider === 'aws').map(profile => ({ id: profile.id, label: profile.name })),
+  ...localAwsProfiles.value.map(profile => ({ id: `local:${profile.name}`, label: `${profile.name} (~/.aws)` })),
+  // A profile saved before and no longer listed stays selectable, so editing keeps it.
+  ...(form.awsProfile && !envStore.profiles.some(profile => profile.id === form.awsProfile) && !localAwsProfiles.value.some(profile => `local:${profile.name}` === form.awsProfile) ? [{ id: form.awsProfile, label: form.awsProfile }] : []),
+])
+async function loadLocalAwsProfiles() {
+  try { localAwsProfiles.value = await apiFetch('/api/cloud/aws/local-profiles') || [] } catch { localAwsProfiles.value = [] }
+}
 // The desktop app offers its file picker; in a browser the person types the path.
 const canBrowse = typeof window !== 'undefined' && typeof window.kuaElectron?.openFileDialog === 'function'
 async function browseFile() {
@@ -431,7 +471,7 @@ async function browseFile() {
   if (chosen) form.sqlitePath = chosen
 }
 // A Redis server may have no user: the default one (#547); a MongoDB server may run without authentication (#548).
-const canTest = computed(() => (isSqlite.value ? Boolean(form.sqlitePath.trim()) : Boolean((form.host.trim() || form.socket.trim()) && (form.user.trim() || isRedis.value || isMongo.value) && (!isSentinel.value || form.redisMaster.trim()) && !stringError.value)))
+const canTest = computed(() => (isSqlite.value ? Boolean(form.sqlitePath.trim()) : isDynamo.value ? Boolean(form.awsProfile) : Boolean((form.host.trim() || form.socket.trim()) && (form.user.trim() || isRedis.value || isMongo.value) && (!isSentinel.value || form.redisMaster.trim()) && !stringError.value)))
 const canSave = computed(() => Boolean(form.name.trim() && canTest.value))
 
 function chooseEngine(id) {
@@ -460,14 +500,16 @@ function onStringToggle() {
   if (useString.value) connectionString.value = form.host || form.socket ? buildConnectionString(form) : ''
 }
 
-/** The keys of a SQLite connection: its file, environment and level; no server settings. */
-function sqliteKeys() {
-  return { DB_ENGINE: 'sqlite', DB_SQLITE_PATH: form.sqlitePath.trim(), MYSQL_ENVIRONMENT: form.environment, MYSQL_AI_LEVEL: form.level, DB_TRANSPORT: 'direct' }
+/** The keys of a SQLite file or a DynamoDB connection: no server, user or tunnel settings. */
+function serverlessKeys() {
+  const common = { MYSQL_ENVIRONMENT: form.environment, MYSQL_AI_LEVEL: form.level, DB_TRANSPORT: 'direct' }
+  if (isSqlite.value) return { DB_ENGINE: 'sqlite', DB_SQLITE_PATH: form.sqlitePath.trim(), ...common }
+  return { DB_ENGINE: 'dynamodb', DB_AWS_PROFILE: form.awsProfile, DB_AWS_REGION: form.awsRegion.trim(), DB_DYNAMODB_ENDPOINT: form.dynamoEndpoint.trim(), ...common }
 }
 
 /** The profile keys of the form; on edit, only what changed, and never a blank password. */
 function keysOf() {
-  const keys = isSqlite.value ? sqliteKeys() : {
+  const keys = noTransport.value ? serverlessKeys() : {
     DB_ENGINE: form.engine,
     MYSQL_HOST: form.socket.trim() ? '' : form.host.trim(),
     MYSQL_PORT: form.socket.trim() ? '' : String(form.port || '').trim(),
@@ -502,7 +544,7 @@ function keysOf() {
       ...(isSrv.value ? { MYSQL_PORT: '' } : {}),
     } : {}),
   }
-  if (isSqlite.value) return isEdit.value
+  if (noTransport.value) return isEdit.value
     ? Object.fromEntries(Object.entries(keys).filter(([key, value]) => String(original[key] ?? '') !== value))
     : Object.fromEntries(Object.entries(keys).filter(([key, value]) => value !== '' && !(key === 'DB_TRANSPORT' && value === 'direct')))
   if (isSentinel.value && form.sentinelPassword) keys.DB_REDIS_SENTINEL_PASSWORD = form.sentinelPassword
@@ -600,6 +642,7 @@ async function load() {
       mongoMode: ['1', 'true', 'yes', 'on'].includes(String(settings.DB_MONGO_SRV || '').toLowerCase()) ? 'srv' : settings.DB_MONGO_HOSTS || settings.DB_MONGO_REPLICA_SET ? 'replicaset' : 'standalone',
       mongoHosts: settings.DB_MONGO_HOSTS || '', replicaSet: settings.DB_MONGO_REPLICA_SET || '', authSource: settings.DB_MONGO_AUTH_SOURCE || '',
       sqlitePath: settings.DB_SQLITE_PATH || '',
+      awsProfile: settings.DB_AWS_PROFILE || '', awsRegion: settings.DB_AWS_REGION || '', dynamoEndpoint: settings.DB_DYNAMODB_ENDPOINT || '',
     })
     savedLevel.value = form.level
     // What the form shows for a key that was never stored counts as unchanged.
@@ -625,7 +668,8 @@ function refreshIcons() {
 watch(() => [props.show, props.profileId], ([show]) => { if (show) load() }, { immediate: true })
 watch(activeTab, refreshIcons)
 // A SQLite file takes no tunnel: leaving a transport tab or setting behind would hide it.
-watch(isSqlite, sqlite => { if (sqlite && TRANSPORT_TABS.has(activeTab.value)) activeTab.value = 'main'; refreshIcons() })
+watch(noTransport, none => { if (none && TRANSPORT_TABS.has(activeTab.value)) activeTab.value = 'main'; refreshIcons() })
+watch(isDynamo, dynamo => { if (dynamo && !localAwsProfiles.value.length) loadLocalAwsProfiles() }, { immediate: true })
 
 defineExpose({ form, keysOf })
 </script>

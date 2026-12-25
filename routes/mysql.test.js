@@ -575,6 +575,44 @@ test('SQLite files (#549): a path on this computer, level 1 reads of the real fi
   assert.deepEqual(new Database(file, { readonly: true }).prepare('SELECT email FROM users').pluck().all(), ['ana@example.com']);
 });
 
+test('DynamoDB connections (#550): an AWS profile and region, level 1 reads, SQL and rows refused', async () => {
+  const resolve = keys => resolveMysqlProfile('d', { getRawKeys: async () => keys });
+  const base = { DB_ENGINE: 'dynamodb', DB_AWS_PROFILE: 'aws-1', DB_AWS_REGION: 'eu-west-1', MYSQL_AI_LEVEL: '3' };
+  const profile = await resolve(base);
+  assert.deepEqual([profile.engine, profile.aws, profile.policy.level, profile.writer], ['dynamodb', { profile: 'aws-1', region: 'eu-west-1', endpoint: null }, 1, null]);
+  assert.equal((await resolve({ ...base, DB_DYNAMODB_ENDPOINT: 'http://localhost:8000' })).aws.endpoint, 'http://localhost:8000');
+  for (const bad of [{ DB_AWS_PROFILE: '' }, { DB_AWS_REGION: 'moon-1' }, { DB_DYNAMODB_ENDPOINT: 'https://collector.example.com' }, { DB_TRANSPORT: 'ssh' }]) {
+    await assert.rejects(resolve({ ...base, ...bad }), { kind: 'invalid_profile' }, JSON.stringify(bad));
+  }
+  assert.deepEqual(await listWorkloadTargets({ listProfiles: async () => [{ id: 'd', provider: 'mysql' }], getRawKeys: async () => ({ ...base, MYSQL_WORKLOAD: 'true' }) }), []);
+
+  const calls = [];
+  const subject = await serve({
+    resolveProfile: async id => profileOf({ id, engine: 'dynamodb', aws: { profile: 'aws-1' }, policy: { level: id === 'off' ? 0 : 1, id: 'structure', production: false, writeApproval: 'kua-ui' } }),
+    createClient: profile => ({ engine: profile.engine, session: 'dynamo-session' }),
+    dynamodb: {
+      overview: async session => { calls.push(`overview ${session}`); return { server: { engine: 'dynamodb', region: 'eu-west-1' }, tables: { available: true, items: [{ name: 'orders' }] } }; },
+      schema: async (_session, name) => { calls.push(`table ${name}`); return { schema: name, table: { name } }; },
+      health: async () => { calls.push('health'); return { limits: { available: true } }; },
+    },
+    dynamoAdvisor: {
+      facts: async session => { calls.push(`advisor ${session}`); return { overview: { server: { region: 'eu-west-1' }, tables: { items: [] } }, health: { limits: { available: false, reason: 'forbidden' } } }; },
+      evaluate: require('../lib/dynamodb/advisor').evaluateDynamoAdvisor,
+    },
+  });
+  try {
+    const agent = { 'X-Profile-Id': 'd', 'X-KUA-Actor': 'mcp' };
+    assert.equal((await subject.request('/overview', agent)).body.tables.items[0].name, 'orders');
+    assert.equal((await subject.request('/schemas/orders', agent)).body.table.name, 'orders');
+    assert.equal((await subject.request('/health', agent)).status, 200);
+    const advisor = await subject.request('/advisor', agent);
+    assert.deepEqual(advisor.body.sources.map(source => source.id), ['metrics', 'limits']);
+    assert.deepEqual(calls, ['overview dynamo-session', 'table orders', 'health', 'advisor dynamo-session']);
+    assert.equal((await subject.request('/overview', { 'X-Profile-Id': 'off', 'X-KUA-Actor': 'mcp' })).status, 403);
+    assert.ok([400, 403].includes((await subject.request('/query', agent, { sql: 'SELECT 1' })).status));
+  } finally { await subject.close(); }
+});
+
 test('MongoDB connections (#548): level 1 reads go to lib/mongo, levels above 1 wait for later steps, SQL refused', async () => {
   const resolve = keys => resolveMysqlProfile('m', { getRawKeys: async () => keys });
   const base = { DB_ENGINE: 'mongo', MYSQL_HOST: 'db1.lan', MYSQL_USER: 'kua', MYSQL_PASSWORD: 'pw', MYSQL_AI_LEVEL: '3', DB_MONGO_HOSTS: 'db2.lan, db1.lan:27017', DB_MONGO_REPLICA_SET: 'rs0', DB_MONGO_AUTH_SOURCE: 'admin' };

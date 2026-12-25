@@ -114,7 +114,7 @@ const recording = computed(() => Boolean(report.value?.recording))
 const isPostgres = computed(() => props.engine === 'postgres' || report.value?.server?.engine === 'postgres')
 const isRedis = computed(() => props.engine === 'redis' || props.engine === 'valkey')
 // SQLite (#549) keeps no statement statistics to record either.
-const noWorkload = computed(() => isRedis.value || ['mongo', 'sqlite'].includes(props.engine))
+const noWorkload = computed(() => isRedis.value || ['mongo', 'sqlite', 'dynamodb'].includes(props.engine))
 const coverage = computed(() => report.value?.coverage || { samples: 0, since: null })
 const lastError = computed(() => report.value?.lastError || null)
 const headers = () => ({ headers: { 'X-Profile-Id': props.profileId } })

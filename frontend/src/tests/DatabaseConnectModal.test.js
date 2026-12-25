@@ -34,7 +34,7 @@ describe('DatabaseConnectModal (#544)', () => {
     const wrapper = mountModal()
     await flushPromises()
     // Engines not built yet are visible but cannot be chosen.
-    expect(wrapper.get('[data-test="db-engine-dynamodb"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-test="db-engine-firestore"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-test="db-engine-mariadb"]').attributes('disabled')).toBeUndefined()
 
     await wrapper.get('[data-test="db-name"]').setValue('Shop')

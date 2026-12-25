@@ -158,6 +158,14 @@ db.getSiblingDB('admin').createUser({ user: 'kua_ro', pwd: '…', roles: ['clust
 
 In the desktop app the person also browses rows in the data viewer and runs `SELECT`, `WITH`, `VALUES` and `EXPLAIN` in the SQL editor; KUA checks each statement reads rows and changes nothing before running it.
 
+**DynamoDB tables at level 1.** A DynamoDB connection (engine `dynamodb`) shows the tables of an AWS profile KUA already has, stored in Profiles or `local:<name>` from `~/.aws`, in one region (the profile's when empty). It asks for no new credentials, and it takes no tunnel. An endpoint is accepted only for DynamoDB Local on this computer (`http://localhost:8000`) or an `https://…amazonaws.com` endpoint, so the profile's credentials go nowhere else. At level 1 KUA makes only calls DynamoDB does not bill: `ListTables`, `DescribeTable`, `DescribeContinuousBackups`, `DescribeTimeToLive` and `DescribeLimits`, which is also the IAM policy it needs. It never runs `Query`, `Scan` or `GetItem` and never reads an item. Agents see:
+
+- **Structure** (`describe_database`): without `schema`, the tables with their partition and sort keys, capacity mode, item count and size as DynamoDB reports them (it updates them about every six hours), global and local indexes with their projection, point-in-time recovery, TTL, deletion protection, streams and replicas; with `schema` set to a table name, that table with its attribute definitions.
+- **Health:** the account's read and write capacity limits in the region.
+- **Advisor:** tables without point-in-time recovery (high in production), production tables without deletion protection, tables or indexes not `ACTIVE`, provisioned capacity at 80 % or more of the account limit, and global indexes with projection `ALL` on tables of 1 GiB or more. Consumed capacity and unused indexes need CloudWatch metrics, which are billed: the advisor says it did not read them.
+
+Query and Scan with their consumed capacity shown first (level 2) and approved item changes (level 3) come in later steps of #550.
+
 - `describe_database` without `schema` gives the server, memory, clients and keyspace. With `schema` `db0`, `db1`… it gives a first page of key names, grouped by prefix.
 - `database_health` gives the slow log by command name and duration, never its arguments, plus a summary of clients (never their addresses) and latency events.
 - `list_redis_keys` walks the keyspace with `SCAN` and stops at its count, and its cursor continues from there. `KEYS` is never used.

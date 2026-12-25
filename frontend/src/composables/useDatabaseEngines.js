@@ -34,6 +34,8 @@ export const isRedisEngine = engine => engine === 'redis' || engine === 'valkey'
 export const isMongoEngine = engine => engine === 'mongo'
 // SQLite files (#549): SQL, one schema, read-only for now.
 export const isSqliteEngine = engine => engine === 'sqlite'
+// DynamoDB tables of an AWS profile (#550): tables and indexes, no SQL.
+export const isDynamoEngine = engine => engine === 'dynamodb'
 
 export function useDatabaseEngines() {
   return { engines, refresh: refreshDatabaseEngines, engineOf: databaseEngineOf }
