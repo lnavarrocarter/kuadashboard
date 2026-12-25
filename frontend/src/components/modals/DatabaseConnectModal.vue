@@ -296,6 +296,28 @@
                 <small class="text-dim">{{ t('databases.connect.hostKeyHint') }}</small>
               </div>
             </template>
+            <!-- AWS Systems Manager (#551): port forwarding through an instance with the SSM agent. -->
+            <template v-else-if="activeTab === 'ssm'">
+              <label class="field-label">
+                <span class="db-label">{{ t('databases.ssm.target') }} <span class="db-required">*</span></span>
+                <input v-model="form.ssmTarget" class="ctrl-input code-input" placeholder="i-0123456789abcdef0" autocomplete="off" :disabled="form.transport !== 'ssm'" data-test="db-ssm-target" />
+                <small class="text-dim">{{ t('databases.ssm.targetHint') }}</small>
+              </label>
+              <div class="db-row">
+                <label class="field-label db-grow">
+                  <span class="db-label">{{ t('databases.dynamo.awsProfile') }} <span class="db-required">*</span></span>
+                  <select v-model="form.awsProfile" class="ctrl-select" :disabled="form.transport !== 'ssm'" data-test="db-ssm-profile">
+                    <option value="" disabled>{{ t('databases.dynamo.chooseProfile') }}</option>
+                    <option v-for="option in awsProfiles" :key="option.id" :value="option.id">{{ option.label }}</option>
+                  </select>
+                </label>
+                <label class="field-label db-grow">
+                  <span class="db-label">{{ t('databases.dynamo.region') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+                  <input v-model="form.awsRegion" class="ctrl-input" placeholder="eu-west-1" autocomplete="off" :disabled="form.transport !== 'ssm'" data-test="db-ssm-region" />
+                </label>
+              </div>
+              <small class="text-dim" data-test="db-ssm-hint">{{ t('databases.ssm.hint') }}</small>
+            </template>
             <template v-else>
               <div class="db-row">
                 <label class="field-label db-grow">
@@ -457,9 +479,10 @@ const TABS = [
   { id: 'ssh', icon: 'terminal', labelKey: 'databases.connect.tab.ssh' },
   { id: 'socks', icon: 'shuffle', labelKey: 'databases.connect.tab.socks' },
   { id: 'http', icon: 'globe', labelKey: 'databases.connect.tab.http' },
+  { id: 'ssm', icon: 'cloud', labelKey: 'databases.connect.tab.ssm' },
   { id: 'agents', icon: 'bot', labelKey: 'databases.connect.tab.agents' },
 ]
-const TRANSPORT_TABS = new Set(['ssh', 'socks', 'http'])
+const TRANSPORT_TABS = new Set(['ssh', 'socks', 'http', 'ssm'])
 const TLS_MODES = ['verify', 'verify-ca', 'off']
 const FAILURE_KINDS = new Set(['invalid_credentials', 'unreachable', 'timeout', 'tls', 'invalid_profile', 'forbidden', 'ssh_auth', 'ssh_failed', 'proxy_auth', 'proxy_failed', 'host_key_unknown', 'host_key_changed'])
 
@@ -478,6 +501,7 @@ const blank = () => ({
   awsProfile: '', awsRegion: '', dynamoEndpoint: '',
   // IAM sign-in to RDS and Aurora (#551): password or aws-iam, signed with awsProfile.
   auth: 'password',
+  ssmTarget: '',
 })
 const form = reactive(blank())
 const NO_SECRETS = () => ({ MYSQL_PASSWORD: false, MYSQL_WRITE_PASSWORD: false, DB_SSH_PASSWORD: false, DB_SSH_PRIVATE_KEY: false, DB_SSH_PASSPHRASE: false, DB_PROXY_PASSWORD: false, DB_REDIS_SENTINEL_PASSWORD: false })
@@ -587,7 +611,7 @@ async function browseFile() {
   if (chosen) form.sqlitePath = chosen
 }
 // A Redis server may have no user: the default one (#547); a MongoDB server may run without authentication (#548).
-const canTest = computed(() => (isSqlite.value ? Boolean(form.sqlitePath.trim()) : isDynamo.value ? Boolean(form.awsProfile) : Boolean((form.host.trim() || form.socket.trim()) && (form.user.trim() || isRedis.value || isMongo.value) && (!isSentinel.value || form.redisMaster.trim()) && (!isIam.value || Boolean(form.awsProfile)) && !stringError.value)))
+const canTest = computed(() => (isSqlite.value ? Boolean(form.sqlitePath.trim()) : isDynamo.value ? Boolean(form.awsProfile) : Boolean((form.host.trim() || form.socket.trim()) && (form.user.trim() || isRedis.value || isMongo.value) && (!isSentinel.value || form.redisMaster.trim()) && (!isIam.value || Boolean(form.awsProfile)) && (form.transport !== 'ssm' || Boolean(form.awsProfile && form.ssmTarget.trim())) && !stringError.value)))
 const canSave = computed(() => Boolean(form.name.trim() && canTest.value))
 
 function chooseEngine(id) {
@@ -642,8 +666,10 @@ function keysOf() {
     MYSQL_ALLOW_DDL: form.allowDdl ? 'true' : 'false',
     DB_TRANSPORT: form.transport,
     DB_AUTH: isIam.value ? 'aws-iam' : '',
-    DB_AWS_PROFILE: isIam.value ? form.awsProfile : '',
-    DB_AWS_REGION: isIam.value ? form.awsRegion.trim() : '',
+    // One AWS profile signs IAM tokens and starts the SSM session (#551).
+    DB_AWS_PROFILE: isIam.value || form.transport === 'ssm' ? form.awsProfile : '',
+    DB_AWS_REGION: isIam.value || form.transport === 'ssm' ? form.awsRegion.trim() : '',
+    DB_SSM_TARGET: form.transport === 'ssm' ? form.ssmTarget.trim() : '',
     ...(isRedis.value ? {
       DB_REDIS_MODE: form.redisMode,
       DB_REDIS_MASTER: isSentinel.value ? form.redisMaster.trim() : '',
@@ -672,7 +698,7 @@ function keysOf() {
     if (form.sshAuth === 'password' && form.sshPassword) Object.assign(keys, { DB_SSH_PASSWORD: form.sshPassword, ...(stored.DB_SSH_PRIVATE_KEY ? { DB_SSH_PRIVATE_KEY: '', DB_SSH_PASSPHRASE: '' } : {}) })
     if (form.sshAuth === 'key' && form.sshPrivateKey) Object.assign(keys, { DB_SSH_PRIVATE_KEY: form.sshPrivateKey.trim(), ...(stored.DB_SSH_PASSWORD ? { DB_SSH_PASSWORD: '' } : {}) })
     if (form.sshAuth === 'key' && form.sshPassphrase) keys.DB_SSH_PASSPHRASE = form.sshPassphrase
-  } else if (form.transport !== 'direct') {
+  } else if (form.transport !== 'direct' && form.transport !== 'ssm') {
     Object.assign(keys, { DB_PROXY_HOST: form.proxyHost.trim(), DB_PROXY_PORT: String(form.proxyPort || '').trim(), DB_PROXY_USER: form.proxyUser.trim() })
     if (form.proxyPassword) keys.DB_PROXY_PASSWORD = form.proxyPassword
   }
@@ -767,6 +793,7 @@ async function load() {
       sqlitePath: settings.DB_SQLITE_PATH || '',
       awsProfile: settings.DB_AWS_PROFILE || '', awsRegion: settings.DB_AWS_REGION || '', dynamoEndpoint: settings.DB_DYNAMODB_ENDPOINT || '',
       auth: settings.DB_AUTH === 'aws-iam' ? 'aws-iam' : 'password',
+      ssmTarget: settings.DB_SSM_TARGET || '',
     })
     savedLevel.value = form.level
     // What the form shows for a key that was never stored counts as unchanged.
@@ -793,7 +820,7 @@ watch(() => [props.show, props.profileId], ([show]) => { if (show) load() }, { i
 watch(activeTab, refreshIcons)
 // A SQLite file takes no tunnel: leaving a transport tab or setting behind would hide it.
 watch(noTransport, none => { if (none && TRANSPORT_TABS.has(activeTab.value)) activeTab.value = 'main'; refreshIcons() })
-watch(() => isDynamo.value || isIam.value, needs => { if (needs && !localAwsProfiles.value.length) loadLocalAwsProfiles() }, { immediate: true })
+watch(() => isDynamo.value || isIam.value || activeTab.value === 'ssm', needs => { if (needs && !localAwsProfiles.value.length) loadLocalAwsProfiles() }, { immediate: true })
 
 defineExpose({ form, keysOf })
 </script>

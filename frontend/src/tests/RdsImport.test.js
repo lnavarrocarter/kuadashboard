@@ -83,3 +83,32 @@ describe('Import from AWS and IAM sign-in (#551)', () => {
     wrapper.unmount()
   })
 })
+
+describe('SSM tunnel (#551)', () => {
+  beforeEach(() => { setActivePinia(createPinia()); settings.lang = 'en' })
+
+  it('the SSM tab takes an instance and an AWS profile, needs both to test, and sends no proxy keys', async () => {
+    const calls = respond(url => (url === '/api/cloud/aws/local-profiles' ? [200, []] : url === '/api/cloud/mysql/test' ? [200, { ok: true, version: '16.4', engine: 'postgres', transport: 'ssm', grants: [] }] : [200, {}]))
+    useEnvStore().profiles = [{ id: 'aws-1', name: 'Prod', provider: 'aws' }]
+    const wrapper = mount(DatabaseConnectModal, { props: { show: true }, attachTo: document.body, global: { stubs: { Teleport: true } } })
+    await flushPromises()
+    await wrapper.get('[data-test="db-engine-postgres"]').trigger('click')
+    await wrapper.get('[data-test="db-name"]').setValue('Private')
+    await wrapper.get('[data-test="db-host"]').setValue('shop.cluster-x.eu-west-1.rds.amazonaws.com')
+    await wrapper.get('[data-test="db-user"]').setValue('kua_ro')
+    await wrapper.get('[data-test="db-tab-ssm"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="db-ssm-target"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="db-use-ssm"]').setValue(true)
+    expect(wrapper.get('[data-test="db-test"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="db-ssm-target"]').setValue('i-0123456789abcdef0')
+    await wrapper.get('[data-test="db-ssm-profile"]').setValue('aws-1')
+    expect(wrapper.get('[data-test="db-test"]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('[data-test="db-test"]').trigger('click')
+    await flushPromises()
+    const keys = calls.find(call => call.url === '/api/cloud/mysql/test').body.keys
+    expect(keys).toMatchObject({ DB_TRANSPORT: 'ssm', DB_SSM_TARGET: 'i-0123456789abcdef0', DB_AWS_PROFILE: 'aws-1' })
+    expect(Object.keys(keys).filter(key => key.startsWith('DB_PROXY') || key.startsWith('DB_SSH'))).toEqual([])
+    wrapper.unmount()
+  })
+})

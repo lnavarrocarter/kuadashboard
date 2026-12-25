@@ -589,6 +589,11 @@ test('RDS IAM sign-in and import from AWS (#551): a token instead of a password,
   assert.equal((await resolve({ ...base, MYSQL_HOST: 'db.internal.lan', DB_AUTH: 'password' })).ca, null);
   assert.equal((await resolve({ ...base, MYSQL_HOST: 'shop.x.cn-north-1.rds.amazonaws.com.cn' })).caSource, undefined);
   assert.equal((await resolve({ ...base, DB_AUTH: 'password', MYSQL_TLS: 'off' })).ca, null);
+  // SSM (#551): the same AWS profile starts the port-forwarding session; the host stays the RDS name.
+  const ssm = await resolve({ ...base, DB_TRANSPORT: 'ssm', DB_SSM_TARGET: 'i-0123456789abcdef0' });
+  assert.deepEqual(ssm.transport, { kind: 'ssm', target: 'i-0123456789abcdef0', profile: 'aws-1', region: null });
+  assert.equal(ssm.host, base.MYSQL_HOST);
+  await assert.rejects(resolve({ ...base, DB_TRANSPORT: 'ssm', DB_SSM_TARGET: 'bastion' }), { kind: 'invalid_profile' });
   for (const bad of [{ MYSQL_TLS: 'off' }, { DB_AWS_PROFILE: '' }, { DB_ENGINE: 'redis' }, { DB_AUTH: 'kerberos' }, { MYSQL_SOCKET: '/run/mysqld.sock' }]) {
     await assert.rejects(resolve({ ...base, ...bad }), { kind: 'invalid_profile' }, JSON.stringify(bad));
   }
