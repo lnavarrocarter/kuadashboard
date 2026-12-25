@@ -63,22 +63,25 @@ const { evaluateMongoAdvisor, readMongoAdvisorFacts } = require('../lib/mongo/ad
 const { createSqliteClient } = require('../lib/sqlite/client');
 const sqliteReads = require('../lib/sqlite/structure');
 const { evaluateSqliteAdvisor, readSqliteAdvisorFacts } = require('../lib/sqlite/advisor');
+const { checkEndpoint, checkRegion, createDynamoClient } = require('../lib/dynamodb/client');
+const dynamoReads = require('../lib/dynamodb/reads');
+const { evaluateDynamoAdvisor, readDynamoAdvisorFacts } = require('../lib/dynamodb/advisor');
 
 // The engine of a connection (#546): MySQL and MariaDB share one client; PostgreSQL has its own.
 // Redis and Valkey (#547) share one client; MongoDB, Atlas and DocumentDB (#548) another; SQLite
-// files on this computer (#549) a third.
-const ENGINES = new Set(['postgres', 'redis', 'mongo', 'sqlite']);
+// files on this computer (#549) a third; DynamoDB tables of an AWS profile (#550) a fourth.
+const ENGINES = new Set(['postgres', 'redis', 'mongo', 'sqlite', 'dynamodb']);
 const engineOf = keys => (ENGINES.has(String(keys.DB_ENGINE || '').toLowerCase()) ? String(keys.DB_ENGINE).toLowerCase() : 'mysql');
-const CLIENTS = { postgres: createPostgresClient, redis: createRedisClient, mongo: createMongoClient, sqlite: createSqliteClient };
+const CLIENTS = { postgres: createPostgresClient, redis: createRedisClient, mongo: createMongoClient, sqlite: createSqliteClient, dynamodb: createDynamoClient };
 const createDatabaseClient = (profile, options) => (CLIENTS[profile.engine] || createMysqlClient)(profile, options);
-const NOT_SQL = { redis: 'Redis', mongo: 'MongoDB' };
+const NOT_SQL = { redis: 'Redis', mongo: 'MongoDB', dynamodb: 'DynamoDB' };
 const isSqlEngine = profile => !NOT_SQL[profile.engine];
 /** What Redis and MongoDB connections do not do in KUA: SQL, rows and workload recording. */
 function requireSqlEngine(profile, what) {
   if (!isSqlEngine(profile)) throw Object.assign(new Error(`${what} is not available for ${NOT_SQL[profile.engine]} connections yet`), { kind: 'unsupported_engine' });
 }
 // MongoDB (#548) and SQLite (#549) read at level 1 only for now: values and changes arrive in later steps.
-const MAX_LEVEL = { mongo: 1, sqlite: 1 };
+const MAX_LEVEL = { mongo: 1, sqlite: 1, dynamodb: 1 };
 /** Changes to rows: SQLite files are read-only in KUA for now (#549). */
 function requireWritableEngine(profile) {
   if (profile.engine === 'sqlite') throw Object.assign(new Error('KUA opens SQLite files read-only for now; changes come in a later step'), { kind: 'unsupported_engine' });
@@ -194,10 +197,28 @@ function sqliteFromKeys(keys) {
   };
 }
 
+/**
+ * DynamoDB (#550): DB_AWS_PROFILE is an AWS profile KUA already has (a stored profile id or
+ * local:<name>), DB_AWS_REGION the region (the profile's when empty) and DB_DYNAMODB_ENDPOINT,
+ * optional, DynamoDB Local or an AWS endpoint (checked by lib/dynamodb/client.js).
+ */
+function dynamoFromKeys(keys) {
+  const awsProfile = String(keys.DB_AWS_PROFILE || '').trim();
+  if (!awsProfile || awsProfile.length > 200) throw Object.assign(new Error('The profile needs DB_AWS_PROFILE, the AWS profile whose tables it shows'), { kind: 'invalid_profile' });
+  if (keys.DB_TRANSPORT && keys.DB_TRANSPORT !== 'direct') throw Object.assign(new Error('DynamoDB is reached through the AWS API: it takes no SSH tunnel or proxy'), { kind: 'invalid_profile' });
+  const aws = { profile: awsProfile, region: checkRegion(String(keys.DB_AWS_REGION || '').trim() || null), endpoint: String(keys.DB_DYNAMODB_ENDPOINT || '').trim() || null };
+  checkEndpoint(aws.endpoint);
+  return {
+    engine: 'dynamodb', aws, host: null, socket: null, transport: null, database: null, user: null, password: '', tls: 'verify', ca: null,
+    policy: policyOf(keys), agentSchemas: [], maskColumns: maskFragments(keys.MYSQL_MASK_COLUMNS), writer: null, allowDdl: false, workload: false,
+  };
+}
+
 /** A connection from its keys, stored or typed in the connect dialog and not yet saved (#544). */
 function profileFromKeys(keys) {
   const engine = engineOf(keys);
   if (engine === 'sqlite') return sqliteFromKeys(keys);
+  if (engine === 'dynamodb') return dynamoFromKeys(keys);
   // A Redis server may have no user: the default user, with or without a password (#547). A
   // MongoDB server may run without authentication (#548).
   if ((!keys.MYSQL_HOST && !keys.MYSQL_SOCKET) || (!keys.MYSQL_USER && !['redis', 'mongo'].includes(engine))) {
@@ -269,7 +290,8 @@ const DIALOG_KEYS = ['DB_ENGINE', 'MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYS
   'MYSQL_AI_LEVEL', 'MYSQL_AGENT_SCHEMAS', 'MYSQL_MASK_COLUMNS', 'MYSQL_WRITE_USER', 'MYSQL_ALLOW_DDL', 'MYSQL_WORKLOAD',
   'DB_TRANSPORT', 'DB_SSH_HOST', 'DB_SSH_PORT', 'DB_SSH_USER', 'DB_SSH_HOST_KEY', 'DB_PROXY_HOST', 'DB_PROXY_PORT', 'DB_PROXY_USER',
   'DB_REDIS_MODE', 'DB_REDIS_MASTER', 'DB_REDIS_SENTINELS', 'DB_REDIS_SENTINEL_USER', 'DB_REDIS_NODES',
-  'DB_MONGO_SRV', 'DB_MONGO_HOSTS', 'DB_MONGO_REPLICA_SET', 'DB_MONGO_AUTH_SOURCE', 'DB_SQLITE_PATH'];
+  'DB_MONGO_SRV', 'DB_MONGO_HOSTS', 'DB_MONGO_REPLICA_SET', 'DB_MONGO_AUTH_SOURCE', 'DB_SQLITE_PATH',
+  'DB_AWS_PROFILE', 'DB_AWS_REGION', 'DB_DYNAMODB_ENDPOINT'];
 const DIALOG_SECRETS = ['MYSQL_PASSWORD', 'MYSQL_WRITE_PASSWORD', 'DB_SSH_PASSWORD', 'DB_SSH_PRIVATE_KEY', 'DB_SSH_PASSPHRASE', 'DB_PROXY_PASSWORD', 'DB_REDIS_SENTINEL_PASSWORD'];
 
 function createMysqlRouter({
@@ -289,6 +311,8 @@ function createMysqlRouter({
   mongoAdvisor = { facts: readMongoAdvisorFacts, evaluate: evaluateMongoAdvisor },
   sqlite = { overview: sqliteReads.readOverview, schema: sqliteReads.readSchema, health: sqliteReads.readHealth },
   sqliteAdvisor = { facts: readSqliteAdvisorFacts, evaluate: evaluateSqliteAdvisor },
+  dynamodb = { overview: dynamoReads.readOverview, schema: dynamoReads.readTable, health: dynamoReads.readHealth },
+  dynamoAdvisor = { facts: readDynamoAdvisorFacts, evaluate: evaluateDynamoAdvisor },
   advisorFacts = readAdvisorFacts,
   postgresAdvisor = { facts: readPostgresAdvisorFacts, evaluate: evaluatePostgresAdvisor },
   workload = null,
@@ -390,6 +414,10 @@ function createMysqlRouter({
           const roles = (status?.authInfo?.authenticatedUserRoles || []).map(role => `${role.role}@${role.db}`);
           const users = (status?.authInfo?.authenticatedUsers || []).map(user => `user ${user.user}@${user.db}`);
           return { version: server.version, engine: 'mongo', flavor: server.flavor, topology: server.topology, latencyMs, grants: [...users, ...roles, server.topology === 'replicaset' ? `replica set ${server.setName}` : server.topology], performanceSchema: null };
+        }
+        if (server.engine === 'dynamodb') {
+          // The AWS profile's "grants": where KUA reads, and that only free calls are made.
+          return { version: server.version, engine: 'dynamodb', latencyMs, grants: [`region ${server.region}`, server.local ? `DynamoDB Local ${server.endpoint}` : (server.endpoint ? `endpoint ${server.endpoint}` : 'AWS'), 'ListTables, DescribeTable (no cost)'], performanceSchema: null };
         }
         if (server.engine === 'sqlite') {
           // A SQLite file has no user: what KUA may do with it is read it.
@@ -565,7 +593,7 @@ function createMysqlRouter({
   }
 
   // Each engine reads its own catalogs into the same shapes.
-  const readsOf = client => ({ postgres, redis, mongo, sqlite }[client.engine] || { overview, schema, health });
+  const readsOf = client => ({ postgres, redis, mongo, sqlite, dynamodb }[client.engine] || { overview, schema, health });
   router.get('/overview', cached(() => 'overview', STRUCTURE_CACHE_MS, client => readsOf(client).overview(client.session)));
   router.get('/schemas/:schema', cached(req => `schema:${req.params.schema}`, STRUCTURE_CACHE_MS, (client, req) => readsOf(client).schema(client.session, req.params.schema)));
   router.get('/health', cached(() => 'health', HEALTH_CACHE_MS, client => readsOf(client).health(client.session)));
@@ -854,10 +882,11 @@ function createMysqlRouter({
       const isRedis = profile.engine === 'redis';
       const isMongo = profile.engine === 'mongo';
       const isSqlite = profile.engine === 'sqlite';
+      const isDynamo = profile.engine === 'dynamodb';
       const hit = factsCache.get(profileId);
       let facts = hit && hit.engine === profile.engine && req.query.refresh !== '1' && now() - hit.at < ADVISOR_CACHE_MS ? hit.facts : null;
       if (!facts) {
-        facts = await (isSqlite ? sqliteAdvisor.facts : isMongo ? mongoAdvisor.facts : isRedis ? redisAdvisor.facts : isPostgres ? postgresAdvisor.facts : advisorFacts)(createClient(profile).session);
+        facts = await (isDynamo ? dynamoAdvisor.facts : isSqlite ? sqliteAdvisor.facts : isMongo ? mongoAdvisor.facts : isRedis ? redisAdvisor.facts : isPostgres ? postgresAdvisor.facts : advisorFacts)(createClient(profile).session);
         factsCache.set(profileId, { at: now(), engine: profile.engine, facts });
       }
       const window = windowOf(req);
@@ -866,7 +895,8 @@ function createMysqlRouter({
       // Redis (#547): metrics and a sample of key names; no workload is recorded for it yet.
       // MongoDB (#548): metrics, collections, indexes and the profiler's entries by field name.
       // SQLite (#549): the file's structure and pages; it keeps no statement statistics.
-      const report = isSqlite ? sqliteAdvisor.evaluate({ facts }) : isMongo ? mongoAdvisor.evaluate({ facts, production: profile.policy.production }) : isRedis
+      // DynamoDB (#550): tables, backups and limits from free calls; no CloudWatch metrics.
+      const report = isDynamo ? dynamoAdvisor.evaluate({ facts, production: profile.policy.production }) : isSqlite ? sqliteAdvisor.evaluate({ facts }) : isMongo ? mongoAdvisor.evaluate({ facts, production: profile.policy.production }) : isRedis
         ? redisAdvisor.evaluate({ facts, production: profile.policy.production })
         : (isPostgres ? postgresAdvisor.evaluate : evaluateAdvisor)({ facts, workload: summaryFor(profileId, window, schemas, profile.engine), production: profile.policy.production, schemas });
       if (isAgent(req)) record(req, 'MySQL advisor read', { findings: report.findings.length, hours: window.hours });

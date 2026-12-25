@@ -476,6 +476,7 @@
           <ProxmoxView v-else-if="activeProvider === 'proxmox'" :profile-id="proxmoxProfileId" :active-service="proxmoxTab" @add-connection="openAddConnection('proxmox')" />
           <RedisView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace' && mysqlProfileId && isRedisEngine(databaseEngineOf(mysqlProfileId))" :key="mysqlProfileId" :profile-id="mysqlProfileId" :active-service="mysqlTab" @navigate="tab => { mysqlTab = tab }" />
           <MongoView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace' && mysqlProfileId && isMongoEngine(databaseEngineOf(mysqlProfileId))" :key="mysqlProfileId" :profile-id="mysqlProfileId" :active-service="mysqlTab" @navigate="tab => { mysqlTab = tab }" />
+          <DynamoView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace' && mysqlProfileId && isDynamoEngine(databaseEngineOf(mysqlProfileId))" :key="mysqlProfileId" :profile-id="mysqlProfileId" :active-service="mysqlTab" @navigate="tab => { mysqlTab = tab }" />
           <MysqlView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace' && !(mysqlProfileId && !databaseEngineOf(mysqlProfileId))" :profile-id="mysqlProfileId" :active-service="mysqlTab" @add-connection="openDatabaseConnect('')" />
           <KUAppsView
             v-else-if="activeProvider === 'kuapps'"
@@ -614,7 +615,7 @@ import { useI18n } from './composables/useI18n'
 import { applicationContextFromView, useArchitectureContext } from './composables/useArchitectureContext'
 import { useAdvisorAlerts } from './composables/useAdvisorAlerts'
 import { useMysqlChanges } from './composables/useMysqlChanges'
-import { databaseEngineOf, isMongoEngine, isRedisEngine, isSqliteEngine, refreshDatabaseEngines } from './composables/useDatabaseEngines'
+import { databaseEngineOf, isDynamoEngine, isMongoEngine, isRedisEngine, isSqliteEngine, refreshDatabaseEngines } from './composables/useDatabaseEngines'
 import { usePlan } from './composables/usePlan'
 import { parseScope } from './lib/advisorAlerts'
 
@@ -686,6 +687,7 @@ const GcpView              = lazyView(() => import('./components/cloud/GcpView.v
 const VercelView           = lazyView(() => import('./components/cloud/VercelView.vue'))
 const ProxmoxView          = lazyView(() => import('./components/cloud/ProxmoxView.vue'))
 const MysqlView            = lazyView(() => import('./components/cloud/MysqlView.vue'))
+const DynamoView           = lazyView(() => import('./components/cloud/DynamoView.vue'))
 const RedisView            = lazyView(() => import('./components/cloud/RedisView.vue'))
 const MongoView            = lazyView(() => import('./components/cloud/MongoView.vue'))
 const DatabaseWorkspace    = lazyView(() => import('./components/cloud/DatabaseWorkspace.vue'))
@@ -1102,13 +1104,21 @@ const MONGO_SIDEBAR = [
 ]
 // SQLite files (#549): the SQL sections, read-only for now (no requests to change rows).
 const SQLITE_SIDEBAR = MYSQL_SIDEBAR.filter(item => item.id !== 'changes')
+// DynamoDB (#550): tables and indexes at level 1 for now (no items read).
+const DYNAMO_SIDEBAR = [
+  { id: 'workspace', labelKey: 'databases.workspace.section' },
+  { id: 'overview', labelKey: 'sidebar.overview' },
+  { id: 'tables', labelKey: 'databases.dynamo.tablesSection' },
+  { id: 'health', labelKey: 'mysql.section.health' },
+  { id: 'advisor', labelKey: 'mysql.section.advisor' },
+]
 const databaseSidebar = computed(() => {
   const engine = mysqlProfileId.value ? databaseEngineOf(mysqlProfileId.value) : ''
-  return isRedisEngine(engine) ? REDIS_SIDEBAR : isMongoEngine(engine) ? MONGO_SIDEBAR : isSqliteEngine(engine) ? SQLITE_SIDEBAR : MYSQL_SIDEBAR
+  return isRedisEngine(engine) ? REDIS_SIDEBAR : isMongoEngine(engine) ? MONGO_SIDEBAR : isSqliteEngine(engine) ? SQLITE_SIDEBAR : isDynamoEngine(engine) ? DYNAMO_SIDEBAR : MYSQL_SIDEBAR
 })
 // A section the other engine lacks falls back to the overview.
 watch(databaseSidebar, items => { if (!items.some(item => item.id === mysqlTab.value)) mysqlTab.value = 'overview' })
-const MYSQL_TABS = new Set([...MYSQL_SIDEBAR, ...REDIS_SIDEBAR, ...MONGO_SIDEBAR].map(item => item.id))
+const MYSQL_TABS = new Set([...MYSQL_SIDEBAR, ...REDIS_SIDEBAR, ...MONGO_SIDEBAR, ...DYNAMO_SIDEBAR].map(item => item.id))
 // MySQL (#532): its tab and connection from a link or the history. The profile id stays local.
 function applyMysqlLink(linked) {
   if (MYSQL_TABS.has(linked.service)) mysqlTab.value = linked.service
