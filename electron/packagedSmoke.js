@@ -28,6 +28,11 @@ async function run() {
   sqliteSmoke.close();
   const { createSqliteClient } = require('../lib/sqlite/client');
   assert.deepEqual(await createSqliteClient({ file: sqliteFile }, { dataDirs: [] }).session(query => query('SELECT x FROM t')), [{ x: 7 }]);
+  // RDS IAM sign-in (#551): the signer builds a token offline, and Amazon's CA bundle ships in the package.
+  const { rdsAuthToken } = require('../lib/databases/rdsIam');
+  const token = await rdsAuthToken({ iam: { profile: 'smoke' }, host: 'smoke.x.us-east-1.rds.amazonaws.com', port: 3306, user: 'smoke' }, { resolveAwsConfig: async () => ({ credentials: { accessKeyId: 'AKIDSMOKE', secretAccessKey: 'smoke' } }) });
+  assert.match(token, /Action=connect&DBUser=smoke/);
+  assert.ok(require('../lib/databases/awsCa').awsCaFor('smoke.x.us-east-1.rds.amazonaws.com').includes('BEGIN CERTIFICATE'));
   assert.equal(typeof require('ssh2').Client, 'function', 'SSH JavaScript fallback must load');
   assert.equal(typeof require('bunyan').createLogger, 'function', 'Logging fallback must load');
   assert.equal(typeof require('@napi-rs/keyring').Entry, 'function', 'Native keyring binding must load');
