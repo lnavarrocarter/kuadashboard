@@ -8593,7 +8593,7 @@ export default {
   "databases.import.signWith": "AWS profile that signs",
   "databases.import.iamHintMysql": "KUA signs a 15-minute token for each session instead of storing a password; TLS stays on. The profile needs rds-db:connect, and the user must be set up for IAM: CREATE USER kua_ro IDENTIFIED WITH AWSAuthenticationPlugin AS 'RDS'.",
   "databases.import.iamHintPostgres": "KUA signs a 15-minute token for each session instead of storing a password; TLS stays on. The profile needs rds-db:connect, and the user must be set up for IAM: GRANT rds_iam TO kua_ro.",
-  "databases.import.caHint": "RDS and DocumentDB certificates are signed by Amazon's own CA, which is not in the system's list: paste the global bundle from truststore.pki.rds.amazonaws.com/global/global-bundle.pem here.",
+  "databases.import.caHint": "RDS, Aurora and DocumentDB certificates are signed by Amazon's own CA: KUA verifies them with Amazon's bundle unless you paste another CA here.",
   "databases.dynamo.awsProfile": "AWS profile",
   "databases.dynamo.chooseProfile": "Choose a profile",
   "databases.dynamo.region": "Region",

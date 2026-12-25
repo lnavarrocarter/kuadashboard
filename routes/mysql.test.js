@@ -581,6 +581,14 @@ test('RDS IAM sign-in and import from AWS (#551): a token instead of a password,
   assert.deepEqual((await resolve(base)).iam, { profile: 'aws-1', region: null });
   assert.deepEqual((await resolve({ ...base, DB_ENGINE: 'mariadb', DB_AWS_REGION: 'eu-west-1' })).iam, { profile: 'aws-1', region: 'eu-west-1' });
   assert.equal((await resolve({ ...base, DB_AUTH: 'password' })).iam, undefined);
+  // Amazon's RDS bundle verifies RDS/Aurora/DocumentDB hosts unless the connection brings its own CA.
+  const bundled = await resolve(base);
+  assert.equal(bundled.caSource, 'aws');
+  assert.ok((bundled.ca.match(/BEGIN CERTIFICATE/g) || []).length > 100);
+  assert.equal((await resolve({ ...base, MYSQL_CA_PEM: 'own' })).ca, 'own');
+  assert.equal((await resolve({ ...base, MYSQL_HOST: 'db.internal.lan', DB_AUTH: 'password' })).ca, null);
+  assert.equal((await resolve({ ...base, MYSQL_HOST: 'shop.x.cn-north-1.rds.amazonaws.com.cn' })).caSource, undefined);
+  assert.equal((await resolve({ ...base, DB_AUTH: 'password', MYSQL_TLS: 'off' })).ca, null);
   for (const bad of [{ MYSQL_TLS: 'off' }, { DB_AWS_PROFILE: '' }, { DB_ENGINE: 'redis' }, { DB_AUTH: 'kerberos' }, { MYSQL_SOCKET: '/run/mysqld.sock' }]) {
     await assert.rejects(resolve({ ...base, ...bad }), { kind: 'invalid_profile' }, JSON.stringify(bad));
   }

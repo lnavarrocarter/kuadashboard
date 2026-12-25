@@ -67,6 +67,7 @@ const { checkEndpoint, checkRegion, createDynamoClient } = require('../lib/dynam
 const dynamoReads = require('../lib/dynamodb/reads');
 const { evaluateDynamoAdvisor, readDynamoAdvisorFacts } = require('../lib/dynamodb/advisor');
 const { listAwsDatabases } = require('../lib/databases/cloudImport');
+const { awsCaFor } = require('../lib/databases/awsCa');
 
 // The engine of a connection (#546): MySQL and MariaDB share one client; PostgreSQL has its own.
 // Redis and Valkey (#547) share one client; MongoDB, Atlas and DocumentDB (#548) another; SQLite
@@ -264,7 +265,10 @@ function profileFromKeys(keys) {
     user: keys.MYSQL_USER || null,
     password: keys.MYSQL_PASSWORD || '',
     tls,
-    ca: keys.MYSQL_CA_PEM || null,
+    // RDS, Aurora and DocumentDB host names verify against Amazon's bundle unless the connection
+    // brings its own CA (#551, lib/databases/awsCa.js).
+    ca: keys.MYSQL_CA_PEM || (tls !== 'off' ? awsCaFor(keys.MYSQL_HOST) : null),
+    ...(!keys.MYSQL_CA_PEM && tls !== 'off' && awsCaFor(keys.MYSQL_HOST) ? { caSource: 'aws' } : {}),
     policy,
     agentSchemas: agentSchemas(keys.MYSQL_AGENT_SCHEMAS),
     maskColumns: maskFragments(keys.MYSQL_MASK_COLUMNS),
@@ -459,7 +463,7 @@ function createMysqlRouter({
         writer = await createClient(profile).writeSession(async (query, server) => ({ ok: true, version: server.version }))
           .catch(error => ({ ok: false, error: error.message, code: error.kind || 'failed' }));
       }
-      res.json({ ok: true, ...result, tls: profile.tls, transport: profile.transport?.kind || 'direct', auth: profile.iam ? 'aws-iam' : 'password', writer });
+      res.json({ ok: true, ...result, tls: profile.tls, transport: profile.transport?.kind || 'direct', auth: profile.iam ? 'aws-iam' : 'password', ...(profile.caSource ? { caSource: profile.caSource } : {}), writer });
     } catch (error) {
       // hop says which part failed (ssh, proxy or the database); an unknown SSH host key comes with
       // its fingerprint so the person can compare it and pin it.

@@ -520,7 +520,7 @@ const awsProfiles = computed(() => [
 const supportsIam = computed(() => ['mysql', 'mariadb', 'postgres'].includes(form.engine))
 const isIam = computed(() => supportsIam.value && form.auth === 'aws-iam')
 const canImport = computed(() => ['mysql', 'mariadb', 'postgres', 'mongo'].includes(form.engine))
-const isAwsHost = computed(() => /\.(rds|docdb)\.amazonaws\.com(\.cn)?$/.test(form.host.trim()))
+const isAwsHost = computed(() => /\.(rds|docdb)\.amazonaws\.com$/i.test(form.host.trim()) && !/\.(us-gov|cn)-/i.test(form.host))
 const importOpen = ref(false)
 const importProfile = ref('')
 const importRegion = ref('')
