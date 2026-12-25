@@ -217,11 +217,11 @@ test('read query: level 2, a server-side row limit, masked columns and an audit 
 test('connections are listed with their policy and without contacting a server', async () => {
   const store = {
     listProfiles: async () => [{ id: 'm1', name: 'shop', provider: 'mysql' }, { id: 'a1', name: 'aws', provider: 'aws' }, { id: 'm2', name: 'crm', provider: 'mysql' }],
-    getRawKeys: async id => ({ m1: { MYSQL_AI_LEVEL: '2', MYSQL_ENVIRONMENT: 'production', MYSQL_PASSWORD: 'never-shown', MYSQL_AGENT_SCHEMAS: 'shop' }, m2: {} }[id]),
+    getRawKeys: async id => ({ m1: { MYSQL_AI_LEVEL: '2', MYSQL_ENVIRONMENT: 'production', MYSQL_PASSWORD: 'never-shown', MYSQL_AGENT_SCHEMAS: 'shop', DB_CLOUD_RESOURCE: 'arn:aws:rds:eu-west-1:123456789012:cluster:shop arn:aws:rds:eu-west-1:123456789012:db:shop-1' }, m2: {} }[id]),
   };
   const list = await listMysqlConnections(store);
   assert.deepEqual(list, [
-    { id: 'm1', name: 'shop', engine: 'mysql', policy: { level: 2, id: 'read', production: true, writeApproval: 'kua-ui' }, agentSchemas: ['shop'] },
+    { id: 'm1', name: 'shop', engine: 'mysql', policy: { level: 2, id: 'read', production: true, writeApproval: 'kua-ui' }, agentSchemas: ['shop'], cloudResources: ['arn:aws:rds:eu-west-1:123456789012:cluster:shop', 'arn:aws:rds:eu-west-1:123456789012:db:shop-1'] },
     { id: 'm2', name: 'crm', engine: 'mysql', policy: policyOf(0) },
   ]);
   assert.ok(!JSON.stringify(list).includes('never-shown'));

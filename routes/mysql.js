@@ -312,7 +312,10 @@ async function listMysqlConnections(store = getStore()) {
   const profiles = (await store.listProfiles()).filter(profile => profile.provider === 'mysql');
   return Promise.all(profiles.map(async profile => {
     const keys = (await store.getRawKeys(profile.id)) || {};
-    return { id: profile.id, name: profile.name, engine: engineOf(keys), policy: policyOf(keys), ...(keys.MYSQL_AGENT_SCHEMAS ? { agentSchemas: agentSchemas(keys.MYSQL_AGENT_SCHEMAS) } : {}) };
+    // The cloud resources the connection was imported from (ARNs or GCP keys, space-separated: an
+    // Aurora cluster and its instances) link it to KUApps (#551).
+    const cloudResources = String(keys.DB_CLOUD_RESOURCE || '').split(/\s+/).filter(Boolean).slice(0, 32).map(item => item.slice(0, 512));
+    return { id: profile.id, name: profile.name, engine: engineOf(keys), policy: policyOf(keys), ...(keys.MYSQL_AGENT_SCHEMAS ? { agentSchemas: agentSchemas(keys.MYSQL_AGENT_SCHEMAS) } : {}), ...(cloudResources.length ? { cloudResources } : {}) };
   }));
 }
 
@@ -326,7 +329,7 @@ const POLICY_HINT = 'The user can change it in KUA → MySQL → Overview; do no
 // What the connect dialog shows to edit a connection (#544): every setting but the passwords.
 const DIALOG_KEYS = ['DB_ENGINE', 'MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYSQL_SOCKET', 'MYSQL_DATABASE', 'MYSQL_TLS', 'MYSQL_CA_PEM', 'MYSQL_ENVIRONMENT',
   'MYSQL_AI_LEVEL', 'MYSQL_AGENT_SCHEMAS', 'MYSQL_MASK_COLUMNS', 'MYSQL_WRITE_USER', 'MYSQL_ALLOW_DDL', 'MYSQL_WORKLOAD',
-  'DB_TRANSPORT', 'DB_SSM_TARGET', 'DB_CLOUDSQL_INSTANCE', 'DB_CLOUDSQL_PRIVATE_IP', 'DB_SSH_HOST', 'DB_SSH_PORT', 'DB_SSH_USER', 'DB_SSH_HOST_KEY', 'DB_PROXY_HOST', 'DB_PROXY_PORT', 'DB_PROXY_USER',
+  'DB_CLOUD_RESOURCE', 'DB_TRANSPORT', 'DB_SSM_TARGET', 'DB_CLOUDSQL_INSTANCE', 'DB_CLOUDSQL_PRIVATE_IP', 'DB_SSH_HOST', 'DB_SSH_PORT', 'DB_SSH_USER', 'DB_SSH_HOST_KEY', 'DB_PROXY_HOST', 'DB_PROXY_PORT', 'DB_PROXY_USER',
   'DB_REDIS_MODE', 'DB_REDIS_MASTER', 'DB_REDIS_SENTINELS', 'DB_REDIS_SENTINEL_USER', 'DB_REDIS_NODES',
   'DB_MONGO_SRV', 'DB_MONGO_HOSTS', 'DB_MONGO_REPLICA_SET', 'DB_MONGO_AUTH_SOURCE', 'DB_SQLITE_PATH',
   'DB_AWS_PROFILE', 'DB_AWS_REGION', 'DB_DYNAMODB_ENDPOINT', 'DB_AUTH', 'DB_GCP_PROFILE'];

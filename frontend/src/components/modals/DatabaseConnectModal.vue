@@ -128,6 +128,7 @@
                   <small class="text-dim">{{ t(isRedis ? 'databases.import.hintCaches' : importProvider === 'gcp' ? 'databases.import.hintGcp' : 'databases.import.hint') }}</small>
                 </template>
                 <p v-if="imported" class="db-import-done" data-test="db-import-done">{{ t('databases.import.done', { id: imported.id }) }} <template v-if="!imported.public">{{ t('databases.import.privateHint') }}</template> <template v-if="imported.engine === 'redis' && imported.auth !== 'none'">{{ t(`databases.import.cacheAuthHint.${imported.auth}`) }}</template></p>
+                <p v-if="form.cloudResource" class="db-linked text-dim" data-test="db-linked">{{ t('databases.import.linked') }} <button type="button" class="btn-link" data-test="db-unlink" @click="form.cloudResource = ''">{{ t('databases.import.unlink') }}</button></p>
               </div>
               <div v-if="isRedis" class="field-label">
                 <span class="db-label">{{ t('databases.redis.mode') }}</span>
@@ -545,6 +546,8 @@ const blank = () => ({
   gcpProfile: '',
   // Cloud SQL Auth Proxy (#551).
   cloudsqlInstance: '', cloudsqlPrivateIp: false,
+  // The cloud resources it was imported from: they link the connection to KUApps (#551).
+  cloudResource: '',
 })
 const form = reactive(blank())
 const NO_SECRETS = () => ({ MYSQL_PASSWORD: false, MYSQL_WRITE_PASSWORD: false, DB_SSH_PASSWORD: false, DB_SSH_PRIVATE_KEY: false, DB_SSH_PASSPHRASE: false, DB_PROXY_PASSWORD: false, DB_REDIS_SENTINEL_PASSWORD: false })
@@ -644,6 +647,7 @@ async function listImport() {
 }
 /** The chosen database fills the form; the person still picks the user KUA signs in as. */
 function applyImport(item) {
+  form.cloudResource = [item.arn, ...(item.memberArns || []), item.resourceKey].filter(Boolean).join(' ')
   if (item.engine === 'redis') return applyCacheImport(item)
   if (importProvider.value === 'gcp') return applyGcpImport(item)
   const label = awsProfiles.value.find(option => option.id === importProfile.value)?.label || ''
@@ -772,6 +776,7 @@ function keysOf() {
     DB_AUTH: isIam.value ? form.auth : '',
     DB_GCP_PROFILE: isGcpIam.value || viaProxy.value ? form.gcpProfile : '',
     DB_CLOUDSQL_INSTANCE: viaProxy.value ? form.cloudsqlInstance.trim() : '',
+    DB_CLOUD_RESOURCE: form.cloudResource,
     DB_CLOUDSQL_PRIVATE_IP: viaProxy.value && form.cloudsqlPrivateIp ? 'true' : '',
     // One AWS profile signs IAM tokens and starts the SSM session (#551).
     DB_AWS_PROFILE: isAwsIam.value || form.transport === 'ssm' ? form.awsProfile : '',
@@ -902,6 +907,7 @@ async function load() {
       auth: ['aws-iam', 'gcp-iam'].includes(settings.DB_AUTH) ? settings.DB_AUTH : 'password',
       gcpProfile: settings.DB_GCP_PROFILE || '',
       cloudsqlInstance: settings.DB_CLOUDSQL_INSTANCE || '', cloudsqlPrivateIp: settings.DB_CLOUDSQL_PRIVATE_IP === 'true',
+      cloudResource: settings.DB_CLOUD_RESOURCE || '',
       ssmTarget: settings.DB_SSM_TARGET || '',
     })
     savedLevel.value = form.level
@@ -975,6 +981,8 @@ defineExpose({ form, keysOf })
 .db-import-item:disabled { opacity: 0.5; cursor: not-allowed; }
 .db-import-item span, .db-import-item small { color: var(--text-dim); }
 .db-import-done { margin: 0; font-size: 12px; color: var(--green, #22c55e); }
+.db-linked { margin: 0; font-size: 12px; }
+.db-linked .btn-link { background: none; border: none; padding: 0; color: var(--accent, #2f81f7); cursor: pointer; font-size: inherit; text-decoration: underline; }
 .db-seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; align-self: flex-start; }
 .db-seg-btn { display: inline-flex; align-items: center; gap: 5px; padding: 5px 12px; background: transparent; color: var(--text-dim, #94a3b8); border: 0; border-right: 1px solid var(--border); cursor: pointer; font-size: 13px; }
 .db-seg-btn:last-child { border-right: 0; }

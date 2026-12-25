@@ -158,7 +158,7 @@ describe('Managed caches import (#551)', () => {
   beforeEach(() => { setActivePinia(createPinia()); settings.lang = 'en' })
 
   it('a Redis connection imports an ElastiCache cluster: configuration endpoint, cluster mode, TLS, and asks for the ACL user', async () => {
-    const listed = { region: 'eu-west-1', skipped: [], items: [{ kind: 'elasticache', id: 'carts', engine: 'redis', flavor: 'valkey', version: null, host: 'carts.abc.clustercfg.euw1.cache.amazonaws.com', port: 6379, mode: 'cluster', tls: true, auth: 'acl', public: false }] }
+    const listed = { region: 'eu-west-1', skipped: [], items: [{ kind: 'elasticache', id: 'carts', arn: 'arn:aws:elasticache:eu-west-1:1:replicationgroup:carts', engine: 'redis', flavor: 'valkey', version: null, host: 'carts.abc.clustercfg.euw1.cache.amazonaws.com', port: 6379, mode: 'cluster', tls: true, auth: 'acl', public: false }] }
     const calls = respond(url => (url.startsWith('/api/cloud/mysql/import/aws') ? [200, listed] : url === '/api/cloud/aws/local-profiles' ? [200, []] : [200, {}]))
     useEnvStore().profiles = [{ id: 'aws-1', name: 'Prod', provider: 'aws' }]
     const wrapper = mount(DatabaseConnectModal, { props: { show: true }, attachTo: document.body, global: { stubs: { Teleport: true } } })
@@ -175,6 +175,10 @@ describe('Managed caches import (#551)', () => {
     await flushPromises()
     expect(wrapper.vm.form).toMatchObject({ engine: 'redis', host: 'carts.abc.clustercfg.euw1.cache.amazonaws.com', port: '6379', redisMode: 'cluster', tls: 'verify', name: 'carts', group: 'AWS/eu-west-1' })
     expect(wrapper.get('[data-test="db-import-done"]').text()).toContain('ACL users')
+    // Imported, it is linked to its KUApps resource; the person can unlink it.
+    expect(wrapper.vm.form.cloudResource).toBe('arn:aws:elasticache:eu-west-1:1:replicationgroup:carts')
+    await wrapper.get('[data-test="db-unlink"]').trigger('click')
+    expect(wrapper.vm.form.cloudResource).toBe('')
     wrapper.unmount()
   })
 
