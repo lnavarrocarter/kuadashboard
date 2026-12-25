@@ -32,14 +32,26 @@
           </div>
 
           <div class="db-seg db-tabs" role="tablist">
-            <button v-for="tab in TABS" :key="tab.id" type="button" role="tab" :aria-selected="activeTab === tab.id"
+            <button v-for="tab in visibleTabs" :key="tab.id" type="button" role="tab" :aria-selected="activeTab === tab.id"
               :class="['db-seg-btn', { active: activeTab === tab.id }]" :data-test="`db-tab-${tab.id}`" @click="activeTab = tab.id">
               <i :data-lucide="tab.icon"></i> {{ t(tab.labelKey) }}<span v-if="form.transport === tab.id" class="db-on" :title="t('databases.connect.inUse')">●</span>
             </button>
           </div>
 
           <!-- Main -->
-          <template v-if="activeTab === 'main'">
+          <!-- SQLite (#549): a file on this computer, opened read-only; no server, user or TLS. -->
+          <template v-if="activeTab === 'main' && isSqlite">
+            <div class="field-label">
+              <span class="db-label">{{ t('databases.sqlite.file') }} <span class="db-required">*</span></span>
+              <div class="db-file">
+                <input v-model="form.sqlitePath" class="ctrl-input code-input" :placeholder="t('databases.sqlite.filePlaceholder')" autocomplete="off" spellcheck="false" data-test="db-sqlite-path" />
+                <button v-if="canBrowse" type="button" class="btn" data-test="db-sqlite-browse" @click="browseFile"><i data-lucide="folder-open"></i> {{ t('databases.sqlite.browse') }}</button>
+              </div>
+              <small class="text-dim">{{ t(canBrowse ? 'databases.sqlite.fileHint' : 'databases.sqlite.fileHintBrowser') }}</small>
+            </div>
+            <small class="text-dim" data-test="db-sqlite-readonly">{{ t('databases.sqlite.readOnly') }}</small>
+          </template>
+          <template v-else-if="activeTab === 'main'">
             <label class="db-switch">
               <input type="checkbox" v-model="useString" data-test="db-use-string" @change="onStringToggle" />
               {{ t('databases.connect.useString') }}
@@ -242,20 +254,21 @@
               <label class="field-label db-grow">
                 <span class="db-label">{{ t('mysql.policy.title') }}</span>
                 <select v-model="form.level" class="ctrl-select" data-test="db-level">
-                  <option v-for="level in ['0', '1', '2', '3']" :key="level" :value="level" :disabled="(levelLocked(level) && savedLevel !== level) || (isMongo && level > MONGO_MAX_LEVEL)">{{ level }} · {{ t(`mysql.policy.level.${level}`) }}{{ isMongo && level > MONGO_MAX_LEVEL ? ` · ${t('databases.connect.soonShort')}` : levelLocked(level) ? ' · Pro' : '' }}</option>
+                  <option v-for="level in ['0', '1', '2', '3']" :key="level" :value="level" :disabled="(levelLocked(level) && savedLevel !== level) || (maxLevel !== '' && level > maxLevel)">{{ level }} · {{ t(`mysql.policy.level.${level}`) }}{{ maxLevel !== '' && level > maxLevel ? ` · ${t('databases.connect.soonShort')}` : levelLocked(level) ? ' · Pro' : '' }}</option>
                 </select>
                 <small v-if="levelLocked(form.level)" class="text-dim" data-test="db-level-plan">{{ t('databases.plan.limited', { level: form.level }) }}</small>
               </label>
             </div>
             <small class="text-dim">{{ t('databases.connect.levelHint') }}</small>
             <small v-if="isMongo" class="text-dim" data-test="db-mongo-levels">{{ t('databases.mongo.levelsHint') }}</small>
+            <small v-if="isSqlite" class="text-dim" data-test="db-sqlite-levels">{{ t('databases.sqlite.levelsHint') }}</small>
             <!-- Schemas and DDL are for SQL engines. Redis (#547) masks key and field names and takes a write user for level 3. -->
-            <label v-if="!isRedis && !isMongo" class="field-label">
+            <label v-if="!isRedis && !isMongo && !isSqlite" class="field-label">
               <span class="db-label">{{ t('mysql.form.agentSchemas') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
               <input v-model="form.agentSchemas" class="ctrl-input" placeholder="shop, crm" data-test="db-agent-schemas" />
               <small class="text-dim">{{ t('mysql.form.agentSchemasHint') }}</small>
             </label>
-            <template v-if="!isMongo">
+            <template v-if="!isMongo && !isSqlite">
             <label class="field-label">
               <span class="db-label">{{ t(isRedis ? 'databases.redis.maskNames' : 'mysql.form.maskColumns') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
               <input v-model="form.maskColumns" class="ctrl-input" :placeholder="isRedis ? 'nickname, iban' : 'salary, diagnosis'" data-test="db-mask-columns" />
@@ -288,7 +301,7 @@
               <span>{{ result.performanceSchema === false ? t('databases.connect.psOff') : result.performanceSchema ? t('databases.connect.psOn') : '' }}</span>
               <span v-if="result.writer" :class="result.writer.ok ? '' : 'text-red'">{{ result.writer.ok ? t('databases.connect.writerOk') : t('databases.connect.writerBad', { error: result.writer.error }) }}</span>
               <details v-if="result.grants?.length">
-                <summary>{{ t('databases.connect.grants', { n: result.grants.length }) }}</summary>
+                <summary>{{ t(isSqlite ? 'databases.sqlite.access' : 'databases.connect.grants', { n: result.grants.length }) }}</summary>
                 <pre class="db-grants">{{ result.grants.join('\n') }}</pre>
               </details>
             </template>
@@ -319,7 +332,7 @@
 <script setup>
 // The connect dialog of the Databases tab (#544, epic #552): name, group, server type and the
 // connection by fields or URL, tested before it is saved. MySQL and MariaDB today; the other
-// engines of the epic appear as coming soon. MongoDB (#548) at level 1. Raising what agents may do still needs the desktop
+// engines of the epic appear as coming soon. MongoDB (#548) and SQLite files (#549) at level 1. Raising what agents may do still needs the desktop
 // app (#539): the server answers DESKTOP_REQUIRED and the dialog shows it.
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { createIcons, icons } from 'lucide'
@@ -346,7 +359,7 @@ const ENGINES = [
   { id: 'postgres', label: 'PostgreSQL', icon: 'database', ready: true, port: 5432 },
   { id: 'redis', label: 'Redis / Valkey', icon: 'layers', ready: true, port: 6379 },
   { id: 'mongo', label: 'MongoDB', icon: 'leaf', ready: true, port: 27017 },
-  { id: 'sqlite', label: 'SQLite', icon: 'file', ready: false, issue: 549 },
+  { id: 'sqlite', label: 'SQLite', icon: 'file', ready: true },
   { id: 'dynamodb', label: 'DynamoDB', icon: 'table', ready: false, issue: 550 },
   { id: 'firestore', label: 'Firestore', icon: 'flame', ready: false, issue: 550 },
 ]
@@ -378,6 +391,8 @@ const blank = () => ({
   redisMode: 'standalone', redisMaster: '', redisSentinels: '', sentinelUser: '', sentinelPassword: '', redisNodes: '',
   // MongoDB (#548): one server, a replica set with more hosts, or a mongodb+srv name.
   mongoMode: 'standalone', mongoHosts: '', replicaSet: '', authSource: '',
+  // SQLite (#549): the file's absolute path on this computer.
+  sqlitePath: '',
 })
 const form = reactive(blank())
 const NO_SECRETS = () => ({ MYSQL_PASSWORD: false, MYSQL_WRITE_PASSWORD: false, DB_SSH_PASSWORD: false, DB_SSH_PRIVATE_KEY: false, DB_SSH_PASSPHRASE: false, DB_PROXY_PASSWORD: false, DB_REDIS_SENTINEL_PASSWORD: false })
@@ -401,10 +416,22 @@ const isSentinel = computed(() => isRedis.value && form.redisMode === 'sentinel'
 const isCluster = computed(() => isRedis.value && form.redisMode === 'cluster')
 const isMongo = computed(() => form.engine === 'mongo')
 const isSrv = computed(() => isMongo.value && form.mongoMode === 'srv')
-// MongoDB connections take agents to level 1 for now (#548): reading documents and changes come later.
-const MONGO_MAX_LEVEL = '1'
+const isSqlite = computed(() => form.engine === 'sqlite')
+// MongoDB (#548) and SQLite (#549) connections take agents to level 1 for now: reading values and changes come later.
+const maxLevel = computed(() => (isMongo.value || isSqlite.value ? '1' : ''))
+// A SQLite file has no server to tunnel to: its dialog has the main and agents tabs only.
+const visibleTabs = computed(() => (isSqlite.value ? TABS.filter(tab => !TRANSPORT_TABS.has(tab.id)) : TABS))
+// The desktop app offers its file picker; in a browser the person types the path.
+const canBrowse = typeof window !== 'undefined' && typeof window.kuaElectron?.openFileDialog === 'function'
+async function browseFile() {
+  const chosen = await window.kuaElectron.openFileDialog({
+    title: t('databases.sqlite.browseTitle'),
+    filters: [{ name: 'SQLite', extensions: ['db', 'sqlite', 'sqlite3', 'db3', 's3db', 'sl3'] }, { name: t('databases.sqlite.anyFile'), extensions: ['*'] }],
+  })
+  if (chosen) form.sqlitePath = chosen
+}
 // A Redis server may have no user: the default one (#547); a MongoDB server may run without authentication (#548).
-const canTest = computed(() => Boolean((form.host.trim() || form.socket.trim()) && (form.user.trim() || isRedis.value || isMongo.value) && (!isSentinel.value || form.redisMaster.trim()) && !stringError.value))
+const canTest = computed(() => (isSqlite.value ? Boolean(form.sqlitePath.trim()) : Boolean((form.host.trim() || form.socket.trim()) && (form.user.trim() || isRedis.value || isMongo.value) && (!isSentinel.value || form.redisMaster.trim()) && !stringError.value)))
 const canSave = computed(() => Boolean(form.name.trim() && canTest.value))
 
 function chooseEngine(id) {
@@ -433,9 +460,14 @@ function onStringToggle() {
   if (useString.value) connectionString.value = form.host || form.socket ? buildConnectionString(form) : ''
 }
 
+/** The keys of a SQLite connection: its file, environment and level; no server settings. */
+function sqliteKeys() {
+  return { DB_ENGINE: 'sqlite', DB_SQLITE_PATH: form.sqlitePath.trim(), MYSQL_ENVIRONMENT: form.environment, MYSQL_AI_LEVEL: form.level, DB_TRANSPORT: 'direct' }
+}
+
 /** The profile keys of the form; on edit, only what changed, and never a blank password. */
 function keysOf() {
-  const keys = {
+  const keys = isSqlite.value ? sqliteKeys() : {
     DB_ENGINE: form.engine,
     MYSQL_HOST: form.socket.trim() ? '' : form.host.trim(),
     MYSQL_PORT: form.socket.trim() ? '' : String(form.port || '').trim(),
@@ -470,6 +502,9 @@ function keysOf() {
       ...(isSrv.value ? { MYSQL_PORT: '' } : {}),
     } : {}),
   }
+  if (isSqlite.value) return isEdit.value
+    ? Object.fromEntries(Object.entries(keys).filter(([key, value]) => String(original[key] ?? '') !== value))
+    : Object.fromEntries(Object.entries(keys).filter(([key, value]) => value !== '' && !(key === 'DB_TRANSPORT' && value === 'direct')))
   if (isSentinel.value && form.sentinelPassword) keys.DB_REDIS_SENTINEL_PASSWORD = form.sentinelPassword
   if (form.transport === 'ssh') {
     Object.assign(keys, { DB_SSH_HOST: form.sshHost.trim(), DB_SSH_PORT: String(form.sshPort || '').trim(), DB_SSH_USER: form.sshUser.trim(), DB_SSH_HOST_KEY: form.sshHostKey })
@@ -564,6 +599,7 @@ async function load() {
       redisMaster: settings.DB_REDIS_MASTER || '', redisSentinels: settings.DB_REDIS_SENTINELS || '', sentinelUser: settings.DB_REDIS_SENTINEL_USER || '',
       mongoMode: ['1', 'true', 'yes', 'on'].includes(String(settings.DB_MONGO_SRV || '').toLowerCase()) ? 'srv' : settings.DB_MONGO_HOSTS || settings.DB_MONGO_REPLICA_SET ? 'replicaset' : 'standalone',
       mongoHosts: settings.DB_MONGO_HOSTS || '', replicaSet: settings.DB_MONGO_REPLICA_SET || '', authSource: settings.DB_MONGO_AUTH_SOURCE || '',
+      sqlitePath: settings.DB_SQLITE_PATH || '',
     })
     savedLevel.value = form.level
     // What the form shows for a key that was never stored counts as unchanged.
@@ -588,6 +624,8 @@ function refreshIcons() {
 
 watch(() => [props.show, props.profileId], ([show]) => { if (show) load() }, { immediate: true })
 watch(activeTab, refreshIcons)
+// A SQLite file takes no tunnel: leaving a transport tab or setting behind would hide it.
+watch(isSqlite, sqlite => { if (sqlite && TRANSPORT_TABS.has(activeTab.value)) activeTab.value = 'main'; refreshIcons() })
 
 defineExpose({ form, keysOf })
 </script>
@@ -598,6 +636,8 @@ defineExpose({ form, keysOf })
 .db-row { display: flex; gap: 12px; flex-wrap: wrap; }
 .db-grow { flex: 1 1 220px; }
 .db-port { flex: 0 0 170px; }
+.db-file { display: flex; gap: 8px; }
+.db-file .ctrl-input { flex: 1; }
 .db-stepper { display: flex; gap: 4px; align-items: center; }
 .db-stepper input { text-align: center; }
 .db-required { color: var(--red, #f87171); }

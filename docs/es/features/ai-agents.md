@@ -149,6 +149,15 @@ KUA rechaza escrituras, `$out`, `$merge`, `$lookup`, JavaScript (`$where`, `$fun
 ```js
 db.getSiblingDB('admin').createUser({ user: 'kua_ro', pwd: '…', roles: ['clusterMonitor', 'readAnyDatabase'] })
 ```
+
+**Archivos SQLite en nivel 1.** Una conexión SQLite (motor `sqlite`) es un archivo de base de datos en este equipo, elegido con el selector de archivos de la app de escritorio o escrito como ruta absoluta; no tiene servidor, usuario, TLS ni túnel. KUA lo abre en solo lectura en un proceso aparte: nada cambia el archivo, su journal o su WAL; un archivo que otro programa está escribiendo se lee como quedó en su último commit, y una sentencia que pasa el tiempo límite termina con ese proceso. KUA comprueba por la cabecera que el archivo sea SQLite y nunca abre sus propias bases (`KUA_DATA_DIR` o `~/.kuadashboard`). Por ahora los agentes llegan al nivel 1; la lectura de filas (nivel 2) y los cambios aprobados (nivel 3) llegan en etapas posteriores de #549. En nivel 1 los agentes ven:
+
+- **Estructura** (`describe_database` con schema `main`): tablas y vistas, columnas con sus claves, índices (los parciales con su condición) y claves foráneas. El conteo de filas sale de las estadísticas de `ANALYZE` cuando el archivo las tiene; KUA nunca cuenta filas.
+- **Salud:** tamaño del archivo, páginas, páginas libres, modo de journal, tamaño del WAL, auto vacuum y codificación.
+- **Advisor:** claves foráneas sin índice en las columnas de la hija, índices redundantes, tablas sin clave primaria, páginas libres sobre un cuarto del archivo, un WAL más grande que el archivo y falta de estadísticas de `ANALYZE`.
+
+En la app de escritorio la persona además recorre filas en el visor de datos y ejecuta `SELECT`, `WITH`, `VALUES` y `EXPLAIN` en el editor SQL; KUA comprueba que cada sentencia lea filas y no cambie nada antes de ejecutarla.
+
 - `describe_database` sin `schema` entrega el servidor, la memoria, los clientes y el keyspace. Con `schema` `db0`, `db1`… entrega una primera página de nombres de claves, agrupados por prefijo.
 - `database_health` entrega el slow log por nombre de comando y duración, nunca sus argumentos, más un resumen de los clientes (nunca sus direcciones) y los eventos de latencia.
 - `list_redis_keys` recorre el keyspace con `SCAN` y se detiene en su cantidad, y su cursor sigue desde ahí. Nunca se usa `KEYS`.

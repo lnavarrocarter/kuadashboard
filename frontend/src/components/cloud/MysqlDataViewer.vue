@@ -696,6 +696,10 @@ function exportPage(format) {
 // The workspace warns before a tab with pending changes closes, and quitting KUA asks (#565).
 watch(pending, count => emit('pending', count), { immediate: true })
 trackPendingChanges(pending)
+// A connection with one schema (a SQLite file's main, #549) needs no choice.
+watch(schemaNames, names => {
+  if (!schema.value && names.length === 1 && !props.initialSchema) { schema.value = names[0]; chooseSchema() }
+}, { immediate: true })
 onMounted(() => {
   if (!props.initialSchema || !props.initialTable) return
   schema.value = props.initialSchema

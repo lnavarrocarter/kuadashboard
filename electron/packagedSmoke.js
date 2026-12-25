@@ -20,6 +20,14 @@ async function run() {
   const database = new Database(':memory:');
   assert.equal(database.prepare('select 42 as value').get().value, 42);
   database.close();
+  // SQLite files (#549) are read in a child process of this binary (ELECTRON_RUN_AS_NODE) that
+  // loads better-sqlite3 from the package.
+  const sqliteFile = path.join(temporary, 'smoke-sqlite.db');
+  const sqliteSmoke = new Database(sqliteFile);
+  sqliteSmoke.exec('CREATE TABLE t (x); INSERT INTO t VALUES (7)');
+  sqliteSmoke.close();
+  const { createSqliteClient } = require('../lib/sqlite/client');
+  assert.deepEqual(await createSqliteClient({ file: sqliteFile }, { dataDirs: [] }).session(query => query('SELECT x FROM t')), [{ x: 7 }]);
   assert.equal(typeof require('ssh2').Client, 'function', 'SSH JavaScript fallback must load');
   assert.equal(typeof require('bunyan').createLogger, 'function', 'Logging fallback must load');
   assert.equal(typeof require('@napi-rs/keyring').Entry, 'function', 'Native keyring binding must load');

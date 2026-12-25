@@ -235,7 +235,8 @@ const gutter = ref(null)
 const measure = ref(null)
 const editorBox = ref(null)
 
-const engineLexer = computed(() => (props.engine === 'postgres' ? 'postgres' : 'mysql'))
+// SQLite (#549) quotes names with double quotes, as PostgreSQL does.
+const engineLexer = computed(() => (['postgres', 'sqlite'].includes(props.engine) ? 'postgres' : 'mysql'))
 const schemaNames = computed(() => props.schemas.map(item => item.name))
 const highlighted = computed(() => highlight(text.value, engineLexer.value))
 const lineCount = computed(() => text.value.split('\n').length)

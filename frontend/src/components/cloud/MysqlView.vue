@@ -10,7 +10,7 @@
         <h2>
           <i data-lucide="database"></i>
           {{ t('mysql.title') }}
-          <small v-if="overview?.server" data-test="mysql-server">{{ ENGINE_LABELS[overview.server.engine] || 'MySQL' }} {{ overview.server.version }}</small>
+          <small v-if="overview?.server" data-test="mysql-server">{{ ENGINE_LABELS[overview.server.engine] || 'MySQL' }} {{ overview.server.version }}<template v-if="overview.file"> · {{ overview.file.name }}</template></small>
         </h2>
         <span v-if="readAt" class="text-dim mono-xs" data-test="mysql-read-at">{{ t('mysql.readAt', { when: new Date(readAt).toLocaleTimeString() }) }}</span>
         <button class="btn sm" type="button" :disabled="loading" data-test="mysql-refresh" @click="refresh">
@@ -27,7 +27,8 @@
       <div v-show="activeService === 'overview'" class="tab-panel" data-test="mysql-overview">
         <template v-if="overview">
           <div class="my-cards">
-            <div class="my-card" data-test="mysql-card-schemas"><span>{{ t('mysql.card.schemas') }}</span><strong>{{ sectionCount(overview.schemas) }}</strong></div>
+            <div v-if="isSqlite" class="my-card" data-test="mysql-card-file"><span>{{ t('databases.sqlite.fileSize') }}</span><strong>{{ bytes(overview.file?.sizeBytes) }}</strong></div>
+            <div v-else class="my-card" data-test="mysql-card-schemas"><span>{{ t('mysql.card.schemas') }}</span><strong>{{ sectionCount(overview.schemas) }}</strong></div>
             <div class="my-card" data-test="mysql-card-tables"><span>{{ t('mysql.card.tables') }}</span><strong>{{ sectionCount(overview.tables) }}</strong></div>
             <div class="my-card" data-test="mysql-card-data"><span>{{ t('mysql.card.data') }}</span><strong>{{ overview.tables.available ? bytes(totals.data) : t('mysql.notRead') }}</strong></div>
             <div class="my-card" data-test="mysql-card-indexes"><span>{{ t('mysql.card.indexes') }}</span><strong>{{ overview.tables.available ? bytes(totals.index) : t('mysql.notRead') }}</strong></div>
@@ -35,6 +36,7 @@
           <SectionState :section="overview.schemas" name="schemas" />
           <SectionState :section="overview.tables" name="tables" />
           <p v-if="overview.tables.truncated" class="my-unavailable">{{ t('mysql.truncated') }}</p>
+          <p v-if="isSqlite && overview.tables.available && !overview.tables.statistics" class="text-dim my-hint" data-test="sqlite-no-stats">{{ t('databases.sqlite.noStatistics') }}</p>
         </template>
 
         <!-- What AI agents may do with this connection (#535). -->
@@ -45,8 +47,8 @@
           </header>
           <div class="my-levels" role="radiogroup" :aria-label="t('mysql.policy.title')">
             <label v-for="level in LEVELS" :key="level" :class="['my-level', { active: policy.level === level, locked: levelLocked(level) }]" :data-test="`mysql-level-${level}`">
-              <input type="radio" name="mysql-ai-level" :value="level" :checked="policy.level === level" :disabled="savingLevel || (levelLocked(level) && policy.level !== level)" @change="setLevel(level)" />
-              <strong>{{ level }} · {{ t(`mysql.policy.level.${level}`) }} <span v-if="levelLocked(level)" class="my-pro" data-test="mysql-level-pro">Pro</span></strong>
+              <input type="radio" name="mysql-ai-level" :value="level" :checked="policy.level === level" :disabled="savingLevel || (levelLocked(level) && policy.level !== level) || levelSoon(level)" @change="setLevel(level)" />
+              <strong>{{ level }} · {{ t(`mysql.policy.level.${level}`) }} <span v-if="levelSoon(level)" class="my-pro" data-test="mysql-level-soon">{{ t('databases.connect.soonShort') }}</span><span v-else-if="levelLocked(level)" class="my-pro" data-test="mysql-level-pro">Pro</span></strong>
               <small>{{ t(`mysql.policy.levelHint.${level}`) }}</small>
             </label>
           </div>
@@ -55,7 +57,8 @@
           <p class="text-dim my-hint">{{ t('mysql.policy.approval') }}</p>
           <p v-if="levelError" class="alert-error" role="alert">{{ levelError }}</p>
         </section>
-        <details class="my-grant">
+        <p v-if="isSqlite" class="text-dim my-hint" data-test="sqlite-read-only">{{ t('databases.sqlite.readOnlyView') }}</p>
+        <details v-else class="my-grant">
           <summary>{{ t('mysql.grant.title') }}</summary>
           <p class="text-dim">{{ t('mysql.grant.hint') }}</p>
           <pre class="mono-xs" data-test="mysql-grant">{{ GRANT_SQL }}</pre>
@@ -126,6 +129,18 @@
       <div v-show="activeService === 'health'" class="tab-panel" data-test="mysql-health">
         <p v-if="healthError" class="alert-error" role="alert" data-test="mysql-health-error">{{ healthError }}</p>
         <template v-if="health">
+          <template v-if="isSqlite && health.status.available">
+            <div class="my-cards" data-test="sqlite-health">
+              <div class="my-card"><span>{{ t('databases.sqlite.fileSize') }}</span><strong>{{ bytes(health.status.fileBytes) }}</strong><small>{{ t('databases.sqlite.pages', { pages: health.status.pages?.toLocaleString(), size: bytes(health.status.pageSize) }) }}</small></div>
+              <div class="my-card" :class="{ warn: freeShare >= 25 }" data-test="sqlite-card-free"><span>{{ t('databases.sqlite.free') }}</span><strong>{{ bytes(health.status.freeBytes) }}</strong><small>{{ freeShare }} %</small></div>
+              <div class="my-card" data-test="sqlite-card-journal"><span>{{ t('databases.sqlite.journal') }}</span><strong>{{ health.status.journalMode || '—' }}</strong><small v-if="health.status.walBytes !== null">WAL {{ bytes(health.status.walBytes) }}</small></div>
+              <div class="my-card"><span>{{ t('databases.sqlite.autoVacuum') }}</span><strong>{{ health.status.autoVacuum || '—' }}</strong></div>
+              <div class="my-card"><span>{{ t('databases.sqlite.encoding') }}</span><strong>{{ health.status.encoding || '—' }}</strong><small>user_version {{ health.status.userVersion ?? '—' }}</small></div>
+              <div class="my-card" data-test="sqlite-card-writable"><span>{{ t('databases.sqlite.onDisk') }}</span><strong>{{ health.status.writable ? t('databases.sqlite.writable') : t('databases.sqlite.readOnlyFile') }}</strong></div>
+            </div>
+            <p class="text-dim my-hint">{{ t('databases.sqlite.healthHint') }}</p>
+          </template>
+          <template v-else>
           <div v-if="health.status.available" class="my-cards">
             <div class="my-card" data-test="mysql-card-uptime"><span>{{ t('mysql.health.uptime') }}</span><strong>{{ duration(health.status.uptimeSeconds) }}</strong></div>
             <div class="my-card" :class="{ warn: connectionsHigh }" data-test="mysql-card-connections"><span>{{ t('mysql.health.connections') }}</span><strong>{{ health.status.threadsConnected ?? '—' }}</strong><small v-if="health.status.maxConnections">{{ t('mysql.of', { total: health.status.maxConnections }) }}</small></div>
@@ -175,11 +190,12 @@
             </tbody>
           </table>
           <p class="text-dim my-hint">{{ isPostgres ? t('databases.postgres.statementsHint') : t('mysql.health.digestHint') }}</p>
+          </template>
         </template>
       </div>
 
       <div v-if="activeService === 'advisor'" class="tab-panel" data-test="mysql-advisor-panel">
-        <MysqlAdvisor :profile-id="profileId" :engine="isPostgres ? 'postgres' : (overview?.server?.engine || 'mysql')" />
+        <MysqlAdvisor :profile-id="profileId" :engine="isPostgres ? 'postgres' : isSqlite ? 'sqlite' : (overview?.server?.engine || 'mysql')" />
       </div>
 
       <div v-if="activeService === 'changes'" class="tab-panel" data-test="mysql-changes-panel">
@@ -195,6 +211,7 @@ import { createIcons, icons } from 'lucide'
 import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
 import { useEnvStore } from '../../stores/useEnvStore'
+import { databaseEngineOf } from '../../composables/useDatabaseEngines'
 import MysqlErDiagram from './MysqlErDiagram.vue'
 import MysqlAdvisor from './MysqlAdvisor.vue'
 import MysqlDataViewer from './MysqlDataViewer.vue'
@@ -248,7 +265,14 @@ let sequence = 0
 const headers = () => ({ headers: { 'X-Profile-Id': props.profileId } })
 const readAt = computed(() => (props.activeService === 'health' ? health.value?.readAt : overview.value?.readAt) || overview.value?.readAt || '')
 
-const ENGINE_LABELS = { mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL' }
+const ENGINE_LABELS = { mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite' }
+// SQLite files (#549): one schema, the file's pages for health, agents at level 1 for now.
+const isSqlite = computed(() => overview.value?.server?.engine === 'sqlite' || databaseEngineOf(props.profileId) === 'sqlite')
+const levelSoon = level => isSqlite.value && level > 1
+const freeShare = computed(() => {
+  const status = health.value?.status
+  return status?.fileBytes ? Math.round(((status.freeBytes || 0) / status.fileBytes) * 100) : 0
+})
 const isPostgres = computed(() => overview.value?.server?.engine === 'postgres' || envStore.profiles.find(profile => profile.id === props.profileId)?.engine === 'postgres')
 
 function sectionMessage(section, name) {
@@ -348,6 +372,11 @@ async function loadSchema(name, refresh = false) {
   }
 }
 
+// One schema (a SQLite file's main, #549): Schemas and the diagram open it without asking.
+watch(() => [props.activeService, overview.value], () => {
+  const names = overview.value?.schemas?.available ? overview.value.schemas.items.map(item => item.name) : []
+  if (['schemas', 'diagram'].includes(props.activeService) && !selectedSchema.value && names.length === 1) selectSchema(names[0])
+})
 function selectSchema(name) {
   if (name === selectedSchema.value) return
   selectedSchema.value = name
