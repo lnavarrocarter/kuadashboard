@@ -42,6 +42,7 @@
           </label>
         </div>
         <p class="text-dim dy-hint">{{ t('databases.dynamo.costHint') }}</p>
+        <p v-if="policy.level === 3 && overview && !overview.hasWriter" class="text-dim dy-hint" data-test="dynamo-no-writer">{{ t('databases.dynamo.writerNeeded') }}</p>
         <p v-if="levelError" class="alert-error" role="alert">{{ levelError }}</p>
       </section>
       <details class="dy-grant">
@@ -122,6 +123,11 @@
     <div v-if="activeService === 'advisor'" class="tab-panel" data-test="dynamo-advisor">
       <MysqlAdvisor :profile-id="profileId" engine="dynamodb" />
     </div>
+
+    <!-- Requests (#550, level 3): putItem, updateItem and deleteItem agents asked for, approved in the desktop app -->
+    <div v-if="activeService === 'changes'" class="tab-panel" data-test="dynamo-changes">
+      <MysqlChanges :profile-id="profileId" />
+    </div>
   </div>
 </template>
 
@@ -135,6 +141,7 @@ import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
 import { useEnvStore } from '../../stores/useEnvStore'
 import MysqlAdvisor from './MysqlAdvisor.vue'
+import MysqlChanges from './MysqlChanges.vue'
 
 const props = defineProps({
   profileId: { type: String, required: true },
@@ -149,8 +156,8 @@ const { apiFetch } = useApi()
 const envStore = useEnvStore()
 
 const LEVELS = [0, 1, 2, 3]
-// Query/Scan (level 2) and approved item writes (level 3) arrive in later steps of #550.
-const MAX_LEVEL = 1
+// Every level: items at level 2, approved item changes at level 3 (#550).
+const MAX_LEVEL = 3
 const IAM_POLICY = JSON.stringify({
   Version: '2012-10-17',
   Statement: [{ Effect: 'Allow', Action: ['dynamodb:ListTables', 'dynamodb:DescribeTable', 'dynamodb:DescribeContinuousBackups', 'dynamodb:DescribeTimeToLive', 'dynamodb:DescribeLimits'], Resource: '*' }],

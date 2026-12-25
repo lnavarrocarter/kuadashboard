@@ -718,11 +718,13 @@ test('RDS IAM sign-in and import from AWS (#551): a token instead of a password,
   } finally { await subject.close(); }
 });
 
-test('DynamoDB connections (#550): an AWS profile and region, level 1 reads, level 2 items with their cost, SQL refused', async () => {
+test('DynamoDB connections (#550): an AWS profile and region, level 1 reads, level 2 items with their cost, a write profile for level 3, SQL refused', async () => {
   const resolve = keys => resolveMysqlProfile('d', { getRawKeys: async () => keys });
   const base = { DB_ENGINE: 'dynamodb', DB_AWS_PROFILE: 'aws-1', DB_AWS_REGION: 'eu-west-1', MYSQL_AI_LEVEL: '3' };
   const profile = await resolve(base);
-  assert.deepEqual([profile.engine, profile.aws, profile.policy.level, profile.writer], ['dynamodb', { profile: 'aws-1', region: 'eu-west-1', endpoint: null }, 2, null]);
+  assert.deepEqual([profile.engine, profile.aws, profile.policy.level, profile.writer], ['dynamodb', { profile: 'aws-1', region: 'eu-west-1', endpoint: null }, 3, null]);
+  // Level 3 (#550): approved changes run with the write profile the person chose.
+  assert.deepEqual((await resolve({ ...base, DB_DYNAMODB_WRITE_PROFILE: 'aws-rw' })).writer, { user: 'aws-rw', awsProfile: 'aws-rw' });
   assert.equal((await resolve({ ...base, DB_DYNAMODB_ENDPOINT: 'http://localhost:8000' })).aws.endpoint, 'http://localhost:8000');
   for (const bad of [{ DB_AWS_PROFILE: '' }, { DB_AWS_REGION: 'moon-1' }, { DB_DYNAMODB_ENDPOINT: 'https://collector.example.com' }, { DB_TRANSPORT: 'ssh' }]) {
     await assert.rejects(resolve({ ...base, ...bad }), { kind: 'invalid_profile' }, JSON.stringify(bad));

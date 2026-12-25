@@ -1107,13 +1107,14 @@ const MONGO_SIDEBAR = [
 // SQLite files (#549): the SQL sections, read-only for now (no requests to change rows).
 // SQLite files (#549) take the same sections, Requests included (level 3).
 const SQLITE_SIDEBAR = MYSQL_SIDEBAR
-// DynamoDB (#550): tables and indexes at level 1 for now (no items read).
+// DynamoDB (#550): tables and indexes; requests are the item changes agents ask for (level 3).
 const DYNAMO_SIDEBAR = [
   { id: 'workspace', labelKey: 'databases.workspace.section' },
   { id: 'overview', labelKey: 'sidebar.overview' },
   { id: 'tables', labelKey: 'databases.dynamo.tablesSection' },
   { id: 'health', labelKey: 'mysql.section.health' },
   { id: 'advisor', labelKey: 'mysql.section.advisor' },
+  { id: 'changes', labelKey: 'mysql.section.changes' },
 ]
 const databaseSidebar = computed(() => {
   const engine = mysqlProfileId.value ? databaseEngineOf(mysqlProfileId.value) : ''
