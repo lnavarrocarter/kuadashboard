@@ -212,7 +212,7 @@ describe('DatabaseConnectModal (#544)', () => {
     expect(keys.DB_REDIS_MASTER || '').toBe('')
   })
 
-  it('MongoDB (#548): one server, a replica set or mongodb+srv, no user needed, agents up to level 1', async () => {
+  it('MongoDB (#548): one server, a replica set or mongodb+srv, no user needed, agents up to level 3', async () => {
     const calls = respond(call => (call.url === '/api/cloud/mysql/test' ? [200, { ok: true, version: '8.0.4', engine: 'mongo', latencyMs: 3, grants: ['clusterMonitor@admin'], writer: null }] : [200, {}]))
     const wrapper = mountModal()
     await flushPromises()
@@ -232,11 +232,13 @@ describe('DatabaseConnectModal (#544)', () => {
     // Level 2 reads documents (#548): the databases agents may read and more fields to mask.
     expect(wrapper.find('[data-test="db-agent-schemas"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="db-mask-columns"]').exists()).toBe(true)
-    expect(wrapper.find('[data-test="db-write-user"]').exists()).toBe(false)
+    // Level 3 (#548): approved changes run with a write user; MongoDB takes no DDL switch.
+    expect(wrapper.find('[data-test="db-write-user"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="db-allow-ddl"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('readWrite')
     expect(wrapper.find('[data-test="db-mongo-levels"]').exists()).toBe(true)
     const options = wrapper.findAll('[data-test="db-level"] option')
-    expect(options[3].attributes('disabled')).toBeDefined()
-    expect(options[3].text()).toContain('·')
+    expect(options[3].attributes('disabled')).toBeUndefined()
     await wrapper.get('[data-test="db-test"]').trigger('click')
     await flushPromises()
     expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys).toMatchObject({ DB_ENGINE: 'mongo', MYSQL_HOST: 'db1.lan', DB_MONGO_HOSTS: 'db2.lan:27017', DB_MONGO_REPLICA_SET: 'rs0', DB_MONGO_AUTH_SOURCE: 'admin' })

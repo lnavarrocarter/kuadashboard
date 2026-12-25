@@ -209,7 +209,7 @@ jobs:
           KUA_MONGO_IT: mongo7=127.0.0.1:37017,mongo8=127.0.0.1:37018
           KUA_MONGO_IT_USER: root
           KUA_MONGO_IT_PASSWORD: kua-it-root
-        run: node --test lib/mongo/reads.integration.test.js
+        run: node --test lib/mongo/reads.integration.test.js lib/mongo/changes.integration.test.js
 
       - name: Run the DynamoDB integration tests
         env:

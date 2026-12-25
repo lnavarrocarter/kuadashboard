@@ -422,14 +422,15 @@
               <input v-model="form.maskColumns" class="ctrl-input" placeholder="salary, diagnosis" data-test="db-mask-columns" />
               <small class="text-dim">{{ t('mysql.form.maskColumnsHint') }}</small>
             </label>
-            <template v-if="!isMongo && !isSqlite && !isDynamo">
-            <label class="field-label">
+            <!-- MongoDB (#548) takes a write user for level 3, like Redis; its mask field is above. -->
+            <template v-if="!isSqlite && !isDynamo">
+            <label v-if="!isMongo" class="field-label">
               <span class="db-label">{{ t(isRedis ? 'databases.redis.maskNames' : 'mysql.form.maskColumns') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
               <input v-model="form.maskColumns" class="ctrl-input" :placeholder="isRedis ? 'nickname, iban' : 'salary, diagnosis'" data-test="db-mask-columns" />
               <small class="text-dim">{{ t(isRedis ? 'databases.redis.maskNamesHint' : 'mysql.form.maskColumnsHint') }}</small>
             </label>
             <div class="field-label">{{ t('mysql.form.writer') }}</div>
-            <small class="text-dim">{{ t(isRedis ? 'databases.redis.writerHint' : 'mysql.form.writerHint') }}</small>
+            <small class="text-dim">{{ t(isRedis ? 'databases.redis.writerHint' : isMongo ? 'databases.mongo.writerHint' : 'mysql.form.writerHint') }}</small>
             <div class="db-row">
               <label class="field-label db-grow">
                 <span class="db-label">{{ t('databases.connect.writeUser') }}</span>
@@ -441,7 +442,7 @@
               </label>
             </div>
             <!-- PostgreSQL connections take no DDL from agents (#546). -->
-            <label v-if="form.engine !== 'postgres' && !isRedis" class="db-switch">
+            <label v-if="form.engine !== 'postgres' && !isRedis && !isMongo" class="db-switch">
               <input type="checkbox" v-model="form.allowDdl" data-test="db-allow-ddl" /> {{ t('mysql.form.allowDdl') }}
             </label>
             </template>
@@ -586,8 +587,8 @@ const isSrv = computed(() => isMongo.value && form.mongoMode === 'srv')
 const isSqlite = computed(() => form.engine === 'sqlite')
 // MongoDB (#548) and SQLite (#549) connections take agents to level 1 for now: reading values and changes come later.
 const isDynamo = computed(() => form.engine === 'dynamodb')
-// MongoDB documents (#548), SQLite rows (#549) and DynamoDB items (#550) at level 2 for now.
-const maxLevel = computed(() => (isMongo.value || isSqlite.value || isDynamo.value ? '2' : ''))
+// SQLite rows (#549) and DynamoDB items (#550) at level 2 for now; MongoDB (#548) takes level 3.
+const maxLevel = computed(() => (isSqlite.value || isDynamo.value ? '2' : ''))
 // A SQLite file and the DynamoDB API take no tunnel: their dialog has the main and agents tabs only.
 const noTransport = computed(() => isSqlite.value || isDynamo.value)
 const visibleTabs = computed(() => (noTransport.value ? TABS.filter(tab => !TRANSPORT_TABS.has(tab.id)) : TABS))

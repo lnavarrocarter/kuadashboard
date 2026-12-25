@@ -28,6 +28,7 @@
 
       <ul class="my-facts">
         <li v-if="plan.engine === 'redis'" data-test="mysql-change-redis">{{ t('mysql.changes.redisWatch') }}</li>
+        <li v-else-if="plan.engine === 'mongo'" data-test="mysql-change-mongo">{{ t('mysql.changes.mongoExact') }}</li>
         <li v-else-if="plan.kind !== 'ddl'">{{ t('mysql.changes.expectedRows', { count: plan.expectedRows ?? '—' }) }}</li>
         <li v-if="plan.ddlImpact" :class="{ 'my-warn': plan.ddlImpact.algorithm === 'copy' || plan.ddlImpact.lock !== 'none' }" data-test="mysql-change-online">{{ online(plan.ddlImpact) }}</li>
         <li v-if="plan.tableInfo">{{ t('mysql.changes.tableSize', { rows: plan.tableInfo.rowsEstimate ?? '—', size: bytes((plan.tableInfo.dataBytes || 0) + (plan.tableInfo.indexBytes || 0)) }) }}</li>
@@ -40,7 +41,7 @@
       </ul>
 
       <details v-if="plan.dryRun?.available && (plan.dryRun.before || plan.dryRun.after)" class="my-rehearsal">
-        <summary>{{ plan.engine === 'redis' ? t('mysql.changes.redisState') : t('mysql.changes.rehearsal', { count: plan.dryRun.affectedRows }) }}</summary>
+        <summary>{{ plan.engine === 'mongo' ? t('mysql.changes.mongoState') : plan.engine === 'redis' ? t('mysql.changes.redisState') : t('mysql.changes.rehearsal', { count: plan.dryRun.affectedRows }) }}</summary>
         <div v-for="side in ['before', 'after']" :key="side">
           <template v-if="plan.dryRun[side]">
             <h5>{{ t(`mysql.changes.${side}`) }}</h5>

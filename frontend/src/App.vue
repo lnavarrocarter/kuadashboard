@@ -1095,13 +1095,14 @@ const REDIS_SIDEBAR = [
   { id: 'advisor', labelKey: 'mysql.section.advisor' },
   { id: 'changes', labelKey: 'mysql.section.changes' },
 ]
-// MongoDB (#548): collections instead of tables, at level 1 for now (no SQL, no requests yet).
+// MongoDB (#548): collections instead of tables, no SQL; requests are the changes agents ask for (level 3).
 const MONGO_SIDEBAR = [
   { id: 'workspace', labelKey: 'databases.workspace.section' },
   { id: 'overview', labelKey: 'sidebar.overview' },
   { id: 'collections', labelKey: 'databases.mongo.collectionsSection' },
   { id: 'health', labelKey: 'mysql.section.health' },
   { id: 'advisor', labelKey: 'mysql.section.advisor' },
+  { id: 'changes', labelKey: 'mysql.section.changes' },
 ]
 // SQLite files (#549): the SQL sections, read-only for now (no requests to change rows).
 const SQLITE_SIDEBAR = MYSQL_SIDEBAR.filter(item => item.id !== 'changes')

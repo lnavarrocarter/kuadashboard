@@ -61,9 +61,19 @@ describe('MongoView (#548)', () => {
     expect(wrapper.get('[data-test="mongo-card-cache"]').classes()).toContain('warn')
     expect(wrapper.get('[data-test="mongo-members"]').text()).toContain('b:27017')
     expect(wrapper.get('[data-test="mongo-databases"]').text()).toContain('shop')
-    // Levels 2 and 3 come later: they cannot be chosen.
-    expect(wrapper.get('[data-test="mongo-level-2"] input').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('[data-test="mongo-level-1"] input').attributes('disabled')).toBeUndefined()
+    // Every level can be chosen here: documents at 2, approved changes at 3 (#548).
+    for (const level of [1, 2, 3]) expect(wrapper.get(`[data-test="mongo-level-${level}"] input`).attributes('disabled')).toBeUndefined()
+  })
+
+  it('level 3 without a write user says so, and Requests lists the changes agents asked for (#548)', async () => {
+    const calls = respond(url => (url.includes('/overview') ? [200, { ...OVERVIEW, policy: { level: 3, id: 'request-writes', production: false }, hasWriter: false }] : url.includes('/changes') ? [200, { changes: [] }] : [200, {}]))
+    const wrapper = mount(MongoView, { props: { profileId: 'm1', activeService: 'overview' } })
+    await flushPromises()
+    expect(wrapper.find('[data-test="mongo-no-writer"]').exists()).toBe(true)
+    await wrapper.setProps({ activeService: 'changes' })
+    await flushPromises()
+    expect(wrapper.find('[data-test="mongo-changes"]').exists()).toBe(true)
+    expect(calls.some(url => url.includes('/api/cloud/mysql/changes'))).toBe(true)
   })
 
   it('a database opens its collections; a collection shows its indexes and sampled field types', async () => {

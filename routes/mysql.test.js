@@ -679,12 +679,12 @@ test('DynamoDB connections (#550): an AWS profile and region, level 1 reads, lev
   } finally { await subject.close(); }
 });
 
-test('MongoDB connections (#548): level 1 reads go to lib/mongo, level 2 reads documents, level 3 waits for a later step, SQL refused', async () => {
+test('MongoDB connections (#548): level 1 reads go to lib/mongo, level 2 reads documents, level 3 requests changes, SQL refused', async () => {
   const resolve = keys => resolveMysqlProfile('m', { getRawKeys: async () => keys });
   const base = { DB_ENGINE: 'mongo', MYSQL_HOST: 'db1.lan', MYSQL_USER: 'kua', MYSQL_PASSWORD: 'pw', MYSQL_AI_LEVEL: '3', DB_MONGO_HOSTS: 'db2.lan, db1.lan:27017', DB_MONGO_REPLICA_SET: 'rs0', DB_MONGO_AUTH_SOURCE: 'admin' };
   const profile = await resolve(base);
   assert.equal(profile.engine, 'mongo');
-  assert.equal(profile.policy.level, 2);
+  assert.equal(profile.policy.level, 3);
   assert.deepEqual(profile.mongo, { srv: false, hosts: [{ host: 'db2.lan', port: 27017 }], replicaSet: 'rs0', authSource: 'admin' });
   assert.equal((await resolve({ DB_ENGINE: 'mongo', MYSQL_HOST: 'local' })).user, null, 'no authentication');
   assert.equal((await resolve({ DB_ENGINE: 'mongo', MYSQL_HOST: 'c0.mongodb.net', DB_MONGO_SRV: 'true' })).mongo.srv, true);
@@ -693,7 +693,7 @@ test('MongoDB connections (#548): level 1 reads go to lib/mongo, level 2 reads d
   }
   // The list of connections shows the level the engine offers today.
   const listed = await listMysqlConnections({ listProfiles: async () => [{ id: 'm', name: 'Mongo', provider: 'mysql' }], getRawKeys: async () => base });
-  assert.equal(listed[0].policy.level, 2);
+  assert.equal(listed[0].policy.level, 3);
   // MongoDB records no workload (the advisor reads the profiler instead).
   assert.deepEqual(await listWorkloadTargets({ listProfiles: async () => [{ id: 'm', provider: 'mysql' }], getRawKeys: async () => ({ ...base, MYSQL_WORKLOAD: 'true' }) }), []);
 
