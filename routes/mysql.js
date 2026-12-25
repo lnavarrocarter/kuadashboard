@@ -72,6 +72,7 @@ const { checkEndpoint, checkRegion, createDynamoClient } = require('../lib/dynam
 const dynamoReads = require('../lib/dynamodb/reads');
 const { checkEmulator: checkFirestoreEmulator, checkTarget: checkFirestoreTarget, createFirestoreClient } = require('../lib/firestore/client');
 const firestoreReads = require('../lib/firestore/reads');
+const { readDocuments: readFirestoreDocuments } = require('../lib/firestore/documents');
 const { evaluateFirestoreAdvisor, readFirestoreAdvisorFacts } = require('../lib/firestore/advisor');
 const { evaluateDynamoAdvisor, readDynamoAdvisorFacts } = require('../lib/dynamodb/advisor');
 const { listAwsDatabases } = require('../lib/databases/cloudImport');
@@ -102,8 +103,8 @@ function requireSqlEngine(profile, what) {
 }
 // MongoDB (#548), SQLite files (#549) and DynamoDB (#550) take every level: reads at 2,
 // approved changes at 3.
-// Firestore (#550) starts at level 1: its structure, never a document.
-const MAX_LEVEL = { mongo: 3, sqlite: 3, dynamodb: 3, firestore: 1 };
+// Firestore (#550): documents at level 2, each read billed; approved writes come later.
+const MAX_LEVEL = { mongo: 3, sqlite: 3, dynamodb: 3, firestore: 2 };
 /** Changes to rows: a SQLite file only when its connection allows them (#549). */
 function requireWritableEngine(profile) {
   if (profile.engine === 'sqlite' && !profile.writer) throw Object.assign(new Error('This SQLite connection does not allow changes: allow them in the connection\'s settings'), { kind: 'no_writer' });
@@ -526,7 +527,7 @@ function createMysqlRouter({
         if (server.engine === 'firestore') {
           // The GCP profile's "grants": where KUA reads, and what each call costs.
           await query('listCollectionIds');
-          return { version: server.version, engine: 'firestore', latencyMs, grants: [`project ${server.project}`, `database ${server.database}`, server.emulator ? `emulator ${server.endpoint}` : 'Google Cloud', 'Database, composite indexes, TTL policies (Admin API, no cost listed)', 'listCollectionIds: 1 billed document read per page'], performanceSchema: null };
+          return { version: server.version, engine: 'firestore', latencyMs, grants: [`project ${server.project}`, `database ${server.database}`, server.emulator ? `emulator ${server.endpoint}` : 'Google Cloud', 'Database, composite indexes, TTL policies (Admin API, no cost listed)', 'listCollectionIds: 1 billed document read per page', 'Documents at level 2: 1 billed read per document returned'], performanceSchema: null };
         }
         if (server.engine === 'sqlite') {
           // A SQLite file has no user: what KUA may do with it is read it.
@@ -773,6 +774,8 @@ function createMysqlRouter({
     const { database, collection } = req.body || {};
     try {
       const profile = await resolveProfile(req.get('X-Profile-Id') || '');
+      // Firestore (#550, level 2): billed reads, each answered and audited with its cost.
+      if (profile.engine === 'firestore') return await firestoreDocuments(req, res, profile);
       if (profile.engine !== 'mongo') throw Object.assign(new Error('Documents are read from MongoDB connections'), { kind: 'unsupported_engine' });
       requireLevel(profile.policy, 2);
       const answer = await readMongoDocuments(createClient(profile).session, req.body || {}, { mask: profile.maskColumns || [], allowedDatabases: profile.agentSchemas?.length ? profile.agentSchemas : null });
@@ -784,6 +787,20 @@ function createMysqlRouter({
       fail(res, readError(error));
     }
   });
+
+  async function firestoreDocuments(req, res, profile) {
+    const { path, collection, operation } = req.body || {};
+    try {
+      requireLevel(profile.policy, 2);
+      const answer = await readFirestoreDocuments(createClient(profile).documentSession, req.body || {}, { mask: profile.maskColumns || [] });
+      record(req, 'Firestore documents read', { operation: answer.operation, path: answer.path || null, collection: answer.collection || null, documents: answer.documents?.length ?? null, count: answer.count ?? null, reads: answer.cost.reads, usd: answer.cost.usd, masked: Boolean(answer.masked) });
+      res.set('Cache-Control', 'no-store');
+      res.json({ ...answer, policy: profile.policy });
+    } catch (error) {
+      record(req, 'Firestore documents refused', { operation: typeof operation === 'string' ? operation.slice(0, 16) : null, path: typeof path === 'string' ? path.slice(0, 300) : null, collection: typeof collection === 'string' ? collection.slice(0, 300) : null, reason: error.kind || 'failed' }, 'warning');
+      fail(res, readError(error));
+    }
+  }
 
   // DynamoDB items (#550, level 2): billed reads, each answered and audited with its cost.
   router.post('/items', async (req, res) => {
