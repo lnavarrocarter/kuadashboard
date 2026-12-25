@@ -151,7 +151,7 @@ test('agents need the level of the connection; people in KUA do not', async () =
     assert.equal(off.status, 403);
     assert.equal(off.body.code, 'policy');
     assert.equal(off.body.needed, 1);
-    assert.match(off.body.error, /level 0 \(off\); this needs level 1 \(structure\).*KUA → MySQL → Overview; do not retry/);
+    assert.match(off.body.error, /level 0 \(off\); this needs level 1 \(structure\).*KUA → Databases → the connection's Overview; do not retry/);
     assert.equal((await subject.request('/test', AGENT)).status, 403);
     level = 1;
     assert.equal((await subject.request('/health', AGENT)).status, 200);

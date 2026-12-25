@@ -328,7 +328,7 @@ const isAgent = req => String(req.get('X-KUA-Actor') || '').toLowerCase() === 'm
 // A MySQL message that can carry a value is answered with its code only (lib/mysql/safeError.js).
 const readError = safeError;
 // Only the user, in KUA, changes the level: an agent is told so instead of retrying.
-const POLICY_HINT = 'The user can change it in KUA → MySQL → Overview; do not retry until they do';
+const POLICY_HINT = 'The user can change it in KUA → Databases → the connection\'s Overview; do not retry until they do';
 
 // What the connect dialog shows to edit a connection (#544): every setting but the passwords.
 const DIALOG_KEYS = ['DB_ENGINE', 'MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYSQL_SOCKET', 'MYSQL_DATABASE', 'MYSQL_TLS', 'MYSQL_CA_PEM', 'MYSQL_ENVIRONMENT',
@@ -634,7 +634,7 @@ function createMysqlRouter({
     // Rejecting is the person's decision too: from the KUA UI.
     router.post('/changes/:id/reject', (req, res) => {
       try {
-        if (isAgent(req)) throw Object.assign(new Error('Only the user rejects a change, in KUA → MySQL → Requests'), { kind: 'policy' });
+        if (isAgent(req)) throw Object.assign(new Error('Only the user rejects a change, in KUA → Databases → Requests'), { kind: 'policy' });
         res.json(changes.reject(req.params.id, { by: 'ui' }));
       } catch (error) { fail(res, error); }
     });
@@ -642,7 +642,7 @@ function createMysqlRouter({
     // they were. It is a new plan, approved like any other.
     router.post('/changes/:id/revert', async (req, res) => {
       try {
-        if (isAgent(req)) throw Object.assign(new Error('Only the user undoes a change, in KUA → MySQL → Requests'), { kind: 'policy' });
+        if (isAgent(req)) throw Object.assign(new Error('Only the user undoes a change, in KUA → Databases → Requests'), { kind: 'policy' });
         if (!desktopGate.require(req, res, 'undo a MySQL change')) return;
         res.json(changes.reveal(await changes.revert(req.params.id)));
       } catch (error) { fail(res, readError(error)); }
@@ -1020,7 +1020,7 @@ function createMysqlRouter({
   // The person takes a sample now or forgets the history, from the MySQL view; agents only read.
   router.post('/workload/sample', async (req, res) => {
     try {
-      if (isAgent(req)) throw Object.assign(new Error('Only the user records the workload, in KUA → MySQL → Advisor'), { kind: 'policy' });
+      if (isAgent(req)) throw Object.assign(new Error('Only the user records the workload, in KUA → Databases → Advisor'), { kind: 'policy' });
       if (!workload?.sampler) throw Object.assign(new Error('Workload recording is not available'), { kind: 'not_found' });
       requireSqlEngine(await resolveProfile(req.get('X-Profile-Id') || ''), 'Recording the workload');
       res.json(await workload.sampler.sampleNow(req.get('X-Profile-Id')));
@@ -1028,7 +1028,7 @@ function createMysqlRouter({
   });
   router.delete('/workload', async (req, res) => {
     try {
-      if (isAgent(req)) throw Object.assign(new Error('Only the user forgets the workload history, in KUA → MySQL → Advisor'), { kind: 'policy' });
+      if (isAgent(req)) throw Object.assign(new Error('Only the user forgets the workload history, in KUA → Databases → Advisor'), { kind: 'policy' });
       if (!workload) throw Object.assign(new Error('Workload recording is not available'), { kind: 'not_found' });
       await resolveProfile(req.get('X-Profile-Id') || '');
       workload.store.forget(req.get('X-Profile-Id'));
