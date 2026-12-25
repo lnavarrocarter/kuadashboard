@@ -94,6 +94,21 @@ Para una conexión PostgreSQL, **Databases → Advisor** corre sus propias revis
 
 **Registrar carga** funciona igual que en MySQL. Muestrea los contadores de la base (transacciones, bloques, archivos temporales, deadlocks), sus sesiones activas y, si `pg_stat_statements` está instalada, las sentencias que esa extensión normaliza (constantes reemplazadas por `$1`, `$2`…). Se dejan fuera las sentencias de utilidad, que podrían llevar valores. Las sugerencias como `DROP INDEX CONCURRENTLY`, `VACUUM (ANALYZE)` o `ALTER SYSTEM SET` son para que tú las revises; KUA no las ejecuta.
 
+### Carga de Redis, Valkey y MongoDB
+
+**Registrar carga** también está disponible en las conexiones Redis, Valkey y MongoDB. Cada 5 minutos KUA guarda sus contadores y nada más: ningún nombre de clave, valor, documento ni filtro.
+
+- **Redis y Valkey:** la muestra sale de `INFO`. Guarda los comandos procesados, los aciertos y fallos de caché, los desalojos, las expiraciones, las conexiones recibidas y rechazadas, los clientes conectados y bloqueados, la memoria y el número de claves. También guarda las llamadas y el tiempo de cada comando por su nombre (`commandstats`). El usuario de lectura solo necesita `+info`. En Redis Cluster se leen todos los masters y se suman sus números. Un `CONFIG RESETSTAT` cuenta como reinicio, igual que un reinicio del servidor, así que ningún número queda negativo.
+- **MongoDB:** la muestra sale de `serverStatus` y `top`. Guarda las operaciones por tipo, los documentos examinados y devueltos, las latencias, las conexiones y los clientes activos. También guarda las operaciones y el tiempo de cada `base.colección`. Los dos comandos necesitan el rol `clusterMonitor`. Sin `top` se siguen guardando los contadores, y el asesor dice por qué faltan las colecciones.
+
+Con suficientes muestras en la ventana, el asesor añade estas revisiones:
+
+- **Redis y Valkey:** claves desalojadas en la ventana, una tasa de aciertos bajo el 80% en al menos 1.000 búsquedas y comandos de más de 1 ms en promedio.
+- **MongoDB:** 100 o más documentos examinados por cada uno devuelto, y una colección que se lleva la mitad del tiempo o más.
+- **Ambos:** reinicios del servidor.
+
+Los archivos SQLite y las tablas DynamoDB no registran carga. Un archivo SQLite no guarda estadísticas de sentencias, y las métricas de DynamoDB son de CloudWatch, que se cobran.
+
 ## Análisis programado
 
 Debajo de los hallazgos, **Análisis programado** hace que KUA analice ese alcance por su cuenta, así el historial y las alertas de postura avanzan aunque nadie tenga el resumen abierto: cada 6, 12 o 24 horas en Pro, y también cada hora en Team. Un análisis programado llama a la misma ruta que el resumen, así sus resultados coinciden con un escaneo manual.

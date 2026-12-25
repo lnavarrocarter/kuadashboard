@@ -51,6 +51,8 @@ const { runConsoleQuery } = require('../lib/databases/console');
 const { parseWriteStatement, runSqlWrite } = require('../lib/databases/sqlWrites');
 const { evaluatePostgresAdvisor, readPostgresAdvisorFacts } = require('../lib/postgres/advisor');
 const { POSTGRES_COUNTERS } = require('../lib/postgres/workload');
+const { REDIS_COUNTERS } = require('../lib/redis/workload');
+const { MONGO_COUNTERS } = require('../lib/mongo/workload');
 const { runAgentRead } = require('../lib/postgres/agentRead');
 const { memoryUndoStore } = require('../lib/mysql/undoStore');
 const { createRedisClient } = require('../lib/redis/client');
@@ -83,7 +85,14 @@ const CLIENTS = { postgres: createPostgresClient, redis: createRedisClient, mong
 const createDatabaseClient = (profile, options) => (CLIENTS[profile.engine] || createMysqlClient)(profile, options);
 const NOT_SQL = { redis: 'Redis', mongo: 'MongoDB', dynamodb: 'DynamoDB' };
 const isSqlEngine = profile => !NOT_SQL[profile.engine];
-/** What Redis and MongoDB connections do not do in KUA: SQL, rows and workload recording. */
+/** What Redis, MongoDB and DynamoDB connections do not do in KUA: SQL and rows. */
+// Engines whose workload KUA records (#541, #546; Redis/Valkey and MongoDB #603): not SQLite files
+// (no statement statistics) nor DynamoDB (its metrics are CloudWatch's, billed).
+const WORKLOAD_ENGINES = new Set(['mysql', 'postgres', 'redis', 'mongo']);
+const WORKLOAD_COUNTERS = { postgres: POSTGRES_COUNTERS, redis: REDIS_COUNTERS, mongo: MONGO_COUNTERS };
+function requireWorkloadEngine(profile) {
+  if (!WORKLOAD_ENGINES.has(profile.engine || 'mysql')) throw Object.assign(new Error('Recording the workload is not available for this engine'), { kind: 'unsupported_engine' });
+}
 function requireSqlEngine(profile, what) {
   if (!isSqlEngine(profile)) throw Object.assign(new Error(`${what} is not available for ${NOT_SQL[profile.engine]} connections yet`), { kind: 'unsupported_engine' });
 }
@@ -316,9 +325,13 @@ async function listWorkloadTargets(store = getStore()) {
   const targets = [];
   for (const profile of profiles) {
     const keys = (await store.getRawKeys(profile.id)) || {};
-    // Each engine samples its own counters (lib/postgres/workload.js for PostgreSQL, #546).
-    // Redis records no workload yet (#547).
-    if (!NOT_SQL[engineOf(keys)] && engineOf(keys) !== 'sqlite' && ['1', 'true', 'yes', 'on'].includes(String(keys.MYSQL_WORKLOAD || '').toLowerCase()) && (keys.MYSQL_HOST || keys.MYSQL_SOCKET) && keys.MYSQL_USER) targets.push(profile.id);
+    // Each engine samples its own counters (lib/postgres/workload.js, #546; lib/redis/workload.js and
+    // lib/mongo/workload.js, #603). Redis and MongoDB may connect without a user.
+    const engine = engineOf(keys);
+    const reachable = engine === 'redis' || engine === 'mongo'
+      ? Boolean(keys.MYSQL_HOST || keys.MYSQL_SOCKET)
+      : Boolean((keys.MYSQL_HOST || keys.MYSQL_SOCKET) && keys.MYSQL_USER);
+    if (WORKLOAD_ENGINES.has(engine) && ['1', 'true', 'yes', 'on'].includes(String(keys.MYSQL_WORKLOAD || '').toLowerCase()) && reachable) targets.push(profile.id);
   }
   return targets;
 }
@@ -979,7 +992,7 @@ function createMysqlRouter({
   const scopeFor = (req, profile) => (isAgent(req) && profile.agentSchemas ? profile.agentSchemas : null);
   const summaryFor = (profileId, window, schemas, engine = 'mysql') => {
     if (!workload) return null;
-    const summary = summarizeWorkload(workload.store.read(profileId, window), engine === 'postgres' ? { counters: POSTGRES_COUNTERS } : {});
+    const summary = summarizeWorkload(workload.store.read(profileId, window), WORKLOAD_COUNTERS[engine] ? { counters: WORKLOAD_COUNTERS[engine] } : {});
     if (!schemas) return summary;
     return { ...summary, digests: summary.digests.filter(digest => !digest.schema || schemas.includes(String(digest.schema).toLowerCase())), tables: summary.tables.filter(table => schemas.includes(String(table.schema).toLowerCase())) };
   };
@@ -1019,12 +1032,13 @@ function createMysqlRouter({
       const window = windowOf(req);
       const schemas = scopeFor(req, profile);
       // PostgreSQL (#546): its own checks on its catalogs and statistics (lib/postgres/advisor.js).
-      // Redis (#547): metrics and a sample of key names; no workload is recorded for it yet.
-      // MongoDB (#548): metrics, collections, indexes and the profiler's entries by field name.
+      // Redis (#547): metrics and a sample of key names, and its recorded workload (#603).
+      // MongoDB (#548): metrics, collections, indexes and the profiler's entries by field name, and
+      // its recorded workload (#603).
       // SQLite (#549): the file's structure and pages; it keeps no statement statistics.
       // DynamoDB (#550): tables, backups and limits from free calls; no CloudWatch metrics.
-      const report = isDynamo ? dynamoAdvisor.evaluate({ facts, production: profile.policy.production }) : isSqlite ? sqliteAdvisor.evaluate({ facts }) : isMongo ? mongoAdvisor.evaluate({ facts, production: profile.policy.production }) : isRedis
-        ? redisAdvisor.evaluate({ facts, production: profile.policy.production })
+      const report = isDynamo ? dynamoAdvisor.evaluate({ facts, production: profile.policy.production }) : isSqlite ? sqliteAdvisor.evaluate({ facts }) : isMongo ? mongoAdvisor.evaluate({ facts, production: profile.policy.production, workload: summaryFor(profileId, window, schemas, profile.engine) }) : isRedis
+        ? redisAdvisor.evaluate({ facts, production: profile.policy.production, workload: summaryFor(profileId, window, schemas, profile.engine) })
         : (isPostgres ? postgresAdvisor.evaluate : evaluateAdvisor)({ facts, workload: summaryFor(profileId, window, schemas, profile.engine), production: profile.policy.production, schemas });
       if (isAgent(req)) record(req, 'MySQL advisor read', { findings: report.findings.length, hours: window.hours });
       res.json({ ...report, ...recordingOf(profileId, profile), window: { hours: window.hours }, readAt: new Date(now()).toISOString(), policy: profile.policy });
@@ -1036,7 +1050,7 @@ function createMysqlRouter({
     try {
       if (isAgent(req)) throw Object.assign(new Error('Only the user records the workload, in KUA → Databases → Advisor'), { kind: 'policy' });
       if (!workload?.sampler) throw Object.assign(new Error('Workload recording is not available'), { kind: 'not_found' });
-      requireSqlEngine(await resolveProfile(req.get('X-Profile-Id') || ''), 'Recording the workload');
+      requireWorkloadEngine(await resolveProfile(req.get('X-Profile-Id') || ''));
       res.json(await workload.sampler.sampleNow(req.get('X-Profile-Id')));
     } catch (error) { fail(res, readError(error)); }
   });

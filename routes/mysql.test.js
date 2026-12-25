@@ -779,8 +779,8 @@ test('MongoDB connections (#548): level 1 reads go to lib/mongo, level 2 reads d
   // The list of connections shows the level the engine offers today.
   const listed = await listMysqlConnections({ listProfiles: async () => [{ id: 'm', name: 'Mongo', provider: 'mysql' }], getRawKeys: async () => base });
   assert.equal(listed[0].policy.level, 3);
-  // MongoDB records no workload (the advisor reads the profiler instead).
-  assert.deepEqual(await listWorkloadTargets({ listProfiles: async () => [{ id: 'm', provider: 'mysql' }], getRawKeys: async () => ({ ...base, MYSQL_WORKLOAD: 'true' }) }), []);
+  // MongoDB records its workload when the person turns it on (#603).
+  assert.deepEqual(await listWorkloadTargets({ listProfiles: async () => [{ id: 'm', provider: 'mysql' }], getRawKeys: async () => ({ ...base, MYSQL_WORKLOAD: 'true' }) }), ['m']);
 
   const calls = [];
   const subject = await serve({
@@ -848,7 +848,7 @@ test('Redis values (#547, level 2): agents need level 2 and get masked first pag
   try { assert.equal((await sql.request('/keys/value', { 'X-Profile-Id': 'm' }, { key: 'k' })).body.code, 'unsupported_engine'); } finally { await sql.close(); }
 });
 
-test('Redis profiles: no user needed, a database number, and no workload recording (#547)', async () => {
+test('Redis profiles: no user needed, a database number, and workload recording without a user (#547, #603)', async () => {
   const keysById = {
     r: { DB_ENGINE: 'redis', MYSQL_HOST: 'cache', MYSQL_DATABASE: '3', MYSQL_PASSWORD: 'pw', MYSQL_TLS: 'off', MYSQL_WORKLOAD: 'on' },
     bad: { DB_ENGINE: 'redis', MYSQL_HOST: 'cache', MYSQL_DATABASE: 'shop' },
@@ -857,7 +857,7 @@ test('Redis profiles: no user needed, a database number, and no workload recordi
   const profile = await resolveMysqlProfile('r', store);
   assert.deepEqual([profile.engine, profile.db, profile.user, profile.tls], ['redis', 3, null, 'off']);
   await assert.rejects(resolveMysqlProfile('bad', store), { kind: 'invalid_profile' });
-  assert.deepEqual(await listWorkloadTargets(store), []);
+  assert.deepEqual(await listWorkloadTargets(store), ['r']);
   assert.deepEqual((await listMysqlConnections(store)).map(connection => connection.engine), ['redis']);
 });
 
@@ -1202,4 +1202,47 @@ test('a deleted connection (#556): forgetConnection cancels its requests and dro
     assert.deepEqual(listed.changes.map(plan => plan.id), ['c3']);
     assert.deepEqual(router.forgetConnection(''), { cancelled: 0 });
   } finally { await new Promise(resolve => server.close(resolve)); }
+});
+
+test('Redis and MongoDB record their workload (#603): targets without a user, samples by the person, SQLite and DynamoDB refused', async () => {
+  const keysById = {
+    r: { DB_ENGINE: 'redis', MYSQL_HOST: 'cache.lan', MYSQL_WORKLOAD: 'on' },
+    m: { DB_ENGINE: 'mongo', MYSQL_HOST: 'mongo.lan', MYSQL_WORKLOAD: 'on' },
+    off: { DB_ENGINE: 'redis', MYSQL_HOST: 'cache.lan' },
+    d: { DB_ENGINE: 'dynamodb', DB_AWS_PROFILE: 'dev', DB_AWS_REGION: 'us-east-1', MYSQL_WORKLOAD: 'on' },
+  };
+  const store = { getRawKeys: async id => keysById[id], listProfiles: async () => Object.keys(keysById).map(id => ({ id, provider: 'mysql' })) };
+  assert.deepEqual(await listWorkloadTargets(store), ['r', 'm']);
+
+  const t0 = Date.UTC(2026, 11, 24, 10);
+  const sample = (at, status) => ({ takenAt: at, uptime: 100 + at / 1000, status, variables: {}, server: { engine: 'redis' } });
+  const sampled = [];
+  const workload = {
+    store: {
+      read: () => ({ samples: [sample(t0, { questions: 0, keyspace_hits: 0, keyspace_misses: 0, evicted_keys: 0 }), sample(t0 + 300000, { questions: 5000, keyspace_hits: 300, keyspace_misses: 2700, evicted_keys: 40 })], digests: [], tables: [] }),
+      coverage: () => ({ since: t0, samples: 2 }),
+    },
+    sampler: { lastError: () => null, sampleNow: async id => { sampled.push(id); return { ok: true }; } },
+  };
+  const engines = { r: 'redis', s: 'sqlite', d: 'dynamodb' };
+  const subject = await serve({
+    resolveProfile: async id => profileOf({ id, engine: engines[id], db: 0, user: null, workload: true, policy: { level: 1, id: 'structure', production: false, writeApproval: 'kua-ui' } }),
+    createClient: profile => ({ engine: profile.engine, session: 'redis-session' }),
+    workload,
+    now: () => t0 + 600000,
+    redisAdvisor: {
+      facts: async () => ({ overview: { server: { engine: 'redis', uptimeSeconds: 10 }, memory: { usedBytes: 1, maxBytes: 100, policy: 'allkeys-lru' }, clients: {}, stats: {}, persistence: {}, keyspace: [] }, health: { slowlog: { available: true, items: [] } }, sample: [] }),
+      evaluate: require('../lib/redis/advisor').evaluateRedisAdvisor,
+    },
+  });
+  try {
+    const seen = (await subject.request('/workload?hours=1', { 'X-Profile-Id': 'r' })).body;
+    assert.equal(seen.workload.counters.questions, 5000);
+    const report = (await subject.request('/advisor', { 'X-Profile-Id': 'r', 'X-KUA-Actor': 'mcp' })).body;
+    assert.ok(report.findings.some(item => item.id === 'redis_load_evictions'));
+    assert.ok(report.findings.some(item => item.id === 'redis_load_hit_rate'));
+    assert.equal((await subject.request('/workload/sample', { 'X-Profile-Id': 'r' }, {})).body.ok, true);
+    assert.deepEqual(sampled, ['r']);
+    for (const id of ['s', 'd']) assert.equal((await subject.request('/workload/sample', { 'X-Profile-Id': id }, {})).body.code, 'unsupported_engine', id);
+  } finally { await subject.close(); }
 });

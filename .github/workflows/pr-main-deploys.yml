@@ -173,7 +173,7 @@ jobs:
       - name: Run the Redis and Valkey integration tests
         env:
           KUA_REDIS_IT: redis7=127.0.0.1:36379,valkey8=127.0.0.1:36380
-        run: node --test lib/redis/reads.integration.test.js lib/redis/changes.integration.test.js
+        run: node --test lib/redis/reads.integration.test.js lib/redis/changes.integration.test.js lib/redis/workload.integration.test.js
 
       # Sentinel needs a config file, so it runs here rather than as a service (#547).
       - name: Start a Redis master and a Sentinel
@@ -209,7 +209,7 @@ jobs:
           KUA_MONGO_IT: mongo7=127.0.0.1:37017,mongo8=127.0.0.1:37018
           KUA_MONGO_IT_USER: root
           KUA_MONGO_IT_PASSWORD: kua-it-root
-        run: node --test lib/mongo/reads.integration.test.js lib/mongo/changes.integration.test.js
+        run: node --test lib/mongo/reads.integration.test.js lib/mongo/changes.integration.test.js lib/mongo/workload.integration.test.js
 
       - name: Run the DynamoDB integration tests
         env:
