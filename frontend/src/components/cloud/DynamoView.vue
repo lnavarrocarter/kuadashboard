@@ -139,6 +139,8 @@ import MysqlAdvisor from './MysqlAdvisor.vue'
 const props = defineProps({
   profileId: { type: String, required: true },
   activeService: { type: String, default: 'overview' },
+  // What the workspace opens it on (#560): a database and collection, a table or a Redis database.
+  focus: { type: Object, default: null },
 })
 const emit = defineEmits(['navigate'])
 
@@ -262,6 +264,7 @@ watch(() => props.activeService, service => {
   nextTick(() => createIcons({ icons }))
 })
 onMounted(() => {
+  if (props.focus?.table) selected.value = props.focus.table
   loadOverview()
   if (props.activeService === 'health') loadHealth()
 })

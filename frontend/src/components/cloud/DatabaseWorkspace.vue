@@ -30,23 +30,25 @@
               </p>
               <div v-for="schema in item.schemas" :key="schema.name" class="dbw-schema" role="group">
                 <button type="button" :class="['dbw-row', 'dbw-row-schema', { system: schema.system }]" :data-test="`dbw-schema-${item.profile.id}-${schema.name}`"
-                  @click="toggle(`${item.profile.id}/${schema.name}`)" @contextmenu.prevent="schemaMenu($event, item.profile.id, schema.name)">
+                  @click="toggleSchema(item.profile.id, schema.name)" @contextmenu.prevent="schemaMenu($event, item.profile.id, schema.name)">
                   <i :data-lucide="schema.open ? 'chevron-down' : 'chevron-right'" class="dbw-chev"></i>
                   <i :data-lucide="schema.open ? 'folder-open' : 'folder'" class="dbw-ico"></i>
                   <span class="dbw-name">{{ schema.name }}</span>
-                  <small class="dbw-count">{{ schema.tables.length }}</small>
+                  <small v-if="schema.loaded" class="dbw-count">{{ schema.tables.length }}</small>
                 </button>
                 <template v-if="schema.open">
                   <button v-for="table in schema.tables" :key="table.name" type="button"
                     :class="['dbw-row', 'dbw-row-table', { active: isActiveTable(item.profile.id, schema.name, table.name) }]"
                     :data-test="`dbw-table-${item.profile.id}-${schema.name}-${table.name}`" :title="tableTitle(table)"
-                    @click="openTab({ kind: 'data', profileId: item.profile.id, schema: schema.name, table: table.name })"
+                    @click="openItem(item.profile.id, schema.name, table.name)"
                     @contextmenu.prevent="tableMenu($event, item.profile.id, schema.name, table.name)">
-                    <i :data-lucide="table.type === 'view' ? 'eye' : 'table'" class="dbw-ico"></i>
+                    <i :data-lucide="ITEM_ICONS[table.type] || 'table'" class="dbw-ico"></i>
                     <span class="dbw-name"><template v-for="(part, i) in mark(table.name)" :key="i"><b v-if="part.hit">{{ part.text }}</b><template v-else>{{ part.text }}</template></template></span>
                     <small v-if="table.estimatedRows != null" class="dbw-count">~{{ compact(table.estimatedRows) }}</small>
                   </button>
-                  <p v-if="!schema.tables.length" class="dbw-note text-dim">{{ t('databases.workspace.noTables') }}</p>
+                  <p v-if="schema.loading" class="dbw-note text-dim">{{ t('common.loading') }}</p>
+                  <p v-else-if="schema.error" class="dbw-note dbw-error" role="alert">{{ schema.error }}</p>
+                  <p v-else-if="!schema.tables.length" class="dbw-note text-dim">{{ t(item.engine === 'mongo' ? 'databases.workspace.noCollections' : 'databases.workspace.noTables') }}</p>
                 </template>
               </div>
             </template>
@@ -93,6 +95,9 @@
             <MysqlSqlEditor v-else-if="tab.kind === 'sql'" :profile-id="tab.profileId" :engine="engineOf(tab.profileId)" :draft-id="tab.id"
               :schemas="overviewOf(tab.profileId).schemas?.items || []" :tables="overviewOf(tab.profileId).tables?.items || []"
               :initial-schema="tab.schema || ''" :initial-text="tab.text || ''" />
+            <!-- Redis, MongoDB and DynamoDB (#547, #548, #550) open their own view: keys, collections or tables. -->
+            <component :is="ENGINE_VIEWS[engineOf(tab.profileId)]" v-else-if="tab.kind === 'engine' || (tab.kind === 'health' && notSql(tab.profileId))"
+              :profile-id="tab.profileId" :active-service="tab.kind === 'health' ? 'health' : tab.service" :focus="focusOf(tab)" @navigate="service => openEngine(tab.profileId, service)" />
             <MysqlView v-else-if="tab.kind === 'health'" :profile-id="tab.profileId" active-service="health" />
             <template v-else>
               <p v-if="detailOf(tab).status === 'error'" class="alert-error" role="alert">{{ detailOf(tab).error }}</p>
@@ -128,7 +133,7 @@
               <i data-lucide="refresh-cw" class="dbw-ico"></i> <span>{{ t('databases.workspace.findLoad', { name: entry.name }) }}</span>
             </template>
             <template v-else>
-              <i :data-lucide="entry.type === 'view' ? 'eye' : 'table'" class="dbw-ico"></i>
+              <i :data-lucide="ITEM_ICONS[entry.type] || 'table'" class="dbw-ico"></i>
               <span class="dbw-name">{{ entry.table }}</span>
               <small class="text-dim">{{ entry.schema }} · {{ entry.name }}</small>
             </template>
@@ -164,6 +169,10 @@ import MysqlErDiagram from './MysqlErDiagram.vue'
 import MysqlSqlEditor from './MysqlSqlEditor.vue'
 import MysqlTableStructure from './MysqlTableStructure.vue'
 import MysqlView from './MysqlView.vue'
+import DynamoView from './DynamoView.vue'
+import MongoView from './MongoView.vue'
+import RedisView from './RedisView.vue'
+import { databaseEngineOf, refreshDatabaseEngines } from '../../composables/useDatabaseEngines'
 
 // Databases workspace (#560): every connection in one tree, and what the person opens in tabs that
 // come back after a restart. It reads only what the other sections read: the overview and the
@@ -182,7 +191,11 @@ const STORAGE_KEY = 'kua.dbWorkspace'
 const SYSTEM = new Set(['information_schema', 'performance_schema', 'mysql', 'sys', 'pg_catalog'])
 const ENGINE_SHORT = { mysql: 'MY', mariadb: 'MA', postgres: 'PG', redis: 'RD', valkey: 'VK', mongo: 'MG', sqlite: 'SL', dynamodb: 'DY' }
 const ENGINE_LABELS = { mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', redis: 'Redis', valkey: 'Valkey', mongo: 'MongoDB', sqlite: 'SQLite', dynamodb: 'DynamoDB' }
-const KIND_ICONS = { data: 'table', structure: 'columns-3', sql: 'file-code', diagram: 'network', health: 'activity' }
+const KIND_ICONS = { data: 'table', structure: 'columns-3', sql: 'file-code', diagram: 'network', health: 'activity', engine: 'layout-list' }
+// Engines without SQL show their own view in a tab, on the item picked in the tree.
+const ENGINE_VIEWS = { redis: RedisView, valkey: RedisView, mongo: MongoView, dynamodb: DynamoView }
+const ENGINE_SERVICE = { redis: 'keys', valkey: 'keys', mongo: 'collections', dynamodb: 'tables' }
+const ITEM_ICONS = { view: 'eye', collection: 'braces', dynamodb: 'rows-3', keyspace: 'key-round' }
 const KINDS = new Set(Object.keys(KIND_ICONS))
 
 const query = ref('')
@@ -203,10 +216,45 @@ const connections = computed(() => envStore.mysqlProfiles)
 const profileOf = id => connections.value.find(profile => profile.id === id) || null
 const connOf = id => conns[id] || { status: 'idle' }
 const overviewOf = id => conns[id]?.overview || {}
-const engineOf = id => overviewOf(id).server?.engine || 'mysql'
-const tablesOf = (id, schema) => (overviewOf(id).tables?.items || []).filter(table => table.schema === schema)
+// The engine is known from the list of connections before (or without) an overview.
+const engineOf = id => overviewOf(id).server?.engine || databaseEngineOf(id) || 'mysql'
+const notSql = id => Boolean(ENGINE_VIEWS[engineOf(id)])
+
+/**
+ * The tree of one connection, the same shape for every engine: schemas and their items. SQL
+ * engines have schemas and tables; MongoDB databases and their collections (read when a database
+ * opens); DynamoDB one region with its tables; Redis its numbered databases.
+ */
+function schemasOf(id) {
+  const overview = overviewOf(id)
+  const engine = engineOf(id)
+  if (engine === 'mongo') {
+    return (overview.databases || []).map(db => {
+      const detail = details[`${id}/${db.name}`]
+      return { name: db.name, system: Boolean(db.system), lazy: true, loaded: detail?.status === 'ready', loading: detail?.status === 'loading', error: detail?.status === 'error' ? detail.error : '',
+        tables: (detail?.detail?.collections || []).map(item => ({ schema: db.name, name: item.name, type: 'collection', estimatedRows: item.count ?? null })) }
+    })
+  }
+  if (engine === 'dynamodb') {
+    const region = overview.server?.region || 'tables'
+    return [{ name: region, system: false, loaded: true, tables: (overview.tables?.items || []).map(item => ({ schema: region, name: item.name, type: 'dynamodb', estimatedRows: item.items ?? null })) }]
+  }
+  if (ENGINE_VIEWS[engine]) {
+    // Redis: the databases that hold keys, and the connection's own even when it is empty.
+    const used = new Map((overview.keyspace || []).map(item => [Number(item.db), item.keys ?? null]))
+    const own = Number.parseInt(profileOf(id)?.db ?? '0', 10) || 0
+    if (!used.has(own)) used.set(own, 0)
+    const dbs = [...used.entries()].sort(([a], [b]) => a - b)
+    return [{ name: 'keyspace', system: false, loaded: true, tables: dbs.map(([db, keys]) => ({ schema: 'keyspace', name: `db${db}`, type: 'keyspace', estimatedRows: keys })) }]
+  }
+  return (overview.schemas?.items || []).map(schema => ({ name: schema.name, system: SYSTEM.has(schema.name), loaded: true, tables: (overview.tables?.items || []).filter(table => table.schema === schema.name) }))
+}
+const tablesOf = (id, schema) => schemasOf(id).find(item => item.name === schema)?.tables || []
 const activeTab = computed(() => tabs.value.find(tab => tab.id === activeId.value) || null)
-const newQueryTarget = computed(() => activeTab.value?.profileId || (connections.value.length === 1 ? connections.value[0].id : ''))
+const newQueryTarget = computed(() => {
+  const id = activeTab.value?.profileId || (connections.value.length === 1 ? connections.value[0].id : '')
+  return id && !notSql(id) ? id : ''
+})
 
 // ── The tree ─────────────────────────────────────────────────────────────────
 const needle = computed(() => query.value.trim().toLowerCase())
@@ -218,17 +266,17 @@ const tree = computed(() => {
     const conn = connOf(profile.id)
     const overview = conn.overview
     const nameHit = !filter || profile.name.toLowerCase().includes(filter)
-    const schemas = (overview?.schemas?.items || []).map(schema => {
-      const all = tablesOf(profile.id, schema.name)
+    const schemas = (overview ? schemasOf(profile.id) : []).map(schema => {
+      const all = schema.tables
       const tables = filter && !nameHit ? all.filter(table => table.name.toLowerCase().includes(filter) || schema.name.toLowerCase() === filter) : all
       const key = `${profile.id}/${schema.name}`
-      return { name: schema.name, system: SYSTEM.has(schema.name), tables, open: filter ? tables.length > 0 && !nameHit : expanded.has(key) }
+      return { ...schema, tables, open: filter ? tables.length > 0 && !nameHit : expanded.has(key) }
     }).filter(schema => !filter || nameHit || schema.tables.length)
       .sort((a, b) => a.system - b.system || a.name.localeCompare(b.name))
     if (filter && !nameHit && !schemas.length) continue
     const item = {
       profile, schemas, status: conn.status, error: conn.error || '',
-      engine: overview?.server?.engine || '', production: Boolean(overview?.policy?.production),
+      engine: engineOf(profile.id), production: Boolean(overview?.policy?.production),
       open: filter && !nameHit ? true : expanded.has(profile.id),
     }
     const group = profile.category || ''
@@ -258,6 +306,8 @@ async function loadConnection(id, refresh = false) {
   try {
     const overview = await apiFetch(`/api/cloud/mysql/overview${refresh ? '?refresh=1' : ''}`, { headers: { 'X-Profile-Id': id } })
     conns[id] = { status: 'ready', overview, error: '' }
+    // MongoDB databases left open (or refreshed) read their collections again.
+    if (engineOf(id) === 'mongo') for (const key of expanded) if (key.startsWith(`${id}/`)) loadDetail({ profileId: id, schema: key.slice(id.length + 1) })
   } catch (e) {
     conns[id] = { status: 'error', overview: null, error: e.message }
   }
@@ -265,6 +315,27 @@ async function loadConnection(id, refresh = false) {
 function toggle(key) {
   if (expanded.has(key)) expanded.delete(key)
   else expanded.add(key)
+}
+function toggleSchema(id, schema) {
+  const key = `${id}/${schema}`
+  toggle(key)
+  // A MongoDB database reads its collections when it opens.
+  if (expanded.has(key) && engineOf(id) === 'mongo') loadDetail({ profileId: id, schema })
+}
+/** An item of the tree: rows of a table, or the engine's own view on a collection, table or Redis database. */
+function openItem(id, schema, table) {
+  if (notSql(id)) openTab({ kind: 'engine', profileId: id, service: ENGINE_SERVICE[engineOf(id)], schema, table })
+  else openTab({ kind: 'data', profileId: id, schema, table })
+}
+function openEngine(id, service) {
+  openTab({ kind: 'engine', profileId: id, service })
+}
+function focusOf(tab) {
+  if (tab.kind !== 'engine' || !tab.table) return null
+  const engine = engineOf(tab.profileId)
+  if (engine === 'mongo') return { database: tab.schema, collection: tab.table }
+  if (engine === 'dynamodb') return { table: tab.table }
+  return { db: Number.parseInt(String(tab.table).replace(/^db/, ''), 10) || 0 }
 }
 function toggleConnection(id) {
   toggle(id)
@@ -296,7 +367,8 @@ function erSchema(tab) {
 }
 
 // ── Tabs ─────────────────────────────────────────────────────────────────────
-const tabKey = tab => (tab.kind === 'sql' ? tab.id : [tab.kind, tab.profileId, tab.schema || '', tab.table || ''].join(':'))
+// Engine tabs also carry their section; the others keep the ids saved before it existed.
+const tabKey = tab => (tab.kind === 'sql' ? tab.id : [tab.kind, tab.profileId, ...(tab.kind === 'engine' ? [tab.service || ''] : []), tab.schema || '', tab.table || ''].join(':'))
 let sequence = 0
 const newId = () => `q${Date.now().toString(36)}${(sequence++).toString(36)}`
 
@@ -315,11 +387,11 @@ function activate(id) {
   activeId.value = id
   visited.add(id)
   loadConnection(tab.profileId)
-  if (tab.kind === 'structure' || tab.kind === 'diagram') loadDetail(tab)
+  if ((tab.kind === 'structure' || tab.kind === 'diagram') && !notSql(tab.profileId)) loadDetail(tab)
 }
 function newQuery(profileId, schema = '', text = '') {
   // Redis (#547) and MongoDB (#548) have no SQL: their keys and collections have their own sections.
-  if (!profileId || ['redis', 'valkey', 'mongo', 'dynamodb'].includes(engineOf(profileId))) return
+  if (!profileId || notSql(profileId)) return
   const count = tabs.value.filter(tab => tab.kind === 'sql' && tab.profileId === profileId).length
   openTab({ kind: 'sql', profileId, schema, text, number: count + 1 })
 }
@@ -358,6 +430,10 @@ function tabLabel(tab) {
   if (tab.kind === 'health') return t('databases.workspace.healthTab', { name: profileOf(tab.profileId)?.name || '' })
   if (tab.kind === 'diagram') return t('databases.workspace.diagramTab', { schema: tab.schema })
   if (tab.kind === 'structure') return t('databases.workspace.structureTab', { table: tab.table })
+  if (tab.kind === 'engine') {
+    if (!tab.table) return t('databases.workspace.sectionTab', { section: t(SECTION_LABELS[tab.service] || 'sidebar.overview'), name: profileOf(tab.profileId)?.name || '' })
+    return engineOf(tab.profileId) === 'mongo' ? `${tab.schema}.${tab.table}` : tab.table
+  }
   return tab.table
 }
 const tabTitle = tab => [profileOf(tab.profileId)?.name || t('databases.workspace.missing'), tab.schema && tab.table ? `${tab.schema}.${tab.table}` : tab.schema].filter(Boolean).join(' · ')
@@ -371,7 +447,14 @@ function openMenu(event, items) {
 }
 const copy = text => navigator.clipboard?.writeText(text).catch(() => {})
 const quote = (id, name) => (['postgres', 'sqlite'].includes(engineOf(id)) ? `"${name.replace(/"/g, '""')}"` : `\`${name.replace(/`/g, '``')}\``)
+const SECTION_LABELS = { overview: 'sidebar.overview', health: 'mysql.section.health', advisor: 'mysql.section.advisor', keys: 'databases.redis.keysSection', collections: 'databases.mongo.collectionsSection', tables: 'databases.dynamo.tablesSection', changes: 'mysql.section.changes' }
 function tableMenu(event, id, schema, table) {
+  if (notSql(id)) {
+    return openMenu(event, [
+      { id: 'open', icon: 'layout-list', label: t('databases.workspace.open'), run: () => openItem(id, schema, table) },
+      { id: 'copy', icon: 'copy', label: t('databases.workspace.copyName'), run: () => copy(engineOf(id) === 'mongo' ? `${schema}.${table}` : table) },
+    ])
+  }
   openMenu(event, [
     { id: 'data', icon: 'table', label: t('databases.workspace.openData'), run: () => openTab({ kind: 'data', profileId: id, schema, table }) },
     { id: 'structure', icon: 'columns-3', label: t('databases.workspace.openStructure'), run: () => openTab({ kind: 'structure', profileId: id, schema, table }) },
@@ -380,6 +463,7 @@ function tableMenu(event, id, schema, table) {
   ])
 }
 function schemaMenu(event, id, schema) {
+  if (notSql(id)) return openMenu(event, [{ id: 'copy', icon: 'copy', label: t('databases.workspace.copyName'), run: () => copy(schema) }])
   openMenu(event, [
     { id: 'query', icon: 'file-code', label: t('databases.workspace.newQuery'), run: () => newQuery(id, schema) },
     { id: 'diagram', icon: 'network', label: t('databases.workspace.openDiagram'), run: () => openTab({ kind: 'diagram', profileId: id, schema }) },
@@ -387,6 +471,15 @@ function schemaMenu(event, id, schema) {
   ])
 }
 function connectionMenu(event, id) {
+  if (notSql(id)) {
+    return openMenu(event, [
+      { id: 'overview', icon: 'layout-dashboard', label: t('databases.workspace.openOverview'), run: () => openEngine(id, 'overview') },
+      { id: 'health', icon: 'activity', label: t('databases.workspace.openHealth'), run: () => openTab({ kind: 'health', profileId: id }) },
+      { id: 'advisor', icon: 'lightbulb', label: t('databases.workspace.openAdvisor'), run: () => openEngine(id, 'advisor') },
+      { id: 'refresh', icon: 'refresh-cw', label: t('mysql.refresh'), run: () => refreshConnection(id) },
+      { id: 'edit', icon: 'pencil', label: t('databases.editConnection'), run: () => emit('edit-connection', id) },
+    ])
+  }
   openMenu(event, [
     { id: 'query', icon: 'file-code', label: t('databases.workspace.newQuery'), run: () => newQuery(id) },
     { id: 'health', icon: 'activity', label: t('databases.workspace.openHealth'), run: () => openTab({ kind: 'health', profileId: id }) },
@@ -403,7 +496,7 @@ const finderItems = computed(() => {
   for (const profile of connections.value) {
     const conn = connOf(profile.id)
     if (conn.status !== 'ready') { idle.push(profile); continue }
-    for (const table of conn.overview.tables?.items || []) {
+    for (const table of schemasOf(profile.id).flatMap(schema => schema.tables)) {
       const name = table.name.toLowerCase()
       const full = `${table.schema}.${table.name}`.toLowerCase()
       const rank = !filter ? 2 : name.startsWith(filter) ? 0 : name.includes(filter) ? 1 : full.includes(filter) ? 2 : -1
@@ -430,7 +523,8 @@ function pickFinder(entry, structure = false) {
   if (entry.load) { loadConnection(entry.profileId); return }
   finder.open = false
   expanded.add(entry.profileId)
-  openTab({ kind: structure ? 'structure' : 'data', profileId: entry.profileId, schema: entry.schema, table: entry.table })
+  if (notSql(entry.profileId)) openItem(entry.profileId, entry.schema, entry.table)
+  else openTab({ kind: structure ? 'structure' : 'data', profileId: entry.profileId, schema: entry.schema, table: entry.table })
 }
 watch(() => finder.query, () => { finder.active = 0 })
 
@@ -458,20 +552,22 @@ function restore() {
   try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null') } catch { saved = null }
   if (!saved || !Array.isArray(saved.tabs)) return
   tabs.value = saved.tabs.filter(tab => tab && KINDS.has(tab.kind) && typeof tab.id === 'string' && typeof tab.profileId === 'string')
-    .map(({ id, kind, profileId, schema, table, number }) => ({ id, kind, profileId, schema: schema || '', table: table || '', number }))
+    .map(({ id, kind, profileId, service, schema, table, number }) => ({ id, kind, profileId, ...(typeof service === 'string' ? { service } : {}), schema: schema || '', table: table || '', number }))
   for (const key of Array.isArray(saved.expanded) ? saved.expanded : []) if (typeof key === 'string') expanded.add(key)
   const active = tabs.value.find(tab => tab.id === saved.active) || tabs.value[0]
   if (active) activate(active.id)
   for (const key of expanded) if (!key.includes('/')) loadConnection(key)
 }
 function persist() {
-  const state = { tabs: tabs.value.map(({ id, kind, profileId, schema, table, number }) => ({ id, kind, profileId, schema, table, number })), active: activeId.value, expanded: [...expanded] }
+  const state = { tabs: tabs.value.map(({ id, kind, profileId, service, schema, table, number }) => ({ id, kind, profileId, service, schema, table, number })), active: activeId.value, expanded: [...expanded] }
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)) } catch { /* this computer's convenience only */ }
 }
 watch([tabs, activeId, () => expanded.size], persist, { deep: true })
 watch(() => props.active, on => { if (on && activeTab.value) loadConnection(activeTab.value.profileId) })
 
 onMounted(() => {
+  // The engine of each connection, before its overview arrives (or when it fails).
+  refreshDatabaseEngines()
   restore()
   window.addEventListener('keydown', onKeydown)
   nextTick(() => createIcons({ icons }))

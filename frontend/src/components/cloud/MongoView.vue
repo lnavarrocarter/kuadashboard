@@ -228,6 +228,8 @@ import MysqlAdvisor from './MysqlAdvisor.vue'
 const props = defineProps({
   profileId: { type: String, required: true },
   activeService: { type: String, default: 'overview' },
+  // What the workspace opens it on (#560): a database and collection, a table or a Redis database.
+  focus: { type: Object, default: null },
 })
 const emit = defineEmits(['navigate'])
 
@@ -405,9 +407,14 @@ watch(() => props.activeService, service => {
   if (service === 'collections' && !database.value && userDatabases.value.length) { database.value = userDatabases.value[0].name; loadDatabase() }
   nextTick(() => createIcons({ icons }))
 })
-onMounted(() => {
+onMounted(async () => {
   loadOverview()
   if (props.activeService === 'health') loadHealth()
+  if (props.focus?.database) {
+    database.value = props.focus.database
+    await loadDatabase()
+    if (props.focus.collection) selected.value = props.focus.collection
+  }
 })
 defineExpose({ load: loadOverview })
 </script>

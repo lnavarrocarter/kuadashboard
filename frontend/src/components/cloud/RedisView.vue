@@ -239,6 +239,8 @@ import { usePlan } from '../../composables/usePlan'
 const props = defineProps({
   profileId: { type: String, required: true },
   activeService: { type: String, default: 'overview' },
+  // What the workspace opens it on (#560): a database and collection, a table or a Redis database.
+  focus: { type: Object, default: null },
 })
 const emit = defineEmits(['navigate'])
 
@@ -470,6 +472,7 @@ watch(() => props.activeService, service => {
   nextTick(() => createIcons({ icons }))
 })
 onMounted(() => {
+  if (Number.isInteger(props.focus?.db)) scanDb.value = props.focus.db
   loadOverview()
   if (props.activeService === 'health') loadHealth()
   if (props.activeService === 'keys') scan(true)
