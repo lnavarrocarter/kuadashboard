@@ -8594,7 +8594,7 @@ export default {
   "databases.mongo.agentDatabases": "Databases agents may read",
   "databases.mongo.agentDatabasesHint": "Comma-separated. Empty: every database but admin, config and local.",
   "databases.mongo.maskFields": "More fields to mask",
-  "databases.mongo.maskFieldsHint": "Field names, comma-separated, masked like password, token or email. Agents may not filter or sort by them either.",
+  "databases.mongo.maskFieldsHint": "Field names, comma-separated, masked like password, token or email. Agents may filter and sort by them, as in MySQL, but not copy them under another name.",
   "databases.import.noneCaches": "No ElastiCache or MemoryDB caches in {region}.",
   "databases.import.noneGcpCaches": "No Memorystore for Redis instances in {project}.",
   "databases.import.hintCaches": "KUA lists them with free Describe and list calls (ElastiCache, MemoryDB, Memorystore) and only fills the form; it never reads an AUTH token or a password.",
