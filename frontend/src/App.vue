@@ -1105,7 +1105,8 @@ const MONGO_SIDEBAR = [
   { id: 'changes', labelKey: 'mysql.section.changes' },
 ]
 // SQLite files (#549): the SQL sections, read-only for now (no requests to change rows).
-const SQLITE_SIDEBAR = MYSQL_SIDEBAR.filter(item => item.id !== 'changes')
+// SQLite files (#549) take the same sections, Requests included (level 3).
+const SQLITE_SIDEBAR = MYSQL_SIDEBAR
 // DynamoDB (#550): tables and indexes at level 1 for now (no items read).
 const DYNAMO_SIDEBAR = [
   { id: 'workspace', labelKey: 'databases.workspace.section' },
