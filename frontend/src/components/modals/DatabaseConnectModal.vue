@@ -405,10 +405,16 @@
             <small v-if="isSqlite" class="text-dim" data-test="db-sqlite-levels">{{ t('databases.sqlite.levelsHint') }}</small>
             <small v-if="isDynamo" class="text-dim" data-test="db-dynamo-levels">{{ t('databases.dynamo.levelsHint') }}</small>
             <!-- Schemas and DDL are for SQL engines. Redis (#547) masks key and field names and takes a write user for level 3. -->
-            <label v-if="!isRedis && !isMongo && !isSqlite && !isDynamo" class="field-label">
-              <span class="db-label">{{ t('mysql.form.agentSchemas') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+            <label v-if="!isRedis && !isSqlite && !isDynamo" class="field-label">
+              <span class="db-label">{{ t(isMongo ? 'databases.mongo.agentDatabases' : 'mysql.form.agentSchemas') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
               <input v-model="form.agentSchemas" class="ctrl-input" placeholder="shop, crm" data-test="db-agent-schemas" />
-              <small class="text-dim">{{ t('mysql.form.agentSchemasHint') }}</small>
+              <small class="text-dim">{{ t(isMongo ? 'databases.mongo.agentDatabasesHint' : 'mysql.form.agentSchemasHint') }}</small>
+            </label>
+            <!-- MongoDB level 2 (#548): field names to mask besides the built-in ones. -->
+            <label v-if="isMongo" class="field-label">
+              <span class="db-label">{{ t('databases.mongo.maskFields') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+              <input v-model="form.maskColumns" class="ctrl-input" placeholder="nickname, iban" data-test="db-mask-columns" />
+              <small class="text-dim">{{ t('databases.mongo.maskFieldsHint') }}</small>
             </label>
             <template v-if="!isMongo && !isSqlite && !isDynamo">
             <label class="field-label">
@@ -574,7 +580,8 @@ const isSrv = computed(() => isMongo.value && form.mongoMode === 'srv')
 const isSqlite = computed(() => form.engine === 'sqlite')
 // MongoDB (#548) and SQLite (#549) connections take agents to level 1 for now: reading values and changes come later.
 const isDynamo = computed(() => form.engine === 'dynamodb')
-const maxLevel = computed(() => (isMongo.value || isSqlite.value || isDynamo.value ? '1' : ''))
+// MongoDB reads documents at level 2 (#548); SQLite and DynamoDB stay at level 1 for now.
+const maxLevel = computed(() => (isMongo.value ? '2' : isSqlite.value || isDynamo.value ? '1' : ''))
 // A SQLite file and the DynamoDB API take no tunnel: their dialog has the main and agents tabs only.
 const noTransport = computed(() => isSqlite.value || isDynamo.value)
 const visibleTabs = computed(() => (noTransport.value ? TABS.filter(tab => !TRANSPORT_TABS.has(tab.id)) : TABS))

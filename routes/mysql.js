@@ -59,6 +59,7 @@ const { readValue: readRedisValue } = require('../lib/redis/values');
 const { evaluateRedisAdvisor, readRedisAdvisorFacts } = require('../lib/redis/advisor');
 const { createMongoClient } = require('../lib/mongo/client');
 const mongoReads = require('../lib/mongo/reads');
+const { readDocuments: readMongoDocuments } = require('../lib/mongo/documents');
 const { evaluateMongoAdvisor, readMongoAdvisorFacts } = require('../lib/mongo/advisor');
 const { createSqliteClient } = require('../lib/sqlite/client');
 const sqliteReads = require('../lib/sqlite/structure');
@@ -84,8 +85,9 @@ const isSqlEngine = profile => !NOT_SQL[profile.engine];
 function requireSqlEngine(profile, what) {
   if (!isSqlEngine(profile)) throw Object.assign(new Error(`${what} is not available for ${NOT_SQL[profile.engine]} connections yet`), { kind: 'unsupported_engine' });
 }
-// MongoDB (#548) and SQLite (#549) read at level 1 only for now: values and changes arrive in later steps.
-const MAX_LEVEL = { mongo: 1, sqlite: 1, dynamodb: 1 };
+// SQLite (#549) and DynamoDB (#550) read at level 1 only for now; MongoDB reads documents at
+// level 2 (#548): its changes arrive in a later step.
+const MAX_LEVEL = { mongo: 2, sqlite: 1, dynamodb: 1 };
 /** Changes to rows: SQLite files are read-only in KUA for now (#549). */
 function requireWritableEngine(profile) {
   if (profile.engine === 'sqlite') throw Object.assign(new Error('KUA opens SQLite files read-only for now; changes come in a later step'), { kind: 'unsupported_engine' });
@@ -689,6 +691,24 @@ function createMysqlRouter({
       res.json({ ...answer, policy: profile.policy });
     } catch (error) {
       record(req, 'Redis value refused', { db: db ?? null, key: typeof key === 'string' ? key.slice(0, 200) : null, reason: error.kind || 'failed' }, 'warning');
+      fail(res, readError(error));
+    }
+  });
+
+  // Documents of one MongoDB collection (#548, level 2): a checked find or read-only pipeline,
+  // masked by field name. Like /query, every caller is held to the connection's level.
+  router.post('/documents', async (req, res) => {
+    const { database, collection } = req.body || {};
+    try {
+      const profile = await resolveProfile(req.get('X-Profile-Id') || '');
+      if (profile.engine !== 'mongo') throw Object.assign(new Error('Documents are read from MongoDB connections'), { kind: 'unsupported_engine' });
+      requireLevel(profile.policy, 2);
+      const answer = await readMongoDocuments(createClient(profile).session, req.body || {}, { mask: profile.maskColumns || [], allowedDatabases: profile.agentSchemas?.length ? profile.agentSchemas : null });
+      record(req, 'MongoDB documents read', { database: answer.database, collection: answer.collection, documents: answer.count, pipeline: Boolean(req.body?.pipeline), masked: answer.masked });
+      res.set('Cache-Control', 'no-store');
+      res.json({ ...answer, policy: profile.policy });
+    } catch (error) {
+      record(req, 'MongoDB documents refused', { database: typeof database === 'string' ? database.slice(0, 64) : null, collection: typeof collection === 'string' ? collection.slice(0, 120) : null, reason: error.kind || 'failed' }, 'warning');
       fail(res, readError(error));
     }
   });
