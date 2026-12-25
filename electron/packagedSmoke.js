@@ -33,6 +33,9 @@ async function run() {
   const token = await rdsAuthToken({ iam: { profile: 'smoke' }, host: 'smoke.x.us-east-1.rds.amazonaws.com', port: 3306, user: 'smoke' }, { resolveAwsConfig: async () => ({ credentials: { accessKeyId: 'AKIDSMOKE', secretAccessKey: 'smoke' } }) });
   assert.match(token, /Action=connect&DBUser=smoke/);
   assert.ok(require('../lib/databases/awsCa').awsCaFor('smoke.x.us-east-1.rds.amazonaws.com').includes('BEGIN CERTIFICATE'));
+  // Managed caches import (#551): the ElastiCache and MemoryDB SDKs ship in the package.
+  assert.equal(typeof require('@aws-sdk/client-elasticache').DescribeReplicationGroupsCommand, 'function');
+  assert.equal(typeof require('@aws-sdk/client-memorydb').DescribeClustersCommand, 'function');
   assert.equal(typeof require('ssh2').Client, 'function', 'SSH JavaScript fallback must load');
   assert.equal(typeof require('bunyan').createLogger, 'function', 'Logging fallback must load');
   assert.equal(typeof require('@napi-rs/keyring').Entry, 'function', 'Native keyring binding must load');

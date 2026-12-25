@@ -153,3 +153,46 @@ describe('Cloud SQL import and IAM (#551)', () => {
     wrapper.unmount()
   })
 })
+
+describe('Managed caches import (#551)', () => {
+  beforeEach(() => { setActivePinia(createPinia()); settings.lang = 'en' })
+
+  it('a Redis connection imports an ElastiCache cluster: configuration endpoint, cluster mode, TLS, and asks for the ACL user', async () => {
+    const listed = { region: 'eu-west-1', skipped: [], items: [{ kind: 'elasticache', id: 'carts', engine: 'redis', flavor: 'valkey', version: null, host: 'carts.abc.clustercfg.euw1.cache.amazonaws.com', port: 6379, mode: 'cluster', tls: true, auth: 'acl', public: false }] }
+    const calls = respond(url => (url.startsWith('/api/cloud/mysql/import/aws') ? [200, listed] : url === '/api/cloud/aws/local-profiles' ? [200, []] : [200, {}]))
+    useEnvStore().profiles = [{ id: 'aws-1', name: 'Prod', provider: 'aws' }]
+    const wrapper = mount(DatabaseConnectModal, { props: { show: true }, attachTo: document.body, global: { stubs: { Teleport: true } } })
+    await flushPromises()
+    await wrapper.get('[data-test="db-engine-redis"]').trigger('click')
+    await wrapper.get('[data-test="db-import-open"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="db-import-profile"]').setValue('aws-1')
+    await wrapper.get('[data-test="db-import-list"]').trigger('click')
+    await flushPromises()
+    expect(calls.some(call => call.url === '/api/cloud/mysql/import/aws?profile=aws-1&what=caches')).toBe(true)
+    expect(wrapper.get('[data-test="db-import-item-carts"]').text()).toContain('ACL users')
+    await wrapper.get('[data-test="db-import-item-carts"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.vm.form).toMatchObject({ engine: 'redis', host: 'carts.abc.clustercfg.euw1.cache.amazonaws.com', port: '6379', redisMode: 'cluster', tls: 'verify', name: 'carts', group: 'AWS/eu-west-1' })
+    expect(wrapper.get('[data-test="db-import-done"]').text()).toContain('ACL users')
+    wrapper.unmount()
+  })
+
+  it('Memorystore fills its private IP and verifies the chain against the instance\'s CA', async () => {
+    const listed = { project: 'acme', items: [{ kind: 'memorystore', id: 'cache', engine: 'redis', flavor: 'redis', version: 'REDIS_7_2', region: 'europe-west1-b', host: '10.1.0.3', port: 6378, mode: 'standalone', tls: true, auth: 'token', ca: 'CA-PEM', public: false }] }
+    respond(url => (url === '/api/cloud/gcp/gcloud-configs' ? [200, [{ name: 'dev' }]] : url.startsWith('/api/cloud/mysql/import/gcp') ? [200, listed] : [200, {}]))
+    const wrapper = mount(DatabaseConnectModal, { props: { show: true }, attachTo: document.body, global: { stubs: { Teleport: true } } })
+    await flushPromises()
+    await wrapper.get('[data-test="db-engine-redis"]').trigger('click')
+    await wrapper.get('[data-test="db-import-open-gcp"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="db-import-profile"]').setValue('local:dev')
+    await wrapper.get('[data-test="db-import-list"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="db-import-item-cache"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.vm.form).toMatchObject({ host: '10.1.0.3', port: '6378', redisMode: 'standalone', tls: 'verify-ca', ca: 'CA-PEM', group: 'GCP/acme/europe-west1-b' })
+    expect(wrapper.get('[data-test="db-import-done"]').text()).toContain('AUTH token')
+    wrapper.unmount()
+  })
+})

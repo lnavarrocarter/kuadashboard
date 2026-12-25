@@ -68,6 +68,7 @@ const dynamoReads = require('../lib/dynamodb/reads');
 const { evaluateDynamoAdvisor, readDynamoAdvisorFacts } = require('../lib/dynamodb/advisor');
 const { listAwsDatabases } = require('../lib/databases/cloudImport');
 const { listGcpDatabases } = require('../lib/databases/cloudSql');
+const { listAwsCaches, listGcpCaches } = require('../lib/databases/cacheImport');
 const { awsCaFor } = require('../lib/databases/awsCa');
 
 // The engine of a connection (#546): MySQL and MariaDB share one client; PostgreSQL has its own.
@@ -346,6 +347,7 @@ function createMysqlRouter({
   dynamoAdvisor = { facts: readDynamoAdvisorFacts, evaluate: evaluateDynamoAdvisor },
   listCloudDatabases = listAwsDatabases,
   listGcpCloudSql = listGcpDatabases,
+  listCaches = { aws: listAwsCaches, gcp: listGcpCaches },
   advisorFacts = readAdvisorFacts,
   postgresAdvisor = { facts: readPostgresAdvisorFacts, evaluate: evaluatePostgresAdvisor },
   workload = null,
@@ -636,7 +638,9 @@ function createMysqlRouter({
   router.get('/import/aws', async (req, res) => {
     if (isAgent(req)) return res.status(403).json({ error: 'Importing databases is done by the person in KUA', code: 'forbidden' });
     try {
-      res.json(await listCloudDatabases({ profile: String(req.query.profile || ''), region: String(req.query.region || '') || null }));
+      // ?what=caches lists ElastiCache and MemoryDB instead of RDS (#551).
+      const list = req.query.what === 'caches' ? listCaches.aws : listCloudDatabases;
+      res.json(await list({ profile: String(req.query.profile || ''), region: String(req.query.region || '') || null }));
     } catch (error) { fail(res, error); }
   });
 
@@ -644,7 +648,9 @@ function createMysqlRouter({
   router.get('/import/gcp', async (req, res) => {
     if (isAgent(req)) return res.status(403).json({ error: 'Importing databases is done by the person in KUA', code: 'forbidden' });
     try {
-      res.json(await listGcpCloudSql({ profile: String(req.query.profile || ''), project: String(req.query.project || '') || null }));
+      // ?what=caches lists Memorystore for Redis instead of Cloud SQL (#551).
+      const list = req.query.what === 'caches' ? listCaches.gcp : listGcpCloudSql;
+      res.json(await list({ profile: String(req.query.profile || ''), project: String(req.query.project || '') || null }));
     } catch (error) { fail(res, error); }
   });
 

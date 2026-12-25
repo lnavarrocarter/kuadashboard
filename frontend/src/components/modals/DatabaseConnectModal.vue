@@ -118,16 +118,16 @@
                   <small v-if="importProvider === 'gcp' && !gcpProfiles.length" class="text-dim">{{ t('databases.import.noGcpProfiles') }}</small>
                   <p v-if="importError" class="text-red db-import-error" data-test="db-import-error">{{ importError }}</p>
                   <div v-if="importResult" class="db-import-items" data-test="db-import-items">
-                    <small v-if="!importResult.items.length" class="text-dim">{{ t(importProvider === 'gcp' ? 'databases.import.noneGcp' : 'databases.import.none', { region: importResult.region, project: importResult.project }) }}</small>
+                    <small v-if="!importResult.items.length" class="text-dim">{{ t(`databases.import.${importProvider === 'gcp' ? 'noneGcp' : 'none'}${isRedis ? 'Caches' : ''}`, { region: importResult.region, project: importResult.project }) }}</small>
                     <button v-for="item in importResult.items" :key="`${item.kind}:${item.id}`" type="button" class="db-import-item" :disabled="!item.engine || !item.host" :data-test="`db-import-item-${item.id}`" @click="applyImport(item)">
                       <strong>{{ item.id }}</strong>
-                      <span>{{ item.rdsEngine || item.version }} {{ item.rdsEngine ? item.version : '' }} · {{ t(`databases.import.kind.${item.kind}`) }}{{ item.members ? ` (${item.members})` : '' }}{{ item.region && importProvider === 'gcp' ? ` · ${item.region}` : '' }}</span>
-                      <small>{{ item.public ? t('databases.import.public') : t('databases.import.private') }}{{ item.iamAuth ? ' · IAM' : '' }}{{ item.engine ? '' : ` · ${t('databases.import.unsupported')}` }}</small>
+                      <span>{{ item.flavor || item.rdsEngine || item.version }} {{ item.rdsEngine || item.flavor ? item.version || '' : '' }} · {{ t(`databases.import.kind.${item.kind}`) }}{{ item.members ? ` (${item.members})` : '' }}{{ item.region && importProvider === 'gcp' ? ` · ${item.region}` : '' }}</span>
+                      <small>{{ item.public ? t('databases.import.public') : t('databases.import.private') }}{{ item.iamAuth ? ' · IAM' : '' }}{{ item.engine === 'redis' ? ` · ${item.tls ? 'TLS' : t('databases.import.noTls')} · ${t(`databases.import.cacheAuth.${item.auth}`)}` : '' }}{{ item.engine ? '' : ` · ${t('databases.import.unsupported')}` }}</small>
                     </button>
                   </div>
-                  <small class="text-dim">{{ t(importProvider === 'gcp' ? 'databases.import.hintGcp' : 'databases.import.hint') }}</small>
+                  <small class="text-dim">{{ t(isRedis ? 'databases.import.hintCaches' : importProvider === 'gcp' ? 'databases.import.hintGcp' : 'databases.import.hint') }}</small>
                 </template>
-                <p v-if="imported" class="db-import-done" data-test="db-import-done">{{ t('databases.import.done', { id: imported.id }) }} <template v-if="!imported.public">{{ t('databases.import.privateHint') }}</template></p>
+                <p v-if="imported" class="db-import-done" data-test="db-import-done">{{ t('databases.import.done', { id: imported.id }) }} <template v-if="!imported.public">{{ t('databases.import.privateHint') }}</template> <template v-if="imported.engine === 'redis' && imported.auth !== 'none'">{{ t(`databases.import.cacheAuthHint.${imported.auth}`) }}</template></p>
               </div>
               <div v-if="isRedis" class="field-label">
                 <span class="db-label">{{ t('databases.redis.mode') }}</span>
@@ -578,7 +578,7 @@ const gcpProfiles = computed(() => [
 async function loadGcpConfigs() {
   try { localGcpConfigs.value = await apiFetch('/api/cloud/gcp/gcloud-configs') || [] } catch { localGcpConfigs.value = [] }
 }
-const canImport = computed(() => ['mysql', 'mariadb', 'postgres', 'mongo'].includes(form.engine))
+const canImport = computed(() => ['mysql', 'mariadb', 'postgres', 'mongo', 'redis'].includes(form.engine))
 const isAwsHost = computed(() => /\.(rds|docdb)\.amazonaws\.com$/i.test(form.host.trim()) && !/\.(us-gov|cn)-/i.test(form.host))
 const importOpen = ref(false)
 const importProfile = ref('')
@@ -610,7 +610,7 @@ async function listImport() {
   importResult.value = null
   try {
     const scope = importProvider.value === 'gcp' ? 'project' : 'region'
-    const query = new URLSearchParams({ profile: importProfile.value, ...(importRegion.value.trim() ? { [scope]: importRegion.value.trim() } : {}) })
+    const query = new URLSearchParams({ profile: importProfile.value, ...(importRegion.value.trim() ? { [scope]: importRegion.value.trim() } : {}), ...(isRedis.value ? { what: 'caches' } : {}) })
     importResult.value = await apiFetch(`/api/cloud/mysql/import/${importProvider.value}?${query}`)
   } catch (error) {
     importError.value = error.message
@@ -620,6 +620,7 @@ async function listImport() {
 }
 /** The chosen database fills the form; the person still picks the user KUA signs in as. */
 function applyImport(item) {
+  if (item.engine === 'redis') return applyCacheImport(item)
   if (importProvider.value === 'gcp') return applyGcpImport(item)
   const label = awsProfiles.value.find(option => option.id === importProfile.value)?.label || ''
   form.engine = item.engine
@@ -637,6 +638,22 @@ function applyImport(item) {
     form.awsProfile = importProfile.value
     form.awsRegion = importResult.value?.region || ''
   }
+  imported.value = item
+  importOpen.value = false
+}
+/** A managed cache (ElastiCache, MemoryDB, Memorystore): endpoint, cluster mode and TLS; the person types the AUTH token or ACL user. */
+function applyCacheImport(item) {
+  form.host = item.host || ''
+  form.port = String(item.port || 6379)
+  form.socket = ''
+  form.redisMode = item.mode === 'cluster' ? 'cluster' : 'standalone'
+  form.redisNodes = ''
+  if (!form.name.trim()) form.name = item.id
+  const scope = importProvider.value === 'gcp' ? importResult.value?.project : importResult.value?.region
+  if (!form.group.trim()) form.group = [importProvider.value === 'gcp' ? 'GCP' : 'AWS', scope, item.region].filter(Boolean).join('/')
+  if (item.ca) form.ca = item.ca
+  form.tls = item.tls ? (item.ca ? 'verify-ca' : 'verify') : 'off'
+  form.transport = 'direct'
   imported.value = item
   importOpen.value = false
 }

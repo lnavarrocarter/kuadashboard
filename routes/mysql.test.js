@@ -607,6 +607,7 @@ test('RDS IAM sign-in and import from AWS (#551): a token instead of a password,
     resolveProfile: async () => { throw new Error('no profile is read to import'); },
     listCloudDatabases: async input => { asked.push(input); return { region: 'eu-west-1', items: [{ kind: 'cluster', id: 'shop', engine: 'postgres' }], truncated: false }; },
     listGcpCloudSql: async input => { asked.push(input); return { project: 'acme', items: [{ kind: 'instance', id: 'shop', engine: 'postgres' }] }; },
+    listCaches: { aws: async input => { asked.push({ caches: 'aws', ...input }); return { region: 'eu-west-1', items: [] }; }, gcp: async input => { asked.push({ caches: 'gcp', ...input }); return { project: 'acme', items: [] }; } },
   });
   try {
     const listed = await subject.request('/import/aws?profile=aws-1&region=eu-west-1', {});
@@ -618,6 +619,10 @@ test('RDS IAM sign-in and import from AWS (#551): a token instead of a password,
     assert.equal((await subject.request('/import/gcp?profile=local:dev&project=acme', {})).body.project, 'acme');
     assert.deepEqual(asked[1], { profile: 'local:dev', project: 'acme' });
     assert.equal((await subject.request('/import/gcp?profile=local:dev', { 'X-KUA-Actor': 'mcp' })).status, 403);
+    // ?what=caches lists the managed caches instead.
+    await subject.request('/import/aws?profile=aws-1&what=caches', {});
+    await subject.request('/import/gcp?profile=local:dev&what=caches', {});
+    assert.deepEqual(asked.slice(-2), [{ caches: 'aws', profile: 'aws-1', region: null }, { caches: 'gcp', profile: 'local:dev', project: null }]);
   } finally { await subject.close(); }
 });
 
