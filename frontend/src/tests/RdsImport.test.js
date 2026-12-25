@@ -112,3 +112,44 @@ describe('SSM tunnel (#551)', () => {
     wrapper.unmount()
   })
 })
+
+describe('Cloud SQL import and IAM (#551)', () => {
+  beforeEach(() => { setActivePinia(createPinia()); settings.lang = 'en' })
+
+  it('lists a GCP project\'s Cloud SQL instances, fills the address and its own CA, and signs in with GCP IAM', async () => {
+    const listed = { project: 'acme', items: [{ kind: 'instance', id: 'shop', engine: 'postgres', version: 'POSTGRES_16', region: 'europe-west1', host: '34.1.2.3', port: 5432, public: true, iamAuth: true, ca: '-----BEGIN CERTIFICATE-----\nSHOP\n-----END CERTIFICATE-----' }] }
+    const calls = respond(url => (url === '/api/cloud/gcp/gcloud-configs' ? [200, [{ name: 'dev', project: 'acme' }]] : url.startsWith('/api/cloud/mysql/import/gcp') ? [200, listed] : url === '/api/cloud/mysql/test' ? [200, { ok: true, version: '16.4', engine: 'postgres', auth: 'gcp-iam', grants: [] }] : [200, {}]))
+    const wrapper = mount(DatabaseConnectModal, { props: { show: true }, attachTo: document.body, global: { stubs: { Teleport: true } } })
+    await flushPromises()
+    await wrapper.get('[data-test="db-import-open-gcp"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[data-test="db-import-profile"] option').map(option => option.text())).toContain('dev (gcloud)')
+    await wrapper.get('[data-test="db-import-profile"]').setValue('local:dev')
+    await wrapper.get('[data-test="db-import-list"]').trigger('click')
+    await flushPromises()
+    expect(calls.some(call => call.url === '/api/cloud/mysql/import/gcp?profile=local%3Adev')).toBe(true)
+    await wrapper.get('[data-test="db-import-item-shop"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.vm.form).toMatchObject({ engine: 'postgres', host: '34.1.2.3', port: '5432', name: 'shop', group: 'GCP/acme/europe-west1', tls: 'verify-ca', auth: 'gcp-iam', gcpProfile: 'local:dev' })
+    expect(wrapper.vm.form.ca).toContain('SHOP')
+    expect(wrapper.find('[data-test="db-password"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="db-gcp-iam-hint"]').text()).toContain('roles/cloudsql.instanceUser')
+    await wrapper.get('[data-test="db-user"]').setValue('kua@acme.iam')
+    await wrapper.get('[data-test="db-test"]').trigger('click')
+    await flushPromises()
+    const keys = calls.find(call => call.url === '/api/cloud/mysql/test').body.keys
+    expect(keys).toMatchObject({ DB_ENGINE: 'postgres', MYSQL_TLS: 'verify-ca', DB_AUTH: 'gcp-iam', DB_GCP_PROFILE: 'local:dev' })
+    expect(keys.DB_AWS_PROFILE).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('MariaDB offers no GCP IAM, since Cloud SQL has no MariaDB', async () => {
+    respond(() => [200, []])
+    const wrapper = mount(DatabaseConnectModal, { props: { show: true }, attachTo: document.body, global: { stubs: { Teleport: true } } })
+    await flushPromises()
+    await wrapper.get('[data-test="db-engine-mariadb"]').trigger('click')
+    expect(wrapper.find('[data-test="db-auth-gcp-iam"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="db-import-open-gcp"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
