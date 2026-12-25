@@ -75,6 +75,12 @@ function requireSqlEngine(profile, what) {
 }
 // MongoDB reads at level 1 only for now (#548): values and changes arrive in later steps.
 const MAX_LEVEL = { mongo: 1 };
+/** The agent policy of a connection, held to what its engine offers today. */
+function policyOf(keys) {
+  const policy = connectionPolicy(keys);
+  const max = MAX_LEVEL[engineOf(keys)];
+  return max !== undefined && policy.level > max ? { ...policy, level: max, id: LEVELS[max].id } : policy;
+}
 
 const ADVISOR_CACHE_MS = 60 * 1000;
 const MAX_WINDOW_HOURS = 30 * 24;
@@ -83,7 +89,7 @@ const STRUCTURE_CACHE_MS = 30 * 1000;
 const HEALTH_CACHE_MS = 10 * 1000;
 const STATUS_BY_KIND = {
   invalid_profile: 400, invalid_schema: 400, not_found: 404, sentinel_master: 502, invalid_credentials: 401, forbidden: 403,
-  unsupported_engine: 400, invalid_request: 400, row_changed: 409, confirm_required: 428, constraint: 409, query_failed: 422,
+  unsupported_engine: 400, unsupported: 400, invalid_request: 400, row_changed: 409, confirm_required: 428, constraint: 409, query_failed: 422,
   // The tunnel or proxy in front of the server (#545).
   ssh_auth: 401, proxy_auth: 401, host_key_unknown: 409, host_key_changed: 502, ssh_failed: 502, proxy_failed: 502,
   policy: 403, schema_not_allowed: 403, invalid_query: 400, no_writer: 409, busy: 429, tls: 502, unreachable: 502, timeout: 504, failed: 502,
@@ -164,8 +170,7 @@ function profileFromKeys(keys) {
   if (engine === 'redis' && (!Number.isInteger(db) || db < 0)) throw Object.assign(new Error('MYSQL_DATABASE is a database number for Redis'), { kind: 'invalid_profile' });
   const redisTopology = engine === 'redis' ? redisTopologyFromKeys(keys) : null;
   const mongo = engine === 'mongo' ? mongoFromKeys(keys) : null;
-  const policy = connectionPolicy(keys);
-  if (MAX_LEVEL[engine] !== undefined && policy.level > MAX_LEVEL[engine]) Object.assign(policy, { level: MAX_LEVEL[engine], id: LEVELS[MAX_LEVEL[engine]].id });
+  const policy = policyOf(keys);
   const tls = String(keys.MYSQL_TLS || 'verify').toLowerCase();
   if (!['verify', 'verify-ca', 'off'].includes(tls)) throw Object.assign(new Error('MYSQL_TLS must be "verify", "verify-ca" or "off"'), { kind: 'invalid_profile' });
   return {
@@ -211,7 +216,7 @@ async function listMysqlConnections(store = getStore()) {
   const profiles = (await store.listProfiles()).filter(profile => profile.provider === 'mysql');
   return Promise.all(profiles.map(async profile => {
     const keys = (await store.getRawKeys(profile.id)) || {};
-    return { id: profile.id, name: profile.name, engine: engineOf(keys), policy: connectionPolicy(keys), ...(keys.MYSQL_AGENT_SCHEMAS ? { agentSchemas: agentSchemas(keys.MYSQL_AGENT_SCHEMAS) } : {}) };
+    return { id: profile.id, name: profile.name, engine: engineOf(keys), policy: policyOf(keys), ...(keys.MYSQL_AGENT_SCHEMAS ? { agentSchemas: agentSchemas(keys.MYSQL_AGENT_SCHEMAS) } : {}) };
   }));
 }
 
