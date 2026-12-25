@@ -103,8 +103,8 @@ function requireSqlEngine(profile, what) {
 }
 // MongoDB (#548), SQLite files (#549) and DynamoDB (#550) take every level: reads at 2,
 // approved changes at 3.
-// Firestore (#550): documents at level 2, each read billed; approved writes come later.
-const MAX_LEVEL = { mongo: 3, sqlite: 3, dynamodb: 3, firestore: 2 };
+// Firestore (#550): documents at level 2, each read billed; approved writes at level 3.
+const MAX_LEVEL = { mongo: 3, sqlite: 3, dynamodb: 3, firestore: 3 };
 /** Changes to rows: a SQLite file only when its connection allows them (#549). */
 function requireWritableEngine(profile) {
   if (profile.engine === 'sqlite' && !profile.writer) throw Object.assign(new Error('This SQLite connection does not allow changes: allow them in the connection\'s settings'), { kind: 'no_writer' });
@@ -266,9 +266,15 @@ function firestoreFromKeys(keys) {
   gcp.emulator = checkFirestoreEmulator(gcp.emulator);
   if (gcp.emulator && !gcp.project) throw Object.assign(new Error('The Firestore emulator needs DB_GCP_PROJECT, the project id the app uses'), { kind: 'invalid_profile' });
   checkFirestoreTarget(gcp);
+  // Approved changes (level 3) run with a write profile: a GCP profile allowed to write documents,
+  // or, on the emulator, "emulator" (it takes no credentials).
+  const writeProfile = String(keys.DB_FIRESTORE_WRITE_PROFILE || '').trim();
+  if (writeProfile && !/^[\w:.@-]{1,200}$/.test(writeProfile)) throw Object.assign(new Error('DB_FIRESTORE_WRITE_PROFILE is not a GCP profile'), { kind: 'invalid_profile' });
+  if (writeProfile === 'emulator' && !gcp.emulator) throw Object.assign(new Error('DB_FIRESTORE_WRITE_PROFILE "emulator" is for an emulator connection: choose a GCP profile'), { kind: 'invalid_profile' });
+  const writer = writeProfile ? { user: writeProfile, gcpProfile: writeProfile === 'emulator' ? null : writeProfile } : null;
   return {
     engine: 'firestore', gcp, host: null, socket: null, transport: null, database: gcp.database, user: null, password: '', tls: 'verify', ca: null,
-    policy: policyOf(keys), agentSchemas: [], maskColumns: maskFragments(keys.MYSQL_MASK_COLUMNS), writer: null, allowDdl: false, workload: false,
+    policy: policyOf(keys), agentSchemas: [], maskColumns: maskFragments(keys.MYSQL_MASK_COLUMNS), writer, allowDdl: false, workload: false,
   };
 }
 
@@ -390,7 +396,7 @@ const DIALOG_KEYS = ['DB_ENGINE', 'MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYS
   'MYSQL_AI_LEVEL', 'MYSQL_AGENT_SCHEMAS', 'MYSQL_MASK_COLUMNS', 'MYSQL_WRITE_USER', 'MYSQL_ALLOW_DDL', 'MYSQL_WORKLOAD',
   'DB_CLOUD_RESOURCE', 'DB_TRANSPORT', 'DB_SSM_TARGET', 'DB_CLOUDSQL_INSTANCE', 'DB_CLOUDSQL_PRIVATE_IP', 'DB_SSH_HOST', 'DB_SSH_PORT', 'DB_SSH_USER', 'DB_SSH_HOST_KEY', 'DB_PROXY_HOST', 'DB_PROXY_PORT', 'DB_PROXY_USER',
   'DB_REDIS_MODE', 'DB_REDIS_MASTER', 'DB_REDIS_SENTINELS', 'DB_REDIS_SENTINEL_USER', 'DB_REDIS_NODES',
-  'DB_MONGO_SRV', 'DB_MONGO_HOSTS', 'DB_MONGO_REPLICA_SET', 'DB_MONGO_AUTH_SOURCE', 'DB_SQLITE_PATH', 'DB_SQLITE_WRITES', 'DB_DYNAMODB_WRITE_PROFILE',
+  'DB_MONGO_SRV', 'DB_MONGO_HOSTS', 'DB_MONGO_REPLICA_SET', 'DB_MONGO_AUTH_SOURCE', 'DB_SQLITE_PATH', 'DB_SQLITE_WRITES', 'DB_DYNAMODB_WRITE_PROFILE', 'DB_FIRESTORE_WRITE_PROFILE',
   'DB_AWS_PROFILE', 'DB_AWS_REGION', 'DB_DYNAMODB_ENDPOINT', 'DB_AUTH', 'DB_GCP_PROFILE', 'DB_GCP_PROJECT', 'DB_FIRESTORE_DATABASE', 'DB_FIRESTORE_EMULATOR'];
 const DIALOG_SECRETS = ['MYSQL_PASSWORD', 'MYSQL_WRITE_PASSWORD', 'DB_SSH_PASSWORD', 'DB_SSH_PRIVATE_KEY', 'DB_SSH_PASSPHRASE', 'DB_PROXY_PASSWORD', 'DB_REDIS_SENTINEL_PASSWORD'];
 

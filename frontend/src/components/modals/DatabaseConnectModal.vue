@@ -465,6 +465,16 @@
               </select>
               <small class="text-dim">{{ t('databases.dynamo.writeProfileHint') }}</small>
             </label>
+            <!-- Firestore level 3 (#550): approved document changes run with this GCP profile. -->
+            <label v-if="isFirestore" class="field-label">
+              <span class="db-label">{{ t('databases.firestore.writeProfile') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+              <select v-model="form.firestoreWriteProfile" class="ctrl-select" data-test="db-firestore-write-profile">
+                <option value="">{{ t('databases.dynamo.noWriteProfile') }}</option>
+                <option v-if="form.firestoreEmulator.trim()" value="emulator">{{ t('databases.firestore.writeEmulator') }}</option>
+                <option v-for="option in gcpProfiles" :key="option.id" :value="option.id">{{ option.label }}</option>
+              </select>
+              <small class="text-dim">{{ t('databases.firestore.writeProfileHint') }}</small>
+            </label>
             <!-- MongoDB (#548) takes a write user for level 3, like Redis; its mask field is above. -->
             <template v-if="!isSqlite && !isDynamo && !isFirestore">
             <label v-if="!isMongo" class="field-label">
@@ -596,7 +606,7 @@ const blank = () => ({
   // DynamoDB (#550): an AWS profile id (or local:<name>), a region and an optional endpoint.
   awsProfile: '', awsRegion: '', dynamoEndpoint: '', dynamoWriteProfile: '',
   // Firestore (#550): with gcpProfile, an optional project and database, or the local emulator.
-  gcpProject: '', firestoreDatabase: '', firestoreEmulator: '',
+  gcpProject: '', firestoreDatabase: '', firestoreEmulator: '', firestoreWriteProfile: '',
   // IAM sign-in to RDS and Aurora (#551): password or aws-iam, signed with awsProfile.
   auth: 'password',
   ssmTarget: '',
@@ -633,9 +643,9 @@ const isSqlite = computed(() => form.engine === 'sqlite')
 // MongoDB (#548) and SQLite (#549) connections take agents to level 1 for now: reading values and changes come later.
 const isDynamo = computed(() => form.engine === 'dynamodb')
 // SQLite rows (#549) and DynamoDB items (#550) at level 2 for now; MongoDB (#548) takes level 3.
-// Firestore (#550) up to level 2 for now: approved writes come later.
+// Firestore (#550): levels 1 to 3, approved writes with the write profile.
 const isFirestore = computed(() => form.engine === 'firestore')
-const maxLevel = computed(() => (isFirestore.value ? '2' : ''))
+const maxLevel = computed(() => '')
 // A SQLite file and the DynamoDB API take no tunnel: their dialog has the main and agents tabs only.
 const noTransport = computed(() => isSqlite.value || isDynamo.value || isFirestore.value)
 const visibleTabs = computed(() => (noTransport.value ? TABS.filter(tab => !TRANSPORT_TABS.has(tab.id)) : TABS))
@@ -812,7 +822,7 @@ function onStringToggle() {
 /** The keys of a SQLite file, a DynamoDB or a Firestore connection: no server, user or tunnel settings. */
 function serverlessKeys() {
   const common = { MYSQL_ENVIRONMENT: form.environment, MYSQL_AI_LEVEL: form.level, DB_TRANSPORT: 'direct' }
-  if (isFirestore.value) return { DB_ENGINE: 'firestore', DB_GCP_PROFILE: form.gcpProfile, DB_GCP_PROJECT: form.gcpProject.trim(), DB_FIRESTORE_DATABASE: form.firestoreDatabase.trim(), DB_FIRESTORE_EMULATOR: form.firestoreEmulator.trim(), MYSQL_MASK_COLUMNS: form.maskColumns.trim(), ...common }
+  if (isFirestore.value) return { DB_ENGINE: 'firestore', DB_GCP_PROFILE: form.gcpProfile, DB_GCP_PROJECT: form.gcpProject.trim(), DB_FIRESTORE_DATABASE: form.firestoreDatabase.trim(), DB_FIRESTORE_EMULATOR: form.firestoreEmulator.trim(), DB_FIRESTORE_WRITE_PROFILE: form.firestoreEmulator.trim() || form.firestoreWriteProfile !== 'emulator' ? form.firestoreWriteProfile : '', MYSQL_MASK_COLUMNS: form.maskColumns.trim(), ...common }
   if (isSqlite.value) return { DB_ENGINE: 'sqlite', DB_SQLITE_PATH: form.sqlitePath.trim(), DB_SQLITE_WRITES: form.sqliteWrites ? 'true' : 'false', MYSQL_MASK_COLUMNS: form.maskColumns.trim(), ...common }
   return { DB_ENGINE: 'dynamodb', DB_AWS_PROFILE: form.awsProfile, DB_AWS_REGION: form.awsRegion.trim(), DB_DYNAMODB_ENDPOINT: form.dynamoEndpoint.trim(), DB_DYNAMODB_WRITE_PROFILE: form.dynamoWriteProfile, MYSQL_MASK_COLUMNS: form.maskColumns.trim(), ...common }
 }
@@ -969,7 +979,7 @@ async function load() {
       awsProfile: settings.DB_AWS_PROFILE || '', awsRegion: settings.DB_AWS_REGION || '', dynamoEndpoint: settings.DB_DYNAMODB_ENDPOINT || '', dynamoWriteProfile: settings.DB_DYNAMODB_WRITE_PROFILE || '',
       auth: ['aws-iam', 'gcp-iam'].includes(settings.DB_AUTH) ? settings.DB_AUTH : 'password',
       gcpProfile: settings.DB_GCP_PROFILE || '',
-      gcpProject: settings.DB_GCP_PROJECT || '', firestoreDatabase: settings.DB_FIRESTORE_DATABASE || '', firestoreEmulator: settings.DB_FIRESTORE_EMULATOR || '',
+      gcpProject: settings.DB_GCP_PROJECT || '', firestoreDatabase: settings.DB_FIRESTORE_DATABASE || '', firestoreEmulator: settings.DB_FIRESTORE_EMULATOR || '', firestoreWriteProfile: settings.DB_FIRESTORE_WRITE_PROFILE || '',
       cloudsqlInstance: settings.DB_CLOUDSQL_INSTANCE || '', cloudsqlPrivateIp: settings.DB_CLOUDSQL_PRIVATE_IP === 'true',
       cloudResource: settings.DB_CLOUD_RESOURCE || '',
       ssmTarget: settings.DB_SSM_TARGET || '',

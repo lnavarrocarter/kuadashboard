@@ -35,7 +35,7 @@
         <button v-if="overview.collections.items.length" class="btn sm" type="button" data-test="firestore-browse" @click="emit('navigate', 'collections')"><i data-lucide="folder-tree"></i> {{ t('databases.firestore.browse') }}</button>
       </template>
 
-      <!-- What AI agents may do: up to level 2 for now (#550). -->
+      <!-- What AI agents may do (#550). -->
       <section v-if="policy" class="fs-policy" data-test="firestore-policy">
         <h3>{{ t('mysql.policy.title') }}</h3>
         <div class="fs-levels" role="radiogroup" :aria-label="t('mysql.policy.title')">
@@ -45,6 +45,7 @@
             <small>{{ t(`databases.firestore.levelHint.${level}`) }}</small>
           </label>
         </div>
+        <p v-if="policy.level === 3 && overview && !overview.hasWriter" class="text-dim fs-hint" data-test="firestore-no-writer">{{ t('databases.firestore.writerNeeded') }}</p>
         <p v-if="levelError" class="alert-error" role="alert">{{ levelError }}</p>
       </section>
       <details class="fs-grant">
@@ -137,8 +138,8 @@ const { apiFetch } = useApi()
 const envStore = useEnvStore()
 
 const LEVELS = [0, 1, 2, 3]
-// Documents at level 2 (billed reads); approved writes at level 3 come later (#550).
-const MAX_LEVEL = 2
+// Documents at level 2 (billed reads); approved writes at level 3 (#550).
+const MAX_LEVEL = 3
 
 const overview = ref(null)
 const health = ref(null)

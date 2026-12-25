@@ -31,8 +31,10 @@
         <li v-else-if="plan.engine === 'mongo'" data-test="mysql-change-mongo">{{ t('mysql.changes.mongoExact') }}</li>
         <li v-else-if="plan.engine === 'sqlite'" data-test="mysql-change-sqlite">{{ t('mysql.changes.sqliteCopy') }}</li>
         <li v-else-if="plan.engine === 'dynamodb'" data-test="mysql-change-dynamo">{{ t('mysql.changes.dynamoExact') }}</li>
+        <li v-else-if="plan.engine === 'firestore'" data-test="mysql-change-firestore">{{ t('mysql.changes.firestoreExact') }}</li>
         <li v-else-if="plan.kind !== 'ddl'">{{ t('mysql.changes.expectedRows', { count: plan.expectedRows ?? '—' }) }}</li>
         <li v-if="plan.dynamo?.cost" data-test="mysql-change-dynamo-cost">{{ plan.dynamo.cost.billing === 'on-demand' ? t('mysql.changes.dynamoCost', { usd: plan.dynamo.cost.usd, write: plan.dynamo.cost.writeUnits, read: plan.dynamo.cost.readUnits }) : plan.dynamo.cost.billing === 'local' ? t('mysql.changes.dynamoCostLocal') : t('mysql.changes.dynamoCostProvisioned', { write: plan.dynamo.cost.writeUnits, read: plan.dynamo.cost.readUnits }) }}</li>
+        <li v-if="plan.firestore?.cost" data-test="mysql-change-firestore-cost">{{ plan.firestore.cost.billing === 'local' ? t('mysql.changes.firestoreCostLocal') : t('mysql.changes.firestoreCost', { usd: plan.firestore.cost.usd }) }}</li>
         <li v-if="plan.ddlImpact" :class="{ 'my-warn': plan.ddlImpact.algorithm === 'copy' || plan.ddlImpact.lock !== 'none' }" data-test="mysql-change-online">{{ online(plan.ddlImpact) }}</li>
         <li v-if="plan.tableInfo">{{ t('mysql.changes.tableSize', { rows: plan.tableInfo.rowsEstimate ?? '—', size: bytes((plan.tableInfo.dataBytes || 0) + (plan.tableInfo.indexBytes || 0)) }) }}</li>
         <li v-for="reason in plan.risk?.reasons || []" :key="reason" class="my-warn">{{ t(`mysql.changes.reason.${reason}`) }}</li>
@@ -44,7 +46,7 @@
       </ul>
 
       <details v-if="plan.dryRun?.available && (plan.dryRun.before || plan.dryRun.after)" class="my-rehearsal">
-        <summary>{{ plan.engine === 'dynamodb' ? t('mysql.changes.dynamoState') : plan.engine === 'mongo' ? t('mysql.changes.mongoState') : plan.engine === 'redis' ? t('mysql.changes.redisState') : t('mysql.changes.rehearsal', { count: plan.dryRun.affectedRows }) }}</summary>
+        <summary>{{ plan.engine === 'firestore' ? t('mysql.changes.firestoreState') : plan.engine === 'dynamodb' ? t('mysql.changes.dynamoState') : plan.engine === 'mongo' ? t('mysql.changes.mongoState') : plan.engine === 'redis' ? t('mysql.changes.redisState') : t('mysql.changes.rehearsal', { count: plan.dryRun.affectedRows }) }}</summary>
         <div v-for="side in ['before', 'after']" :key="side">
           <template v-if="plan.dryRun[side]">
             <h5>{{ t(`mysql.changes.${side}`) }}</h5>
