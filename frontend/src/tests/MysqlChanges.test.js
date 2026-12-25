@@ -75,6 +75,23 @@ describe('MysqlChanges (#534)', () => {
     expect(card.text()).toContain('SET without EX removes the TTL')
   })
 
+  it('a Firestore request (#550) shows one document, its state now and as KUA writes it, and what it costs', async () => {
+    const plan = {
+      ...PLAN, engine: 'firestore', kind: 'update', table: { schema: '(default)', name: 'users/u1' }, sql: 'updateDocument("users/u1", {"set": {"plan": "pro"}})', environment: 'other', expectedRows: 1, tableInfo: undefined,
+      dryRun: { available: true, affectedRows: 1, before: { columns: [{ name: 'field' }, { name: 'value' }], rows: [['plan', 'free']] }, after: { columns: [{ name: 'field' }, { name: 'value' }], rows: [['plan', 'pro']] } },
+      firestore: { fingerprint: 'x', undoPossible: true, cost: { reads: 1, writes: 1, deletes: 0, billing: 'on-demand', usd: 0.0000012 } },
+      risk: { level: 'medium', reasons: [] },
+    }
+    respond(() => [200, { changes: [plan] }])
+    const wrapper = mount(MysqlChanges, { props: { profileId: 'f1' } })
+    await flushPromises()
+    const card = wrapper.get(`[data-test="mysql-change-${plan.id}"]`)
+    expect(card.get('[data-test="mysql-change-firestore"]').text()).toContain('update time')
+    expect(card.get('[data-test="mysql-change-firestore-cost"]').text()).toContain('Billed by Google')
+    expect(card.text()).toContain('The document now and as KUA will write it')
+    expect(card.text()).not.toContain('Rows it changes')
+  })
+
   it('the browser can reject but not approve: approving belongs to the desktop app', async () => {
     let stored = PLAN
     const calls = respond(url => {

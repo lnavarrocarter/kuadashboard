@@ -230,7 +230,7 @@ jobs:
       - name: Run the Firestore integration tests
         env:
           KUA_FIRESTORE_IT: 127.0.0.1:38080
-        run: node --test lib/firestore/reads.integration.test.js lib/firestore/documents.integration.test.js
+        run: node --test lib/firestore/reads.integration.test.js lib/firestore/documents.integration.test.js lib/firestore/changes.integration.test.js
 
       - name: Run the data viewer integration tests
         env:
