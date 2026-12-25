@@ -80,6 +80,7 @@
     "@aws-sdk/client-sts": "^3.1187.0",
     "@aws-sdk/client-wafv2": "^3.1187.0",
     "@aws-sdk/credential-providers": "^3.1187.0",
+    "@aws-sdk/rds-signer": "^3.1187.0",
     "@aws-sdk/util-dynamodb": "^3.996.10",
     "@google-cloud/compute": "^7.11.0",
     "@google-cloud/container": "^7.4.0",

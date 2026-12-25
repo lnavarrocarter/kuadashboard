@@ -575,6 +575,31 @@ test('SQLite files (#549): a path on this computer, level 1 reads of the real fi
   assert.deepEqual(new Database(file, { readonly: true }).prepare('SELECT email FROM users').pluck().all(), ['ana@example.com']);
 });
 
+test('RDS IAM sign-in and import from AWS (#551): a token instead of a password, TLS required, the dialog lists databases', async () => {
+  const resolve = keys => resolveMysqlProfile('r', { getRawKeys: async () => keys });
+  const base = { DB_ENGINE: 'postgres', MYSQL_HOST: 'shop.cluster-x.eu-west-1.rds.amazonaws.com', MYSQL_USER: 'kua_ro', DB_AUTH: 'aws-iam', DB_AWS_PROFILE: 'aws-1' };
+  assert.deepEqual((await resolve(base)).iam, { profile: 'aws-1', region: null });
+  assert.deepEqual((await resolve({ ...base, DB_ENGINE: 'mariadb', DB_AWS_REGION: 'eu-west-1' })).iam, { profile: 'aws-1', region: 'eu-west-1' });
+  assert.equal((await resolve({ ...base, DB_AUTH: 'password' })).iam, undefined);
+  for (const bad of [{ MYSQL_TLS: 'off' }, { DB_AWS_PROFILE: '' }, { DB_ENGINE: 'redis' }, { DB_AUTH: 'kerberos' }, { MYSQL_SOCKET: '/run/mysqld.sock' }]) {
+    await assert.rejects(resolve({ ...base, ...bad }), { kind: 'invalid_profile' }, JSON.stringify(bad));
+  }
+
+  const asked = [];
+  const subject = await serve({
+    resolveProfile: async () => { throw new Error('no profile is read to import'); },
+    listCloudDatabases: async input => { asked.push(input); return { region: 'eu-west-1', items: [{ kind: 'cluster', id: 'shop', engine: 'postgres' }], truncated: false }; },
+  });
+  try {
+    const listed = await subject.request('/import/aws?profile=aws-1&region=eu-west-1', {});
+    assert.equal(listed.status, 200);
+    assert.equal(listed.body.items[0].id, 'shop');
+    assert.deepEqual(asked, [{ profile: 'aws-1', region: 'eu-west-1' }]);
+    assert.equal((await subject.request('/import/aws?profile=aws-1', { 'X-KUA-Actor': 'mcp' })).status, 403);
+    assert.equal(asked.length, 1);
+  } finally { await subject.close(); }
+});
+
 test('DynamoDB connections (#550): an AWS profile and region, level 1 reads, SQL and rows refused', async () => {
   const resolve = keys => resolveMysqlProfile('d', { getRawKeys: async () => keys });
   const base = { DB_ENGINE: 'dynamodb', DB_AWS_PROFILE: 'aws-1', DB_AWS_REGION: 'eu-west-1', MYSQL_AI_LEVEL: '3' };

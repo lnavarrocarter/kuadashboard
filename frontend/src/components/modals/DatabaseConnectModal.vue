@@ -89,6 +89,38 @@
               <small v-else class="text-dim">{{ t(isMongo ? 'databases.mongo.stringHint' : 'databases.connect.stringHint') }}</small>
             </template>
             <template v-else>
+              <!-- Import from AWS (#551): an RDS instance or an Aurora/DocumentDB cluster fills the fields. -->
+              <div v-if="canImport" class="db-import" data-test="db-import">
+                <button v-if="!importOpen" class="btn sm" type="button" data-test="db-import-open" @click="openImport"><i data-lucide="cloud-download"></i> {{ t('databases.import.open') }}</button>
+                <template v-else>
+                  <div class="db-row">
+                    <label class="field-label db-grow">
+                      <span class="db-label">{{ t('databases.dynamo.awsProfile') }}</span>
+                      <select v-model="importProfile" class="ctrl-select" data-test="db-import-profile">
+                        <option value="" disabled>{{ t('databases.dynamo.chooseProfile') }}</option>
+                        <option v-for="option in awsProfiles" :key="option.id" :value="option.id">{{ option.label }}</option>
+                      </select>
+                    </label>
+                    <label class="field-label db-grow">
+                      <span class="db-label">{{ t('databases.dynamo.region') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+                      <input v-model="importRegion" class="ctrl-input" placeholder="us-east-1" autocomplete="off" data-test="db-import-region" />
+                    </label>
+                    <button class="btn sm db-import-list" type="button" :disabled="!importProfile || importing" data-test="db-import-list" @click="listImport">{{ importing ? t('common.loading') : t('databases.import.list') }}</button>
+                  </div>
+                  <small v-if="!awsProfiles.length" class="text-dim">{{ t('databases.dynamo.noProfiles') }}</small>
+                  <p v-if="importError" class="text-red db-import-error" data-test="db-import-error">{{ importError }}</p>
+                  <div v-if="importResult" class="db-import-items" data-test="db-import-items">
+                    <small v-if="!importResult.items.length" class="text-dim">{{ t('databases.import.none', { region: importResult.region }) }}</small>
+                    <button v-for="item in importResult.items" :key="`${item.kind}:${item.id}`" type="button" class="db-import-item" :disabled="!item.engine || !item.host" :data-test="`db-import-item-${item.id}`" @click="applyImport(item)">
+                      <strong>{{ item.id }}</strong>
+                      <span>{{ item.rdsEngine }} {{ item.version }} · {{ t(`databases.import.kind.${item.kind}`) }}{{ item.members ? ` (${item.members})` : '' }}</span>
+                      <small>{{ item.public ? t('databases.import.public') : t('databases.import.private') }}{{ item.iamAuth ? ' · IAM' : '' }}{{ item.engine ? '' : ` · ${t('databases.import.unsupported')}` }}</small>
+                    </button>
+                  </div>
+                  <small class="text-dim">{{ t('databases.import.hint') }}</small>
+                </template>
+                <p v-if="imported" class="db-import-done" data-test="db-import-done">{{ t('databases.import.done', { id: imported.id }) }} <template v-if="!imported.public">{{ t('databases.import.privateHint') }}</template></p>
+              </div>
               <div v-if="isRedis" class="field-label">
                 <span class="db-label">{{ t('databases.redis.mode') }}</span>
                 <div class="db-seg" data-test="db-redis-modes">
@@ -153,12 +185,35 @@
                   </label>
                 </div>
               </template>
+              <!-- IAM sign-in to RDS and Aurora (#551): a token signed with an AWS profile per session. -->
+              <div v-if="supportsIam" class="field-label">
+                {{ t('databases.import.auth') }}
+                <div class="db-seg" data-test="db-auth-modes">
+                  <button v-for="mode in ['password', 'aws-iam']" :key="mode" type="button" :class="['db-seg-btn', { active: form.auth === mode }]" :data-test="`db-auth-${mode}`" @click="setAuth(mode)">{{ t(`databases.import.authMode.${mode}`) }}</button>
+                </div>
+              </div>
+              <template v-if="isIam">
+                <div class="db-row">
+                  <label class="field-label db-grow">
+                    <span class="db-label">{{ t('databases.import.signWith') }} <span class="db-required">*</span></span>
+                    <select v-model="form.awsProfile" class="ctrl-select" data-test="db-iam-profile">
+                      <option value="" disabled>{{ t('databases.dynamo.chooseProfile') }}</option>
+                      <option v-for="option in awsProfiles" :key="option.id" :value="option.id">{{ option.label }}</option>
+                    </select>
+                  </label>
+                  <label class="field-label db-grow">
+                    <span class="db-label">{{ t('databases.dynamo.region') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+                    <input v-model="form.awsRegion" class="ctrl-input" placeholder="eu-west-1" autocomplete="off" data-test="db-iam-region" />
+                  </label>
+                </div>
+                <small class="text-dim" data-test="db-iam-hint">{{ t(form.engine === 'postgres' ? 'databases.import.iamHintPostgres' : 'databases.import.iamHintMysql') }}</small>
+              </template>
               <div class="db-row">
                 <label class="field-label db-grow">
                   <span class="db-label">{{ t('databases.connect.user') }} <span v-if="!isRedis && !isMongo" class="db-required">*</span><small v-else class="text-dim">{{ t('databases.connect.optional') }}</small></span>
                   <input v-model="form.user" class="ctrl-input" placeholder="kua_ro" autocomplete="off" data-test="db-user" />
                 </label>
-                <label class="field-label db-grow">
+                <label v-if="!isIam" class="field-label db-grow">
                   <span class="db-label">{{ t('databases.connect.password') }}</span>
                   <input v-model="form.password" class="ctrl-input" type="password" autocomplete="new-password" :placeholder="stored.MYSQL_PASSWORD ? t('databases.connect.keepPassword') : ''" data-test="db-password" />
                 </label>
@@ -182,13 +237,14 @@
             <div class="field-label">
               TLS
               <div class="db-seg" data-test="db-tls-modes">
-                <button v-for="mode in TLS_MODES" :key="mode" type="button" :class="['db-seg-btn', { active: form.tls === mode }]" :disabled="Boolean(form.socket)" :data-test="`db-tls-${mode}`" @click="form.tls = mode">{{ t(`mysql.tls.${mode}`) }}</button>
+                <button v-for="mode in TLS_MODES" :key="mode" type="button" :class="['db-seg-btn', { active: form.tls === mode }]" :disabled="Boolean(form.socket) || (isIam && mode === 'off')" :data-test="`db-tls-${mode}`" @click="form.tls = mode">{{ t(`mysql.tls.${mode}`) }}</button>
               </div>
               <small class="text-dim">{{ form.socket ? t('databases.connect.socketPlain') : isMongo && form.tls === 'off' ? t('databases.mongo.tlsOffHint') : t(`mysql.tls.${form.tls}Hint`) }}</small>
             </div>
             <label v-if="form.tls !== 'off' && !form.socket" class="field-label">
               {{ t('databases.connect.ca') }} <small v-if="form.tls === 'verify'" class="text-dim">{{ t('databases.connect.optional') }}</small>
               <textarea v-model="form.ca" class="ctrl-input code-input" rows="3" placeholder="-----BEGIN CERTIFICATE-----" data-test="db-ca" />
+              <small v-if="isAwsHost && !form.ca.trim()" class="text-dim" data-test="db-rds-ca-hint">{{ t('databases.import.caHint') }}</small>
             </label>
           </template>
 
@@ -420,6 +476,8 @@ const blank = () => ({
   sqlitePath: '',
   // DynamoDB (#550): an AWS profile id (or local:<name>), a region and an optional endpoint.
   awsProfile: '', awsRegion: '', dynamoEndpoint: '',
+  // IAM sign-in to RDS and Aurora (#551): password or aws-iam, signed with awsProfile.
+  auth: 'password',
 })
 const form = reactive(blank())
 const NO_SECRETS = () => ({ MYSQL_PASSWORD: false, MYSQL_WRITE_PASSWORD: false, DB_SSH_PASSWORD: false, DB_SSH_PRIVATE_KEY: false, DB_SSH_PASSPHRASE: false, DB_PROXY_PASSWORD: false, DB_REDIS_SENTINEL_PASSWORD: false })
@@ -458,6 +516,64 @@ const awsProfiles = computed(() => [
   // A profile saved before and no longer listed stays selectable, so editing keeps it.
   ...(form.awsProfile && !envStore.profiles.some(profile => profile.id === form.awsProfile) && !localAwsProfiles.value.some(profile => `local:${profile.name}` === form.awsProfile) ? [{ id: form.awsProfile, label: form.awsProfile }] : []),
 ])
+// IAM sign-in and Import from AWS (#551).
+const supportsIam = computed(() => ['mysql', 'mariadb', 'postgres'].includes(form.engine))
+const isIam = computed(() => supportsIam.value && form.auth === 'aws-iam')
+const canImport = computed(() => ['mysql', 'mariadb', 'postgres', 'mongo'].includes(form.engine))
+const isAwsHost = computed(() => /\.(rds|docdb)\.amazonaws\.com(\.cn)?$/.test(form.host.trim()))
+const importOpen = ref(false)
+const importProfile = ref('')
+const importRegion = ref('')
+const importing = ref(false)
+const importError = ref('')
+const importResult = ref(null)
+const imported = ref(null)
+function setAuth(mode) {
+  form.auth = mode
+  if (mode === 'aws-iam') {
+    if (form.tls === 'off') form.tls = 'verify'
+    if (!localAwsProfiles.value.length) loadLocalAwsProfiles()
+  }
+}
+function openImport() {
+  importOpen.value = true
+  if (!localAwsProfiles.value.length) loadLocalAwsProfiles()
+  refreshIcons()
+}
+async function listImport() {
+  importing.value = true
+  importError.value = ''
+  importResult.value = null
+  try {
+    const query = new URLSearchParams({ profile: importProfile.value, ...(importRegion.value.trim() ? { region: importRegion.value.trim() } : {}) })
+    importResult.value = await apiFetch(`/api/cloud/mysql/import/aws?${query}`)
+  } catch (error) {
+    importError.value = error.message
+  } finally {
+    importing.value = false
+  }
+}
+/** The chosen database fills the form; the person still picks the user KUA signs in as. */
+function applyImport(item) {
+  const label = awsProfiles.value.find(option => option.id === importProfile.value)?.label || ''
+  form.engine = item.engine
+  form.host = item.host
+  form.port = item.port ? String(item.port) : ''
+  form.socket = ''
+  if (item.engine !== 'mongo') form.database = item.database || ''
+  if (!form.user.trim() && item.masterUser) form.user = item.masterUser
+  if (!form.name.trim()) form.name = item.id
+  if (!form.group.trim()) form.group = ['AWS', label.replace(/ \(~\/\.aws\)$/, ''), importResult.value?.region].filter(Boolean).join('/')
+  form.tls = 'verify'
+  form.transport = 'direct'
+  if (item.iamAuth && ['mysql', 'mariadb', 'postgres'].includes(item.engine)) {
+    form.auth = 'aws-iam'
+    form.awsProfile = importProfile.value
+    form.awsRegion = importResult.value?.region || ''
+  }
+  imported.value = item
+  importOpen.value = false
+}
 async function loadLocalAwsProfiles() {
   try { localAwsProfiles.value = await apiFetch('/api/cloud/aws/local-profiles') || [] } catch { localAwsProfiles.value = [] }
 }
@@ -471,7 +587,7 @@ async function browseFile() {
   if (chosen) form.sqlitePath = chosen
 }
 // A Redis server may have no user: the default one (#547); a MongoDB server may run without authentication (#548).
-const canTest = computed(() => (isSqlite.value ? Boolean(form.sqlitePath.trim()) : isDynamo.value ? Boolean(form.awsProfile) : Boolean((form.host.trim() || form.socket.trim()) && (form.user.trim() || isRedis.value || isMongo.value) && (!isSentinel.value || form.redisMaster.trim()) && !stringError.value)))
+const canTest = computed(() => (isSqlite.value ? Boolean(form.sqlitePath.trim()) : isDynamo.value ? Boolean(form.awsProfile) : Boolean((form.host.trim() || form.socket.trim()) && (form.user.trim() || isRedis.value || isMongo.value) && (!isSentinel.value || form.redisMaster.trim()) && (!isIam.value || Boolean(form.awsProfile)) && !stringError.value)))
 const canSave = computed(() => Boolean(form.name.trim() && canTest.value))
 
 function chooseEngine(id) {
@@ -525,6 +641,9 @@ function keysOf() {
     MYSQL_WRITE_USER: form.writeUser.trim(),
     MYSQL_ALLOW_DDL: form.allowDdl ? 'true' : 'false',
     DB_TRANSPORT: form.transport,
+    DB_AUTH: isIam.value ? 'aws-iam' : '',
+    DB_AWS_PROFILE: isIam.value ? form.awsProfile : '',
+    DB_AWS_REGION: isIam.value ? form.awsRegion.trim() : '',
     ...(isRedis.value ? {
       DB_REDIS_MODE: form.redisMode,
       DB_REDIS_MASTER: isSentinel.value ? form.redisMaster.trim() : '',
@@ -557,7 +676,7 @@ function keysOf() {
     Object.assign(keys, { DB_PROXY_HOST: form.proxyHost.trim(), DB_PROXY_PORT: String(form.proxyPort || '').trim(), DB_PROXY_USER: form.proxyUser.trim() })
     if (form.proxyPassword) keys.DB_PROXY_PASSWORD = form.proxyPassword
   }
-  if (form.password) keys.MYSQL_PASSWORD = form.password
+  if (form.password && !isIam.value) keys.MYSQL_PASSWORD = form.password
   if (form.writePassword) keys.MYSQL_WRITE_PASSWORD = form.writePassword
   if (!isEdit.value) return Object.fromEntries(Object.entries(keys).filter(([key, value]) => value !== '' && !(key === 'DB_TRANSPORT' && value === 'direct') && !(key === 'DB_REDIS_MODE' && value === 'standalone')))
   return Object.fromEntries(Object.entries(keys).filter(([key, value]) => String(original[key] ?? '') !== value))
@@ -605,6 +724,10 @@ async function save(connect) {
 
 async function load() {
   Object.assign(form, blank())
+  imported.value = null
+  importOpen.value = false
+  importResult.value = null
+  importError.value = ''
   savedLevel.value = ''
   Object.assign(stored, NO_SECRETS())
   original = {}
@@ -643,6 +766,7 @@ async function load() {
       mongoHosts: settings.DB_MONGO_HOSTS || '', replicaSet: settings.DB_MONGO_REPLICA_SET || '', authSource: settings.DB_MONGO_AUTH_SOURCE || '',
       sqlitePath: settings.DB_SQLITE_PATH || '',
       awsProfile: settings.DB_AWS_PROFILE || '', awsRegion: settings.DB_AWS_REGION || '', dynamoEndpoint: settings.DB_DYNAMODB_ENDPOINT || '',
+      auth: settings.DB_AUTH === 'aws-iam' ? 'aws-iam' : 'password',
     })
     savedLevel.value = form.level
     // What the form shows for a key that was never stored counts as unchanged.
@@ -669,7 +793,7 @@ watch(() => [props.show, props.profileId], ([show]) => { if (show) load() }, { i
 watch(activeTab, refreshIcons)
 // A SQLite file takes no tunnel: leaving a transport tab or setting behind would hide it.
 watch(noTransport, none => { if (none && TRANSPORT_TABS.has(activeTab.value)) activeTab.value = 'main'; refreshIcons() })
-watch(isDynamo, dynamo => { if (dynamo && !localAwsProfiles.value.length) loadLocalAwsProfiles() }, { immediate: true })
+watch(() => isDynamo.value || isIam.value, needs => { if (needs && !localAwsProfiles.value.length) loadLocalAwsProfiles() }, { immediate: true })
 
 defineExpose({ form, keysOf })
 </script>
@@ -704,6 +828,16 @@ defineExpose({ form, keysOf })
 .modal-header { display: flex; align-items: center; justify-content: space-between; }
 .modal-header .btn-close { margin-left: auto; }
 .db-label { display: inline-flex; align-items: baseline; gap: 6px; }
+.db-import { display: grid; gap: 6px; }
+.db-import > .btn { justify-self: start; }
+.db-import-list { align-self: flex-end; }
+.db-import-error { margin: 0; font-size: 12px; }
+.db-import-items { display: grid; gap: 4px; max-height: 220px; overflow: auto; }
+.db-import-item { display: grid; gap: 1px; text-align: left; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel); color: inherit; cursor: pointer; font-size: 12px; }
+.db-import-item:hover:not(:disabled) { border-color: var(--accent); }
+.db-import-item:disabled { opacity: 0.5; cursor: not-allowed; }
+.db-import-item span, .db-import-item small { color: var(--text-dim); }
+.db-import-done { margin: 0; font-size: 12px; color: var(--green, #22c55e); }
 .db-seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; align-self: flex-start; }
 .db-seg-btn { display: inline-flex; align-items: center; gap: 5px; padding: 5px 12px; background: transparent; color: var(--text-dim, #94a3b8); border: 0; border-right: 1px solid var(--border); cursor: pointer; font-size: 13px; }
 .db-seg-btn:last-child { border-right: 0; }
