@@ -537,6 +537,9 @@ test('MongoDB connections (#548): level 1 reads go to lib/mongo, levels above 1 
   for (const bad of [{ MYSQL_SOCKET: '/tmp/m.sock' }, { DB_TRANSPORT: 'ssh' }, { DB_MONGO_SRV: 'true' }, { DB_MONGO_REPLICA_SET: 'a b' }, { DB_MONGO_AUTH_SOURCE: 'a.b' }]) {
     await assert.rejects(resolve({ ...base, ...bad }), { kind: 'invalid_profile' }, JSON.stringify(bad));
   }
+  // The list of connections shows the level the engine offers today.
+  const listed = await listMysqlConnections({ listProfiles: async () => [{ id: 'm', name: 'Mongo', provider: 'mysql' }], getRawKeys: async () => base });
+  assert.equal(listed[0].policy.level, 1);
   // MongoDB records no workload (the advisor reads the profiler instead).
   assert.deepEqual(await listWorkloadTargets({ listProfiles: async () => [{ id: 'm', provider: 'mysql' }], getRawKeys: async () => ({ ...base, MYSQL_WORKLOAD: 'true' }) }), []);
 

@@ -1,7 +1,7 @@
 <template>
   <div class="my-advisor" data-test="mysql-advisor">
-    <!-- Redis records no workload yet (#547): its checks read the server's own counters. -->
-    <section v-if="!isRedis" class="my-recording" data-test="mysql-advisor-recording">
+    <!-- Redis (#547) and MongoDB (#548) record no workload: their checks read the server's own counters and profiler. -->
+    <section v-if="!noWorkload" class="my-recording" data-test="mysql-advisor-recording">
       <div class="my-recording-head">
         <label class="my-switch">
           <input type="checkbox" :checked="recording" :disabled="saving" data-test="mysql-advisor-record" @change="setRecording($event.target.checked)">
@@ -113,6 +113,7 @@ const recording = computed(() => Boolean(report.value?.recording))
 // PostgreSQL (#546) counts transactions and blocks, not queries and examined rows.
 const isPostgres = computed(() => props.engine === 'postgres' || report.value?.server?.engine === 'postgres')
 const isRedis = computed(() => props.engine === 'redis' || props.engine === 'valkey')
+const noWorkload = computed(() => isRedis.value || props.engine === 'mongo')
 const coverage = computed(() => report.value?.coverage || { samples: 0, since: null })
 const lastError = computed(() => report.value?.lastError || null)
 const headers = () => ({ headers: { 'X-Profile-Id': props.profileId } })
@@ -163,7 +164,7 @@ async function load(refresh = false) {
     const query = `hours=${hours.value}${refresh ? '&refresh=1' : ''}`
     const [advice, recorded] = await Promise.all([
       apiFetch(`/api/cloud/mysql/advisor?${query}`, headers()),
-      isRedis.value ? Promise.resolve({}) : apiFetch(`/api/cloud/mysql/workload?hours=${hours.value}`, headers()),
+      noWorkload.value ? Promise.resolve({}) : apiFetch(`/api/cloud/mysql/workload?hours=${hours.value}`, headers()),
     ])
     report.value = advice
     workload.value = recorded.workload || null

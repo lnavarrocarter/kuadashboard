@@ -180,8 +180,8 @@ const envStore = useEnvStore()
 
 const STORAGE_KEY = 'kua.dbWorkspace'
 const SYSTEM = new Set(['information_schema', 'performance_schema', 'mysql', 'sys', 'pg_catalog'])
-const ENGINE_SHORT = { mysql: 'MY', mariadb: 'MA', postgres: 'PG', redis: 'RD', valkey: 'VK' }
-const ENGINE_LABELS = { mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', redis: 'Redis', valkey: 'Valkey' }
+const ENGINE_SHORT = { mysql: 'MY', mariadb: 'MA', postgres: 'PG', redis: 'RD', valkey: 'VK', mongo: 'MG' }
+const ENGINE_LABELS = { mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', redis: 'Redis', valkey: 'Valkey', mongo: 'MongoDB' }
 const KIND_ICONS = { data: 'table', structure: 'columns-3', sql: 'file-code', diagram: 'network', health: 'activity' }
 const KINDS = new Set(Object.keys(KIND_ICONS))
 
@@ -318,8 +318,8 @@ function activate(id) {
   if (tab.kind === 'structure' || tab.kind === 'diagram') loadDetail(tab)
 }
 function newQuery(profileId, schema = '', text = '') {
-  // Redis has no SQL (#547): its keys are in the Databases → Keys section.
-  if (!profileId || ['redis', 'valkey'].includes(engineOf(profileId))) return
+  // Redis (#547) and MongoDB (#548) have no SQL: their keys and collections have their own sections.
+  if (!profileId || ['redis', 'valkey', 'mongo'].includes(engineOf(profileId))) return
   const count = tabs.value.filter(tab => tab.kind === 'sql' && tab.profileId === profileId).length
   openTab({ kind: 'sql', profileId, schema, text, number: count + 1 })
 }
@@ -507,6 +507,7 @@ watch([tree, tabs, activeId, menu, () => finder.open, finderItems, closing, () =
 .dbw-engine.eng-postgres { background: #336791; color: #fff; }
 .dbw-engine.eng-redis { background: #d82c20; color: #fff; }
 .dbw-engine.eng-valkey { background: #6983ff; color: #fff; }
+.dbw-engine.eng-mongo { background: #00684a; color: #fff; }
 .dbw-prod { font-size: 9px; font-weight: 700; padding: 0 4px; border-radius: 3px; border: 1px solid #e5484d; color: #e5484d; }
 .dbw-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: transparent; border: 1px solid var(--text-dim); }
 .dbw-dot.st-ready { background: #3fb950; border-color: #3fb950; }

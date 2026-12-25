@@ -50,7 +50,7 @@
                 <input v-model="connectionString" class="ctrl-input code-input" placeholder="mysql://kua_ro:password@db.example.lan:3306/shop?ssl-mode=VERIFY_IDENTITY" autocomplete="off" spellcheck="false" data-test="db-string" @input="applyString" />
               </label>
               <small v-if="stringError" class="text-red" data-test="db-string-error">{{ t(`databases.connect.stringError.${stringError}`) }}</small>
-              <small v-else class="text-dim">{{ t('databases.connect.stringHint') }}</small>
+              <small v-else class="text-dim">{{ t(isMongo ? 'databases.mongo.stringHint' : 'databases.connect.stringHint') }}</small>
             </template>
             <template v-else>
               <div v-if="isRedis" class="field-label">
@@ -60,12 +60,19 @@
                 </div>
                 <small class="text-dim">{{ t(`databases.redis.modeHint.${form.redisMode}`) }}</small>
               </div>
+              <div v-if="isMongo" class="field-label">
+                <span class="db-label">{{ t('databases.redis.mode') }}</span>
+                <div class="db-seg" data-test="db-mongo-modes">
+                  <button v-for="mode in ['standalone', 'replicaset', 'srv']" :key="mode" type="button" :class="['db-seg-btn', { active: form.mongoMode === mode }]" :data-test="`db-mongo-mode-${mode}`" @click="form.mongoMode = mode">{{ t(`databases.mongo.modes.${mode}`) }}</button>
+                </div>
+                <small class="text-dim">{{ t(`databases.mongo.modeHint.${form.mongoMode}`) }}</small>
+              </div>
               <div class="db-row">
                 <label class="field-label db-grow">
-                  <span class="db-label">{{ t(isSentinel ? 'databases.redis.firstSentinel' : isCluster ? 'databases.redis.firstNode' : 'databases.connect.host') }} <span class="db-required">*</span></span>
-                  <input v-model="form.host" class="ctrl-input" placeholder="127.0.0.1" :disabled="Boolean(form.socket)" data-test="db-host" />
+                  <span class="db-label">{{ t(isSentinel ? 'databases.redis.firstSentinel' : isCluster ? 'databases.redis.firstNode' : isSrv ? 'databases.mongo.srvName' : 'databases.connect.host') }} <span class="db-required">*</span></span>
+                  <input v-model="form.host" class="ctrl-input" :placeholder="isSrv ? 'cluster0.abcde.mongodb.net' : '127.0.0.1'" :disabled="Boolean(form.socket)" data-test="db-host" />
                 </label>
-                <div class="field-label db-port">
+                <div v-if="!isSrv" class="field-label db-port">
                   <span class="db-label">{{ t('databases.connect.port') }}</span>
                   <div class="db-stepper">
                     <button type="button" class="btn btn-sm" :aria-label="t('databases.connect.portDown')" :disabled="Boolean(form.socket)" @click="stepPort(-1)">−</button>
@@ -78,6 +85,16 @@
                 <span class="db-label">{{ t('databases.redis.moreNodes') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
                 <input v-model="form.redisNodes" class="ctrl-input code-input" placeholder="10.0.0.2:6379, 10.0.0.3:6379" data-test="db-redis-nodes" />
               </label>
+              <div v-if="isMongo && form.mongoMode === 'replicaset'" class="db-row">
+                <label class="field-label db-grow">
+                  <span class="db-label">{{ t('databases.mongo.moreHosts') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+                  <input v-model="form.mongoHosts" class="ctrl-input code-input" placeholder="10.0.0.2:27017, 10.0.0.3:27017" data-test="db-mongo-hosts" />
+                </label>
+                <label class="field-label db-grow">
+                  <span class="db-label">{{ t('databases.mongo.replicaSet') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+                  <input v-model="form.replicaSet" class="ctrl-input" placeholder="rs0" autocomplete="off" data-test="db-mongo-replica-set" />
+                </label>
+              </div>
               <template v-if="isSentinel">
                 <div class="db-row">
                   <label class="field-label db-grow">
@@ -102,7 +119,7 @@
               </template>
               <div class="db-row">
                 <label class="field-label db-grow">
-                  <span class="db-label">{{ t('databases.connect.user') }} <span v-if="!isRedis" class="db-required">*</span><small v-else class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+                  <span class="db-label">{{ t('databases.connect.user') }} <span v-if="!isRedis && !isMongo" class="db-required">*</span><small v-else class="text-dim">{{ t('databases.connect.optional') }}</small></span>
                   <input v-model="form.user" class="ctrl-input" placeholder="kua_ro" autocomplete="off" data-test="db-user" />
                 </label>
                 <label class="field-label db-grow">
@@ -110,7 +127,11 @@
                   <input v-model="form.password" class="ctrl-input" type="password" autocomplete="new-password" :placeholder="stored.MYSQL_PASSWORD ? t('databases.connect.keepPassword') : ''" data-test="db-password" />
                 </label>
               </div>
-              <div v-if="!isCluster" class="db-row">
+              <label v-if="isMongo" class="field-label">
+                <span class="db-label">{{ t('databases.mongo.authSource') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+                <input v-model="form.authSource" class="ctrl-input" placeholder="admin" autocomplete="off" data-test="db-mongo-auth-source" />
+              </label>
+              <div v-if="!isCluster && !isMongo" class="db-row">
                 <label class="field-label db-grow">
                   <span class="db-label">{{ t('databases.connect.database') }} <small class="text-dim">{{ isRedis ? t('databases.redis.dbHint') : t('databases.connect.optional') }}</small></span>
                   <input v-model="form.database" class="ctrl-input" :placeholder="isRedis ? '0' : 'shop'" :inputmode="isRedis ? 'numeric' : undefined" data-test="db-database" />
@@ -120,14 +141,14 @@
                   <input v-model="form.socket" class="ctrl-input code-input" :placeholder="form.engine === 'postgres' ? '/var/run/postgresql' : isRedis ? '/var/run/redis/redis.sock' : '/var/run/mysqld/mysqld.sock'" data-test="db-socket" />
                 </label>
               </div>
-              <small class="text-dim">{{ t(form.engine === 'postgres' ? 'databases.postgres.userHint' : isRedis ? 'databases.redis.userHint' : 'databases.connect.userHint') }}</small>
+              <small class="text-dim">{{ t(form.engine === 'postgres' ? 'databases.postgres.userHint' : isRedis ? 'databases.redis.userHint' : isMongo ? 'databases.mongo.userHint' : 'databases.connect.userHint') }}</small>
             </template>
             <div class="field-label">
               TLS
               <div class="db-seg" data-test="db-tls-modes">
                 <button v-for="mode in TLS_MODES" :key="mode" type="button" :class="['db-seg-btn', { active: form.tls === mode }]" :disabled="Boolean(form.socket)" :data-test="`db-tls-${mode}`" @click="form.tls = mode">{{ t(`mysql.tls.${mode}`) }}</button>
               </div>
-              <small class="text-dim">{{ form.socket ? t('databases.connect.socketPlain') : t(`mysql.tls.${form.tls}Hint`) }}</small>
+              <small class="text-dim">{{ form.socket ? t('databases.connect.socketPlain') : isMongo && form.tls === 'off' ? t('databases.mongo.tlsOffHint') : t(`mysql.tls.${form.tls}Hint`) }}</small>
             </div>
             <label v-if="form.tls !== 'off' && !form.socket" class="field-label">
               {{ t('databases.connect.ca') }} <small v-if="form.tls === 'verify'" class="text-dim">{{ t('databases.connect.optional') }}</small>
@@ -221,18 +242,20 @@
               <label class="field-label db-grow">
                 <span class="db-label">{{ t('mysql.policy.title') }}</span>
                 <select v-model="form.level" class="ctrl-select" data-test="db-level">
-                  <option v-for="level in ['0', '1', '2', '3']" :key="level" :value="level" :disabled="(levelLocked(level) && savedLevel !== level)">{{ level }} · {{ t(`mysql.policy.level.${level}`) }}{{ levelLocked(level) ? ' · Pro' : '' }}</option>
+                  <option v-for="level in ['0', '1', '2', '3']" :key="level" :value="level" :disabled="(levelLocked(level) && savedLevel !== level) || (isMongo && level > MONGO_MAX_LEVEL)">{{ level }} · {{ t(`mysql.policy.level.${level}`) }}{{ isMongo && level > MONGO_MAX_LEVEL ? ` · ${t('databases.connect.soonShort')}` : levelLocked(level) ? ' · Pro' : '' }}</option>
                 </select>
                 <small v-if="levelLocked(form.level)" class="text-dim" data-test="db-level-plan">{{ t('databases.plan.limited', { level: form.level }) }}</small>
               </label>
             </div>
             <small class="text-dim">{{ t('databases.connect.levelHint') }}</small>
+            <small v-if="isMongo" class="text-dim" data-test="db-mongo-levels">{{ t('databases.mongo.levelsHint') }}</small>
             <!-- Schemas and DDL are for SQL engines. Redis (#547) masks key and field names and takes a write user for level 3. -->
-            <label v-if="!isRedis" class="field-label">
+            <label v-if="!isRedis && !isMongo" class="field-label">
               <span class="db-label">{{ t('mysql.form.agentSchemas') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
               <input v-model="form.agentSchemas" class="ctrl-input" placeholder="shop, crm" data-test="db-agent-schemas" />
               <small class="text-dim">{{ t('mysql.form.agentSchemasHint') }}</small>
             </label>
+            <template v-if="!isMongo">
             <label class="field-label">
               <span class="db-label">{{ t(isRedis ? 'databases.redis.maskNames' : 'mysql.form.maskColumns') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
               <input v-model="form.maskColumns" class="ctrl-input" :placeholder="isRedis ? 'nickname, iban' : 'salary, diagnosis'" data-test="db-mask-columns" />
@@ -254,6 +277,7 @@
             <label v-if="form.engine !== 'postgres' && !isRedis" class="db-switch">
               <input type="checkbox" v-model="form.allowDdl" data-test="db-allow-ddl" /> {{ t('mysql.form.allowDdl') }}
             </label>
+            </template>
           </template>
 
           <!-- Test result -->
@@ -295,7 +319,7 @@
 <script setup>
 // The connect dialog of the Databases tab (#544, epic #552): name, group, server type and the
 // connection by fields or URL, tested before it is saved. MySQL and MariaDB today; the other
-// engines of the epic appear as coming soon. Raising what agents may do still needs the desktop
+// engines of the epic appear as coming soon. MongoDB (#548) at level 1. Raising what agents may do still needs the desktop
 // app (#539): the server answers DESKTOP_REQUIRED and the dialog shows it.
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { createIcons, icons } from 'lucide'
@@ -321,7 +345,7 @@ const ENGINES = [
   { id: 'mariadb', label: 'MariaDB', icon: 'database', ready: true, port: 3306 },
   { id: 'postgres', label: 'PostgreSQL', icon: 'database', ready: true, port: 5432 },
   { id: 'redis', label: 'Redis / Valkey', icon: 'layers', ready: true, port: 6379 },
-  { id: 'mongodb', label: 'MongoDB', icon: 'leaf', ready: false, issue: 548 },
+  { id: 'mongo', label: 'MongoDB', icon: 'leaf', ready: true, port: 27017 },
   { id: 'sqlite', label: 'SQLite', icon: 'file', ready: false, issue: 549 },
   { id: 'dynamodb', label: 'DynamoDB', icon: 'table', ready: false, issue: 550 },
   { id: 'firestore', label: 'Firestore', icon: 'flame', ready: false, issue: 550 },
@@ -352,6 +376,8 @@ const blank = () => ({
   proxyHost: '', proxyPort: '', proxyUser: '', proxyPassword: '',
   // Redis behind Sentinel (#547): the host and port are the first sentinel's.
   redisMode: 'standalone', redisMaster: '', redisSentinels: '', sentinelUser: '', sentinelPassword: '', redisNodes: '',
+  // MongoDB (#548): one server, a replica set with more hosts, or a mongodb+srv name.
+  mongoMode: 'standalone', mongoHosts: '', replicaSet: '', authSource: '',
 })
 const form = reactive(blank())
 const NO_SECRETS = () => ({ MYSQL_PASSWORD: false, MYSQL_WRITE_PASSWORD: false, DB_SSH_PASSWORD: false, DB_SSH_PRIVATE_KEY: false, DB_SSH_PASSPHRASE: false, DB_PROXY_PASSWORD: false, DB_REDIS_SENTINEL_PASSWORD: false })
@@ -373,8 +399,12 @@ const groups = computed(() => [...new Set(envStore.profiles.map(profile => profi
 const isRedis = computed(() => form.engine === 'redis')
 const isSentinel = computed(() => isRedis.value && form.redisMode === 'sentinel')
 const isCluster = computed(() => isRedis.value && form.redisMode === 'cluster')
-// A Redis server may have no user: the default one (#547).
-const canTest = computed(() => Boolean((form.host.trim() || form.socket.trim()) && (form.user.trim() || isRedis.value) && (!isSentinel.value || form.redisMaster.trim()) && !stringError.value))
+const isMongo = computed(() => form.engine === 'mongo')
+const isSrv = computed(() => isMongo.value && form.mongoMode === 'srv')
+// MongoDB connections take agents to level 1 for now (#548): reading documents and changes come later.
+const MONGO_MAX_LEVEL = '1'
+// A Redis server may have no user: the default one (#547); a MongoDB server may run without authentication (#548).
+const canTest = computed(() => Boolean((form.host.trim() || form.socket.trim()) && (form.user.trim() || isRedis.value || isMongo.value) && (!isSentinel.value || form.redisMaster.trim()) && !stringError.value))
 const canSave = computed(() => Boolean(form.name.trim() && canTest.value))
 
 function chooseEngine(id) {
@@ -392,6 +422,7 @@ function applyString() {
       engine: fields.engine, host: fields.host, port: fields.port, user: fields.user, database: fields.database, socket: fields.socket,
       ...(fields.password ? { password: fields.password } : {}),
       ...(fields.tls ? { tls: fields.tls } : {}),
+      ...(fields.engine === 'mongo' ? { mongoMode: fields.mongoMode, mongoHosts: fields.mongoHosts, replicaSet: fields.replicaSet, authSource: fields.authSource } : {}),
     })
   } catch (error) {
     stringError.value = ['empty', 'scheme', 'host'].includes(error.message) ? error.message : 'invalid'
@@ -428,6 +459,15 @@ function keysOf() {
       DB_REDIS_NODES: isCluster.value ? form.redisNodes.trim() : '',
       // Redis Cluster has database 0 only.
       ...(isCluster.value ? { MYSQL_DATABASE: '' } : {}),
+    } : {}),
+    ...(isMongo.value ? {
+      DB_MONGO_SRV: isSrv.value ? 'true' : '',
+      DB_MONGO_HOSTS: form.mongoMode === 'replicaset' ? form.mongoHosts.trim() : '',
+      DB_MONGO_REPLICA_SET: form.mongoMode === 'replicaset' ? form.replicaSet.trim() : '',
+      DB_MONGO_AUTH_SOURCE: form.authSource.trim(),
+      // A MongoDB connection reads every database it may; an SRV name has no port.
+      MYSQL_DATABASE: '', MYSQL_SOCKET: '',
+      ...(isSrv.value ? { MYSQL_PORT: '' } : {}),
     } : {}),
   }
   if (isSentinel.value && form.sentinelPassword) keys.DB_REDIS_SENTINEL_PASSWORD = form.sentinelPassword
@@ -522,6 +562,8 @@ async function load() {
       redisMode: ['sentinel', 'cluster'].includes(String(settings.DB_REDIS_MODE || '').toLowerCase()) ? String(settings.DB_REDIS_MODE).toLowerCase() : 'standalone',
       redisNodes: settings.DB_REDIS_NODES || '',
       redisMaster: settings.DB_REDIS_MASTER || '', redisSentinels: settings.DB_REDIS_SENTINELS || '', sentinelUser: settings.DB_REDIS_SENTINEL_USER || '',
+      mongoMode: ['1', 'true', 'yes', 'on'].includes(String(settings.DB_MONGO_SRV || '').toLowerCase()) ? 'srv' : settings.DB_MONGO_HOSTS || settings.DB_MONGO_REPLICA_SET ? 'replicaset' : 'standalone',
+      mongoHosts: settings.DB_MONGO_HOSTS || '', replicaSet: settings.DB_MONGO_REPLICA_SET || '', authSource: settings.DB_MONGO_AUTH_SOURCE || '',
     })
     savedLevel.value = form.level
     // What the form shows for a key that was never stored counts as unchanged.

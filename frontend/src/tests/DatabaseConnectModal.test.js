@@ -34,7 +34,7 @@ describe('DatabaseConnectModal (#544)', () => {
     const wrapper = mountModal()
     await flushPromises()
     // Engines not built yet are visible but cannot be chosen.
-    expect(wrapper.get('[data-test="db-engine-mongodb"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-test="db-engine-sqlite"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-test="db-engine-mariadb"]').attributes('disabled')).toBeUndefined()
 
     await wrapper.get('[data-test="db-name"]').setValue('Shop')
@@ -210,6 +210,55 @@ describe('DatabaseConnectModal (#544)', () => {
     // The 3 typed before the switch does not go: a blank key is left out on create.
     expect(keys.MYSQL_DATABASE || '').toBe('')
     expect(keys.DB_REDIS_MASTER || '').toBe('')
+  })
+
+  it('MongoDB (#548): one server, a replica set or mongodb+srv, no user needed, agents up to level 1', async () => {
+    const calls = respond(call => (call.url === '/api/cloud/mysql/test' ? [200, { ok: true, version: '8.0.4', engine: 'mongo', latencyMs: 3, grants: ['clusterMonitor@admin'], writer: null }] : [200, {}]))
+    const wrapper = mountModal()
+    await flushPromises()
+    await wrapper.get('[data-test="db-name"]').setValue('Orders')
+    await wrapper.get('[data-test="db-engine-mongo"]').trigger('click')
+    expect(wrapper.get('[data-test="db-port"]').attributes('placeholder')).toBe('27017')
+    expect(wrapper.find('[data-test="db-database"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="db-socket"]').exists()).toBe(false)
+    await wrapper.get('[data-test="db-host"]').setValue('db1.lan')
+    // No user: a server without authentication can be tested.
+    expect(wrapper.get('[data-test="db-test"]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('[data-test="db-mongo-mode-replicaset"]').trigger('click')
+    await wrapper.get('[data-test="db-mongo-hosts"]').setValue('db2.lan:27017')
+    await wrapper.get('[data-test="db-mongo-replica-set"]').setValue('rs0')
+    await wrapper.get('[data-test="db-mongo-auth-source"]').setValue('admin')
+    await wrapper.get('[data-test="db-tab-agents"]').trigger('click')
+    expect(wrapper.find('[data-test="db-agent-schemas"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="db-write-user"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="db-mongo-levels"]').exists()).toBe(true)
+    const options = wrapper.findAll('[data-test="db-level"] option')
+    expect(options.map(option => option.attributes('disabled') !== undefined)).toEqual([false, false, true, true])
+    await wrapper.get('[data-test="db-test"]').trigger('click')
+    await flushPromises()
+    expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys).toMatchObject({ DB_ENGINE: 'mongo', MYSQL_HOST: 'db1.lan', DB_MONGO_HOSTS: 'db2.lan:27017', DB_MONGO_REPLICA_SET: 'rs0', DB_MONGO_AUTH_SOURCE: 'admin' })
+
+    await wrapper.get('[data-test="db-tab-main"]').trigger('click')
+    await wrapper.get('[data-test="db-mongo-mode-srv"]').trigger('click')
+    expect(wrapper.find('[data-test="db-port"]').exists()).toBe(false)
+    await wrapper.get('[data-test="db-host"]').setValue('cluster0.abc.mongodb.net')
+    await wrapper.get('[data-test="db-test"]').trigger('click')
+    await flushPromises()
+    const srv = calls.filter(call => call.url === '/api/cloud/mysql/test').pop().body.keys
+    expect(srv).toMatchObject({ DB_ENGINE: 'mongo', DB_MONGO_SRV: 'true', MYSQL_HOST: 'cluster0.abc.mongodb.net' })
+    expect(srv.DB_MONGO_HOSTS).toBeUndefined()
+    expect(srv.MYSQL_PORT).toBeUndefined()
+  })
+
+  it('MongoDB (#548): a mongodb:// string with several hosts fills the replica set fields', async () => {
+    respond(() => [200, {}])
+    const wrapper = mountModal()
+    await flushPromises()
+    await wrapper.get('[data-test="db-use-string"]').setValue(true)
+    await wrapper.get('[data-test="db-string"]').setValue('mongodb://kua:secret@db1:27017,db2:27018/shop?replicaSet=rs0&authSource=admin')
+    await wrapper.get('[data-test="db-use-string"]').setValue(false)
+    const form = wrapper.vm.form
+    expect(form).toMatchObject({ engine: 'mongo', host: 'db1', port: '27017', user: 'kua', password: 'secret', mongoMode: 'replicaset', mongoHosts: 'db2:27018', replicaSet: 'rs0', authSource: 'admin', tls: 'off' })
   })
 
   it('plans (#558): on Free, levels 2 and 3 show as Pro and a saved level 3 is kept with a note', async () => {

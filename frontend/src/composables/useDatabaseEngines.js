@@ -1,6 +1,6 @@
 /**
  * The engine of each database connection (mysql, postgres, redis), from the local API's list of
- * connections (no database call). The Databases sidebar, the view of a connection and the
+ * connections (no database call). MongoDB (#548) has databases and collections. The Databases sidebar, the view of a connection and the
  * workspace tree pick what to show by it: a Redis connection has keys, not schemas (#547).
  */
 import { reactive } from 'vue'
@@ -30,6 +30,8 @@ export function refreshDatabaseEngines() {
 export const databaseEngineOf = id => engines[id] || ''
 
 export const isRedisEngine = engine => engine === 'redis' || engine === 'valkey'
+// MongoDB, Atlas and DocumentDB (#548): databases and collections, no SQL.
+export const isMongoEngine = engine => engine === 'mongo'
 
 export function useDatabaseEngines() {
   return { engines, refresh: refreshDatabaseEngines, engineOf: databaseEngineOf }

@@ -31,7 +31,8 @@ describe('connection strings (#544)', () => {
   it('refuses what is not a MySQL URL', () => {
     expect(() => parseConnectionString('')).toThrow('empty')
     expect(() => parseConnectionString('db.example.lan:3306')).toThrow()
-    expect(() => parseConnectionString('mongodb://u@h/db')).toThrow('scheme')
+    // MongoDB (#548) has its own scheme now; an engine KUA does not know is refused.
+    expect(() => parseConnectionString('sqlserver://u@h/db')).toThrow('scheme')
   })
 
   it('builds the URL back, without the password unless asked', () => {

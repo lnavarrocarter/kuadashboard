@@ -1,5 +1,6 @@
 // Connection strings of the connect dialog (#544): a URL splits into the dialog's fields and the
-// fields make a URL again. MySQL, MariaDB and PostgreSQL (#546); each engine of epic #552 adds its scheme.
+// fields make a URL again. MySQL, MariaDB and PostgreSQL (#546), Redis (#547) and MongoDB (#548);
+// each engine of epic #552 adds its scheme.
 
 const SCHEMES = { 'mysql:': 'mysql', 'mysqlx:': 'mysql', 'mariadb:': 'mariadb', 'postgres:': 'postgres', 'postgresql:': 'postgres', 'redis:': 'redis', 'rediss:': 'redis' }
 
@@ -26,6 +27,7 @@ const LIBPQ_SSL_MODE = { off: 'disable', 'verify-ca': 'verify-ca', verify: 'veri
 export function parseConnectionString(text) {
   const raw = String(text || '').trim()
   if (!raw) throw new Error('empty')
+  if (/^mongodb(\+srv)?:/i.test(raw)) return parseMongo(raw)
   let url
   // libpq allows a user with no host (postgresql://app@/shop?host=/run/postgresql); URL does not.
   const noHost = /^postgres(ql)?:\/\/[^/@?#]+@\//i.test(raw)
@@ -50,8 +52,71 @@ export function parseConnectionString(text) {
   return fields
 }
 
+/**
+ * MongoDB (#548): several hosts (mongodb://a:27017,b:27017/app?replicaSet=rs0), or one SRV name
+ * (mongodb+srv://cluster0.example.net). WHATWG URL does not take a comma-separated host list,
+ * so the parts are cut by hand. Adds mongoMode (standalone, replicaset or srv), mongoHosts (the
+ * hosts after the first), replicaSet and authSource to the fields.
+ */
+function parseMongo(raw) {
+  const match = /^(mongodb(?:\+srv)?):\/\/(?:([^@/?#]*)@)?([^/?#]*)(?:\/([^?#]*))?(?:\?([^#]*))?$/i.exec(raw)
+  if (!match) throw new Error('invalid')
+  const [, scheme, auth = '', hostList, path = '', query = ''] = match
+  const srv = scheme.toLowerCase() === 'mongodb+srv'
+  const decode = value => { try { return decodeURIComponent(value) } catch { throw new Error('invalid') } }
+  const [user = '', ...passwordParts] = auth ? auth.split(':') : []
+  const hosts = hostList.split(',').map(item => item.trim()).filter(Boolean).map(item => {
+    const hostMatch = /^\[([^\]]+)\](?::(\d{1,5}))?$|^([^:[\]]+)(?::(\d{1,5}))?$/.exec(item)
+    if (!hostMatch) throw new Error('invalid')
+    return { host: hostMatch[1] || hostMatch[3], port: hostMatch[2] || hostMatch[4] || '' }
+  })
+  if (!hosts.length) throw new Error('host')
+  if (srv && (hosts.length > 1 || hosts[0].port)) throw new Error('invalid')
+  const params = new URLSearchParams(query)
+  const flag = name => { const value = params.get(name); return value === null ? null : !['0', 'false', 'off'].includes(value.toLowerCase()) }
+  const tlsOn = flag('tls') ?? flag('ssl')
+  const database = decode(path.split('/')[0] || '')
+  const replicaSet = params.get('replicaSet') || ''
+  const insecure = flag('tlsAllowInvalidHostnames') || flag('tlsInsecure')
+  return {
+    engine: 'mongo',
+    host: hosts[0].host,
+    port: hosts[0].port,
+    user: decode(user),
+    password: decode(passwordParts.join(':')),
+    database,
+    socket: '',
+    // mongodb+srv turns TLS on unless the string turns it off; mongodb:// is plain unless it asks for TLS.
+    tls: (tlsOn ?? srv) ? (insecure ? 'verify-ca' : 'verify') : 'off',
+    mongoMode: srv ? 'srv' : hosts.length > 1 || replicaSet ? 'replicaset' : 'standalone',
+    mongoHosts: hosts.slice(1).map(item => `${item.host.includes(':') ? `[${item.host}]` : item.host}${item.port ? `:${item.port}` : ''}`).join(', '),
+    replicaSet,
+    // Without authSource the user authenticates against the database of the path.
+    authSource: params.get('authSource') || database || '',
+  }
+}
+
+function buildMongo({ host = '', port = '', user = '', password = '', database = '', tls = '', mongoMode = 'standalone', mongoHosts = '', replicaSet = '', authSource = '' }, withPassword) {
+  const srv = mongoMode === 'srv'
+  const auth = user ? `${encodeURIComponent(user)}${withPassword && password ? `:${encodeURIComponent(password)}` : ''}@` : ''
+  const first = `${host.includes(':') ? `[${host}]` : host}${port && !srv ? `:${port}` : ''}`
+  const rest = mongoMode === 'replicaset' ? String(mongoHosts).split(',').map(item => item.trim()).filter(Boolean) : []
+  const params = new URLSearchParams()
+  if (mongoMode === 'replicaset' && replicaSet) params.set('replicaSet', replicaSet)
+  if (authSource && authSource !== database) params.set('authSource', authSource)
+  if (srv ? tls === 'off' : tls && tls !== 'off') params.set('tls', tls === 'off' ? 'false' : 'true')
+  if (tls === 'verify-ca') params.set('tlsAllowInvalidHostnames', 'true')
+  const query = params.toString()
+  return `${srv ? 'mongodb+srv' : 'mongodb'}://${auth}${[first, ...rest].join(',')}/${database ? encodeURIComponent(database) : ''}${query ? `?${query}` : ''}`
+}
+
 /** A URL from the dialog's fields; the password only when withPassword is true. */
-export function buildConnectionString({ engine = 'mysql', host = '', port = '', user = '', password = '', database = '', socket = '', tls = '' } = {}, { withPassword = false } = {}) {
+export function buildConnectionString(fields = {}, options = {}) {
+  if (fields.engine === 'mongo') return buildMongo(fields, Boolean(options.withPassword))
+  return buildSqlOrRedis(fields, options)
+}
+
+function buildSqlOrRedis({ engine = 'mysql', host = '', port = '', user = '', password = '', database = '', socket = '', tls = '' } = {}, { withPassword = false } = {}) {
   const scheme = engine === 'mariadb' ? 'mariadb' : engine === 'postgres' ? 'postgresql' : engine === 'redis' ? (tls && tls !== 'off' ? 'rediss' : 'redis') : 'mysql'
   const auth = user ? `${encodeURIComponent(user)}${withPassword && password ? `:${encodeURIComponent(password)}` : ''}@` : ''
   const hostPart = host.includes(':') ? `[${host}]` : host
