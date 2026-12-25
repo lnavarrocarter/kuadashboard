@@ -32,6 +32,8 @@ export const databaseEngineOf = id => engines[id] || ''
 export const isRedisEngine = engine => engine === 'redis' || engine === 'valkey'
 // MongoDB, Atlas and DocumentDB (#548): databases and collections, no SQL.
 export const isMongoEngine = engine => engine === 'mongo'
+// SQLite files (#549): SQL, one schema, read-only for now.
+export const isSqliteEngine = engine => engine === 'sqlite'
 
 export function useDatabaseEngines() {
   return { engines, refresh: refreshDatabaseEngines, engineOf: databaseEngineOf }

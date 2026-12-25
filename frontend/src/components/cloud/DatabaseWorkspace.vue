@@ -180,8 +180,8 @@ const envStore = useEnvStore()
 
 const STORAGE_KEY = 'kua.dbWorkspace'
 const SYSTEM = new Set(['information_schema', 'performance_schema', 'mysql', 'sys', 'pg_catalog'])
-const ENGINE_SHORT = { mysql: 'MY', mariadb: 'MA', postgres: 'PG', redis: 'RD', valkey: 'VK', mongo: 'MG' }
-const ENGINE_LABELS = { mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', redis: 'Redis', valkey: 'Valkey', mongo: 'MongoDB' }
+const ENGINE_SHORT = { mysql: 'MY', mariadb: 'MA', postgres: 'PG', redis: 'RD', valkey: 'VK', mongo: 'MG', sqlite: 'SL' }
+const ENGINE_LABELS = { mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', redis: 'Redis', valkey: 'Valkey', mongo: 'MongoDB', sqlite: 'SQLite' }
 const KIND_ICONS = { data: 'table', structure: 'columns-3', sql: 'file-code', diagram: 'network', health: 'activity' }
 const KINDS = new Set(Object.keys(KIND_ICONS))
 
@@ -370,7 +370,7 @@ function openMenu(event, items) {
   menu.value = { x, y, items }
 }
 const copy = text => navigator.clipboard?.writeText(text).catch(() => {})
-const quote = (id, name) => (engineOf(id) === 'postgres' ? `"${name.replace(/"/g, '""')}"` : `\`${name.replace(/`/g, '``')}\``)
+const quote = (id, name) => (['postgres', 'sqlite'].includes(engineOf(id)) ? `"${name.replace(/"/g, '""')}"` : `\`${name.replace(/`/g, '``')}\``)
 function tableMenu(event, id, schema, table) {
   openMenu(event, [
     { id: 'data', icon: 'table', label: t('databases.workspace.openData'), run: () => openTab({ kind: 'data', profileId: id, schema, table }) },
@@ -508,6 +508,7 @@ watch([tree, tabs, activeId, menu, () => finder.open, finderItems, closing, () =
 .dbw-engine.eng-redis { background: #d82c20; color: #fff; }
 .dbw-engine.eng-valkey { background: #6983ff; color: #fff; }
 .dbw-engine.eng-mongo { background: #00684a; color: #fff; }
+.dbw-engine.eng-sqlite { background: #0f80cc; color: #fff; }
 .dbw-prod { font-size: 9px; font-weight: 700; padding: 0 4px; border-radius: 3px; border: 1px solid #e5484d; color: #e5484d; }
 .dbw-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: transparent; border: 1px solid var(--text-dim); }
 .dbw-dot.st-ready { background: #3fb950; border-color: #3fb950; }

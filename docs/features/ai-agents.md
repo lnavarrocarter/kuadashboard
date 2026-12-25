@@ -149,6 +149,15 @@ KUA refuses writes, `$out`, `$merge`, `$lookup`, JavaScript (`$where`, `$functio
 ```js
 db.getSiblingDB('admin').createUser({ user: 'kua_ro', pwd: '…', roles: ['clusterMonitor', 'readAnyDatabase'] })
 ```
+
+**SQLite files at level 1.** A SQLite connection (engine `sqlite`) is a database file on this computer, chosen with the desktop app's file picker or typed as an absolute path; it has no server, user, TLS or tunnel. KUA opens it read-only in a separate process: nothing changes the file, its journal or its WAL, a file another program is writing is read as of its last commit, and a statement that runs past the time limit ends with that process. KUA checks the file is SQLite by its header and never opens its own databases (`KUA_DATA_DIR` or `~/.kuadashboard`). Agents get level 1 for now; reading rows (level 2) and approved changes (level 3) come in later steps of #549. At level 1 agents see:
+
+- **Structure** (`describe_database` with schema `main`): tables and views, columns with their keys, indexes (partial ones with their condition) and foreign keys. Row counts come from `ANALYZE` statistics when the file has them; KUA never counts rows.
+- **Health:** the file's size, pages, free pages, journal mode, WAL size, auto vacuum and encoding.
+- **Advisor:** foreign keys with no index on the child's columns, redundant indexes, tables without a primary key, free pages over a quarter of the file, a WAL larger than the file, and missing `ANALYZE` statistics.
+
+In the desktop app the person also browses rows in the data viewer and runs `SELECT`, `WITH`, `VALUES` and `EXPLAIN` in the SQL editor; KUA checks each statement reads rows and changes nothing before running it.
+
 - `describe_database` without `schema` gives the server, memory, clients and keyspace. With `schema` `db0`, `db1`… it gives a first page of key names, grouped by prefix.
 - `database_health` gives the slow log by command name and duration, never its arguments, plus a summary of clients (never their addresses) and latency events.
 - `list_redis_keys` walks the keyspace with `SCAN` and stops at its count, and its cursor continues from there. `KEYS` is never used.

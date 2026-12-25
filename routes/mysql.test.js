@@ -525,6 +525,56 @@ test('Redis connections (#547): metrics, key names and the advisor at level 1; S
   } finally { await subject.close(); }
 });
 
+test('SQLite files (#549): a path on this computer, level 1 reads of the real file, viewer and SQL editor read-only', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const Database = require('better-sqlite3');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kua-sqlite-route-'));
+  const file = path.join(dir, 'app.db');
+  const db = new Database(file);
+  db.exec("CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT); INSERT INTO users (email) VALUES ('ana@example.com');");
+  db.close();
+  const base = { DB_ENGINE: 'sqlite', DB_SQLITE_PATH: file, MYSQL_AI_LEVEL: '2' };
+  const resolve = keys => resolveMysqlProfile('s', { getRawKeys: async () => keys });
+  const profile = await resolve(base);
+  assert.deepEqual([profile.engine, profile.file, profile.policy.level, profile.user, profile.transport, profile.writer], ['sqlite', file, 1, null, null, null]);
+  await assert.rejects(resolve({ DB_ENGINE: 'sqlite' }), { kind: 'invalid_profile' });
+  await assert.rejects(resolve({ ...base, DB_TRANSPORT: 'ssh' }), { kind: 'invalid_profile' });
+  assert.deepEqual(await listWorkloadTargets({ listProfiles: async () => [{ id: 's', provider: 'mysql' }], getRawKeys: async () => ({ ...base, MYSQL_WORKLOAD: 'true' }) }), []);
+
+  const TOKEN = 'route-test-desktop-token-0123456789abcdef';
+  require('../lib/desktopGate').desktopGate.setToken(TOKEN);
+  const subject = await serve({ resolveProfile: id => resolve(id === 'off' ? { ...base, MYSQL_AI_LEVEL: '0' } : base) });
+  try {
+    const agent = { 'X-Profile-Id': 's', 'X-KUA-Actor': 'mcp' };
+    const tested = await subject.request('/test', {}, { keys: base });
+    assert.equal(tested.body.ok, true, JSON.stringify(tested.body));
+    assert.deepEqual([tested.body.engine, tested.body.grants], ['sqlite', ['read-only app.db']]);
+    const overview = await subject.request('/overview', agent);
+    assert.deepEqual([overview.status, overview.body.server.engine, overview.body.policy.level], [200, 'sqlite', 1]);
+    assert.deepEqual(overview.body.tables.items.map(table => table.name), ['users']);
+    assert.equal((await subject.request('/schemas/main', agent)).body.columns.items.length, 2);
+    assert.equal((await subject.request('/health', agent)).body.status.journalMode, 'delete');
+    const advisor = await subject.request('/advisor', agent);
+    assert.equal(advisor.status, 200);
+    assert.ok(advisor.body.passed.includes('sqlite_no_primary_key'));
+    assert.equal((await subject.request('/overview', { 'X-Profile-Id': 'off', 'X-KUA-Actor': 'mcp' })).status, 403);
+    assert.ok([400, 403].includes((await subject.request('/query', agent, { sql: 'SELECT 1' })).status));
+    // The person, in the desktop app: rows and SQL that reads; changes wait for a later step.
+    const desktop = { 'X-Profile-Id': 's', 'X-KUA-Desktop-Token': TOKEN };
+    const rows = await subject.request('/data/rows', desktop, { schema: 'main', table: 'users' });
+    assert.deepEqual([rows.status, rows.body.rows, rows.body.editable], [200, [[1, 'ana@example.com']], false]);
+    const read = await subject.request('/data/query', desktop, { sql: 'SELECT count(*) AS n FROM users' });
+    assert.deepEqual(read.body.rows, [[1]]);
+    assert.equal((await subject.request('/data/query', desktop, { sql: 'DELETE FROM users' })).body.code, 'invalid_query');
+    assert.equal((await subject.request('/data/sql/preview', desktop, { sql: "UPDATE users SET email = 'x' WHERE id = 1" })).body.code, 'unsupported_engine');
+    assert.equal((await subject.request('/data/edits/preview', desktop, { schema: 'main', table: 'users', edits: [] })).body.code, 'unsupported_engine');
+  } finally { await subject.close(); }
+  // Nothing KUA did wrote to the file.
+  assert.deepEqual(new Database(file, { readonly: true }).prepare('SELECT email FROM users').pluck().all(), ['ana@example.com']);
+});
+
 test('MongoDB connections (#548): level 1 reads go to lib/mongo, levels above 1 wait for later steps, SQL refused', async () => {
   const resolve = keys => resolveMysqlProfile('m', { getRawKeys: async () => keys });
   const base = { DB_ENGINE: 'mongo', MYSQL_HOST: 'db1.lan', MYSQL_USER: 'kua', MYSQL_PASSWORD: 'pw', MYSQL_AI_LEVEL: '3', DB_MONGO_HOSTS: 'db2.lan, db1.lan:27017', DB_MONGO_REPLICA_SET: 'rs0', DB_MONGO_AUTH_SOURCE: 'admin' };

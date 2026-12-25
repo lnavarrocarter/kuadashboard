@@ -614,7 +614,7 @@ import { useI18n } from './composables/useI18n'
 import { applicationContextFromView, useArchitectureContext } from './composables/useArchitectureContext'
 import { useAdvisorAlerts } from './composables/useAdvisorAlerts'
 import { useMysqlChanges } from './composables/useMysqlChanges'
-import { databaseEngineOf, isMongoEngine, isRedisEngine, refreshDatabaseEngines } from './composables/useDatabaseEngines'
+import { databaseEngineOf, isMongoEngine, isRedisEngine, isSqliteEngine, refreshDatabaseEngines } from './composables/useDatabaseEngines'
 import { usePlan } from './composables/usePlan'
 import { parseScope } from './lib/advisorAlerts'
 
@@ -1100,9 +1100,11 @@ const MONGO_SIDEBAR = [
   { id: 'health', labelKey: 'mysql.section.health' },
   { id: 'advisor', labelKey: 'mysql.section.advisor' },
 ]
+// SQLite files (#549): the SQL sections, read-only for now (no requests to change rows).
+const SQLITE_SIDEBAR = MYSQL_SIDEBAR.filter(item => item.id !== 'changes')
 const databaseSidebar = computed(() => {
   const engine = mysqlProfileId.value ? databaseEngineOf(mysqlProfileId.value) : ''
-  return isRedisEngine(engine) ? REDIS_SIDEBAR : isMongoEngine(engine) ? MONGO_SIDEBAR : MYSQL_SIDEBAR
+  return isRedisEngine(engine) ? REDIS_SIDEBAR : isMongoEngine(engine) ? MONGO_SIDEBAR : isSqliteEngine(engine) ? SQLITE_SIDEBAR : MYSQL_SIDEBAR
 })
 // A section the other engine lacks falls back to the overview.
 watch(databaseSidebar, items => { if (!items.some(item => item.id === mysqlTab.value)) mysqlTab.value = 'overview' })

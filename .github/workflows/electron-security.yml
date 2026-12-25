@@ -6,6 +6,7 @@ on:
       - package.json
       - package-lock.json
       - electron/**
+      - lib/sqlite/client.js
       - scripts/run-packaged-smoke.js
       - .github/workflows/electron-security.yml
 permissions:

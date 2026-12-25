@@ -60,12 +60,16 @@ const { evaluateRedisAdvisor, readRedisAdvisorFacts } = require('../lib/redis/ad
 const { createMongoClient } = require('../lib/mongo/client');
 const mongoReads = require('../lib/mongo/reads');
 const { evaluateMongoAdvisor, readMongoAdvisorFacts } = require('../lib/mongo/advisor');
+const { createSqliteClient } = require('../lib/sqlite/client');
+const sqliteReads = require('../lib/sqlite/structure');
+const { evaluateSqliteAdvisor, readSqliteAdvisorFacts } = require('../lib/sqlite/advisor');
 
 // The engine of a connection (#546): MySQL and MariaDB share one client; PostgreSQL has its own.
-// Redis and Valkey (#547) share one client; MongoDB, Atlas and DocumentDB (#548) another.
-const ENGINES = new Set(['postgres', 'redis', 'mongo']);
+// Redis and Valkey (#547) share one client; MongoDB, Atlas and DocumentDB (#548) another; SQLite
+// files on this computer (#549) a third.
+const ENGINES = new Set(['postgres', 'redis', 'mongo', 'sqlite']);
 const engineOf = keys => (ENGINES.has(String(keys.DB_ENGINE || '').toLowerCase()) ? String(keys.DB_ENGINE).toLowerCase() : 'mysql');
-const CLIENTS = { postgres: createPostgresClient, redis: createRedisClient, mongo: createMongoClient };
+const CLIENTS = { postgres: createPostgresClient, redis: createRedisClient, mongo: createMongoClient, sqlite: createSqliteClient };
 const createDatabaseClient = (profile, options) => (CLIENTS[profile.engine] || createMysqlClient)(profile, options);
 const NOT_SQL = { redis: 'Redis', mongo: 'MongoDB' };
 const isSqlEngine = profile => !NOT_SQL[profile.engine];
@@ -73,8 +77,12 @@ const isSqlEngine = profile => !NOT_SQL[profile.engine];
 function requireSqlEngine(profile, what) {
   if (!isSqlEngine(profile)) throw Object.assign(new Error(`${what} is not available for ${NOT_SQL[profile.engine]} connections yet`), { kind: 'unsupported_engine' });
 }
-// MongoDB reads at level 1 only for now (#548): values and changes arrive in later steps.
-const MAX_LEVEL = { mongo: 1 };
+// MongoDB (#548) and SQLite (#549) read at level 1 only for now: values and changes arrive in later steps.
+const MAX_LEVEL = { mongo: 1, sqlite: 1 };
+/** Changes to rows: SQLite files are read-only in KUA for now (#549). */
+function requireWritableEngine(profile) {
+  if (profile.engine === 'sqlite') throw Object.assign(new Error('KUA opens SQLite files read-only for now; changes come in a later step'), { kind: 'unsupported_engine' });
+}
 /** The agent policy of a connection, held to what its engine offers today. */
 function policyOf(keys) {
   const policy = connectionPolicy(keys);
@@ -158,9 +166,38 @@ function mongoFromKeys(keys) {
   return { srv, hosts, replicaSet: replicaSet || null, authSource: authSource || null };
 }
 
+/**
+ * SQLite (#549): DB_SQLITE_PATH is the file, on this computer; there is no server, user or tunnel.
+ * The file itself is checked when a session opens it (lib/sqlite/client.js).
+ */
+function sqliteFromKeys(keys) {
+  const file = String(keys.DB_SQLITE_PATH || '').trim();
+  if (!file) throw Object.assign(new Error('The profile needs DB_SQLITE_PATH, the SQLite file'), { kind: 'invalid_profile' });
+  if (keys.DB_TRANSPORT && keys.DB_TRANSPORT !== 'direct') throw Object.assign(new Error('A SQLite file is opened on this computer: it takes no SSH tunnel or proxy'), { kind: 'invalid_profile' });
+  return {
+    engine: 'sqlite',
+    file,
+    host: null,
+    socket: null,
+    transport: null,
+    database: 'main',
+    user: null,
+    password: '',
+    tls: 'off',
+    ca: null,
+    policy: policyOf(keys),
+    agentSchemas: [],
+    maskColumns: maskFragments(keys.MYSQL_MASK_COLUMNS),
+    writer: null,
+    allowDdl: false,
+    workload: false,
+  };
+}
+
 /** A connection from its keys, stored or typed in the connect dialog and not yet saved (#544). */
 function profileFromKeys(keys) {
   const engine = engineOf(keys);
+  if (engine === 'sqlite') return sqliteFromKeys(keys);
   // A Redis server may have no user: the default user, with or without a password (#547). A
   // MongoDB server may run without authentication (#548).
   if ((!keys.MYSQL_HOST && !keys.MYSQL_SOCKET) || (!keys.MYSQL_USER && !['redis', 'mongo'].includes(engine))) {
@@ -206,7 +243,7 @@ async function listWorkloadTargets(store = getStore()) {
     const keys = (await store.getRawKeys(profile.id)) || {};
     // Each engine samples its own counters (lib/postgres/workload.js for PostgreSQL, #546).
     // Redis records no workload yet (#547).
-    if (!NOT_SQL[engineOf(keys)] && ['1', 'true', 'yes', 'on'].includes(String(keys.MYSQL_WORKLOAD || '').toLowerCase()) && (keys.MYSQL_HOST || keys.MYSQL_SOCKET) && keys.MYSQL_USER) targets.push(profile.id);
+    if (!NOT_SQL[engineOf(keys)] && engineOf(keys) !== 'sqlite' && ['1', 'true', 'yes', 'on'].includes(String(keys.MYSQL_WORKLOAD || '').toLowerCase()) && (keys.MYSQL_HOST || keys.MYSQL_SOCKET) && keys.MYSQL_USER) targets.push(profile.id);
   }
   return targets;
 }
@@ -232,7 +269,7 @@ const DIALOG_KEYS = ['DB_ENGINE', 'MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYS
   'MYSQL_AI_LEVEL', 'MYSQL_AGENT_SCHEMAS', 'MYSQL_MASK_COLUMNS', 'MYSQL_WRITE_USER', 'MYSQL_ALLOW_DDL', 'MYSQL_WORKLOAD',
   'DB_TRANSPORT', 'DB_SSH_HOST', 'DB_SSH_PORT', 'DB_SSH_USER', 'DB_SSH_HOST_KEY', 'DB_PROXY_HOST', 'DB_PROXY_PORT', 'DB_PROXY_USER',
   'DB_REDIS_MODE', 'DB_REDIS_MASTER', 'DB_REDIS_SENTINELS', 'DB_REDIS_SENTINEL_USER', 'DB_REDIS_NODES',
-  'DB_MONGO_SRV', 'DB_MONGO_HOSTS', 'DB_MONGO_REPLICA_SET', 'DB_MONGO_AUTH_SOURCE'];
+  'DB_MONGO_SRV', 'DB_MONGO_HOSTS', 'DB_MONGO_REPLICA_SET', 'DB_MONGO_AUTH_SOURCE', 'DB_SQLITE_PATH'];
 const DIALOG_SECRETS = ['MYSQL_PASSWORD', 'MYSQL_WRITE_PASSWORD', 'DB_SSH_PASSWORD', 'DB_SSH_PRIVATE_KEY', 'DB_SSH_PASSPHRASE', 'DB_PROXY_PASSWORD', 'DB_REDIS_SENTINEL_PASSWORD'];
 
 function createMysqlRouter({
@@ -250,6 +287,8 @@ function createMysqlRouter({
   redisAdvisor = { facts: readRedisAdvisorFacts, evaluate: evaluateRedisAdvisor },
   mongo = { overview: mongoReads.readOverview, schema: mongoReads.readDatabase, health: mongoReads.readHealth },
   mongoAdvisor = { facts: readMongoAdvisorFacts, evaluate: evaluateMongoAdvisor },
+  sqlite = { overview: sqliteReads.readOverview, schema: sqliteReads.readSchema, health: sqliteReads.readHealth },
+  sqliteAdvisor = { facts: readSqliteAdvisorFacts, evaluate: evaluateSqliteAdvisor },
   advisorFacts = readAdvisorFacts,
   postgresAdvisor = { facts: readPostgresAdvisorFacts, evaluate: evaluatePostgresAdvisor },
   workload = null,
@@ -351,6 +390,10 @@ function createMysqlRouter({
           const roles = (status?.authInfo?.authenticatedUserRoles || []).map(role => `${role.role}@${role.db}`);
           const users = (status?.authInfo?.authenticatedUsers || []).map(user => `user ${user.user}@${user.db}`);
           return { version: server.version, engine: 'mongo', flavor: server.flavor, topology: server.topology, latencyMs, grants: [...users, ...roles, server.topology === 'replicaset' ? `replica set ${server.setName}` : server.topology], performanceSchema: null };
+        }
+        if (server.engine === 'sqlite') {
+          // A SQLite file has no user: what KUA may do with it is read it.
+          return { version: server.version, engine: 'sqlite', latencyMs, grants: [`read-only ${server.file.name}`, ...(server.file.writable ? [] : ['the file is read-only on disk'])], performanceSchema: null };
         }
         if (server.engine === 'postgres') {
           // A PostgreSQL user's "grants": the roles it belongs to (pg_monitor shows others' activity).
@@ -522,7 +565,7 @@ function createMysqlRouter({
   }
 
   // Each engine reads its own catalogs into the same shapes.
-  const readsOf = client => ({ postgres, redis, mongo }[client.engine] || { overview, schema, health });
+  const readsOf = client => ({ postgres, redis, mongo, sqlite }[client.engine] || { overview, schema, health });
   router.get('/overview', cached(() => 'overview', STRUCTURE_CACHE_MS, client => readsOf(client).overview(client.session)));
   router.get('/schemas/:schema', cached(req => `schema:${req.params.schema}`, STRUCTURE_CACHE_MS, (client, req) => readsOf(client).schema(client.session, req.params.schema)));
   router.get('/health', cached(() => 'health', HEALTH_CACHE_MS, client => readsOf(client).health(client.session)));
@@ -570,7 +613,7 @@ function createMysqlRouter({
     if (!error?.serverMessage && !constraint) return readError(error);
     return Object.assign(new Error(error.serverMessage || error.message), { kind: constraint ? 'constraint' : error.kind });
   };
-  const engineName = client => (client.engine === 'postgres' ? 'postgres' : 'mysql');
+  const engineName = client => (['postgres', 'sqlite'].includes(client.engine) ? client.engine : 'mysql');
 
   /** The connection, its client and the table as the catalog lists it (names are checked against it). */
   async function viewerTable(req) {
@@ -640,7 +683,8 @@ function createMysqlRouter({
   router.post('/data/edits/preview', async (req, res) => {
     if (!viewerGate(req, res, 'preview changes to a table')) return;
     try {
-      const { client, table } = await viewerTable(req);
+      const { profile, client, table } = await viewerTable(req);
+      requireWritableEngine(profile);
       res.set('Cache-Control', 'no-store');
       res.json(previewEdits(engineName(client), table, req.body.edits));
     } catch (error) { fail(res, viewerError(error)); }
@@ -672,6 +716,7 @@ function createMysqlRouter({
   async function sqlWriteContext(req) {
     const profile = await resolveProfile(req.get('X-Profile-Id') || '');
     requireSqlEngine(profile, 'The SQL editor');
+    requireWritableEngine(profile);
     const client = createClient(profile);
     const engine = engineName(client);
     if (!profile.writer?.user) throw Object.assign(new Error('This connection has no write user: add one in its AI agents tab to change rows'), { kind: 'no_writer' });
@@ -732,6 +777,7 @@ function createMysqlRouter({
 
   /** Applies edits as the write user, seals their undo and logs counts only. */
   async function applyViewerEdits(req, { profile, client, table }, edits, { revertOf = null } = {}) {
+    requireWritableEngine(profile);
     if (!profile.writer?.user) throw Object.assign(new Error('This connection has no write user: add one in its AI agents tab to edit rows'), { kind: 'no_writer' });
     // Production: the person types the table's name to apply.
     if (profile.policy?.production && String(req.body.confirm || '') !== table.name) {
@@ -807,10 +853,11 @@ function createMysqlRouter({
       const isPostgres = profile.engine === 'postgres';
       const isRedis = profile.engine === 'redis';
       const isMongo = profile.engine === 'mongo';
+      const isSqlite = profile.engine === 'sqlite';
       const hit = factsCache.get(profileId);
       let facts = hit && hit.engine === profile.engine && req.query.refresh !== '1' && now() - hit.at < ADVISOR_CACHE_MS ? hit.facts : null;
       if (!facts) {
-        facts = await (isMongo ? mongoAdvisor.facts : isRedis ? redisAdvisor.facts : isPostgres ? postgresAdvisor.facts : advisorFacts)(createClient(profile).session);
+        facts = await (isSqlite ? sqliteAdvisor.facts : isMongo ? mongoAdvisor.facts : isRedis ? redisAdvisor.facts : isPostgres ? postgresAdvisor.facts : advisorFacts)(createClient(profile).session);
         factsCache.set(profileId, { at: now(), engine: profile.engine, facts });
       }
       const window = windowOf(req);
@@ -818,7 +865,8 @@ function createMysqlRouter({
       // PostgreSQL (#546): its own checks on its catalogs and statistics (lib/postgres/advisor.js).
       // Redis (#547): metrics and a sample of key names; no workload is recorded for it yet.
       // MongoDB (#548): metrics, collections, indexes and the profiler's entries by field name.
-      const report = isMongo ? mongoAdvisor.evaluate({ facts, production: profile.policy.production }) : isRedis
+      // SQLite (#549): the file's structure and pages; it keeps no statement statistics.
+      const report = isSqlite ? sqliteAdvisor.evaluate({ facts }) : isMongo ? mongoAdvisor.evaluate({ facts, production: profile.policy.production }) : isRedis
         ? redisAdvisor.evaluate({ facts, production: profile.policy.production })
         : (isPostgres ? postgresAdvisor.evaluate : evaluateAdvisor)({ facts, workload: summaryFor(profileId, window, schemas, profile.engine), production: profile.policy.production, schemas });
       if (isAgent(req)) record(req, 'MySQL advisor read', { findings: report.findings.length, hours: window.hours });
