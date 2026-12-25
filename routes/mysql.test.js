@@ -598,6 +598,11 @@ test('RDS IAM sign-in and import from AWS (#551): a token instead of a password,
   const cloudSql = { DB_ENGINE: 'postgres', MYSQL_HOST: '34.1.2.3', MYSQL_USER: 'kua@acme.iam', MYSQL_TLS: 'verify-ca', MYSQL_CA_PEM: 'CA', DB_AUTH: 'gcp-iam', DB_GCP_PROFILE: 'local:dev' };
   assert.deepEqual((await resolve(cloudSql)).iam, { provider: 'gcp', profile: 'local:dev' });
   await assert.rejects(resolve({ ...cloudSql, DB_GCP_PROFILE: '' }), { kind: 'invalid_profile' });
+  // Through the Auth Proxy: no host needed, plain local link, and the proxy signs in with IAM.
+  const proxied = await resolve({ DB_ENGINE: 'postgres', MYSQL_USER: 'kua@acme.iam', MYSQL_TLS: 'verify', MYSQL_CA_PEM: 'CA', DB_TRANSPORT: 'cloudsql-proxy', DB_CLOUDSQL_INSTANCE: 'acme-prod:europe-west1:shop', DB_GCP_PROFILE: 'local:dev', DB_AUTH: 'gcp-iam' });
+  assert.deepEqual([proxied.host, proxied.tls, proxied.ca, proxied.iam, proxied.transport.autoIam], ['acme-prod:europe-west1:shop', 'off', null, undefined, true]);
+  await assert.rejects(resolve({ DB_ENGINE: 'postgres', MYSQL_USER: 'u', DB_TRANSPORT: 'cloudsql-proxy', DB_CLOUDSQL_INSTANCE: 'acme-prod:europe-west1:shop', DB_GCP_PROFILE: 'p', DB_AUTH: 'aws-iam', DB_AWS_PROFILE: 'a' }), { kind: 'invalid_profile' });
+  await assert.rejects(resolve({ DB_ENGINE: 'redis', DB_TRANSPORT: 'cloudsql-proxy', DB_CLOUDSQL_INSTANCE: 'acme-prod:europe-west1:shop', DB_GCP_PROFILE: 'p' }), { kind: 'invalid_profile' });
   for (const bad of [{ MYSQL_TLS: 'off' }, { DB_AWS_PROFILE: '' }, { DB_ENGINE: 'redis' }, { DB_AUTH: 'kerberos' }, { MYSQL_SOCKET: '/run/mysqld.sock' }]) {
     await assert.rejects(resolve({ ...base, ...bad }), { kind: 'invalid_profile' }, JSON.stringify(bad));
   }

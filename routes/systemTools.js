@@ -112,6 +112,17 @@ const TOOLS = [
     downloadUrl: 'https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html',
     docsUrl:     'https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html',
   },
+  {
+    id:          'cloud-sql-proxy',
+    name:        'Cloud SQL Auth Proxy',
+    binary:      'cloud-sql-proxy',
+    versionArgs: ['--version'],
+    // "cloud-sql-proxy version 2.14.1+linux.amd64"
+    versionRegex: /version (\d+\.\d+\.\d+)/,
+    description: 'Optional: reaches Cloud SQL instances from the Databases tab through the Auth Proxy (#551).',
+    downloadUrl: 'https://cloud.google.com/sql/docs/mysql/connect-auth-proxy#install',
+    docsUrl:     'https://cloud.google.com/sql/docs/mysql/sql-proxy',
+  },
 ];
 
 // ─── Detection helpers ────────────────────────────────────────────────────────
