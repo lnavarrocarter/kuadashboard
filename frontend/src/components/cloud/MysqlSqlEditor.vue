@@ -83,6 +83,8 @@
             <div v-else-if="result.write" class="sq-written" data-test="sql-written">
               <i data-lucide="check"></i>
               <span data-test="sql-written-text">{{ t(`databases.sql.write.done.${result.write.op}`, { n: result.write.rows, table: `${result.write.schema}.${result.write.table}` }) }}</span>
+              <!-- SQLite (#549): the copy KUA took of the file before the change -->
+              <span v-if="'backup' in result.write" class="text-dim sq-backup" data-test="sql-backup">{{ result.write.backup ? t('databases.edit.backup', { path: result.write.backup }) : t('databases.edit.noBackup') }}</span>
               <span class="sq-spacer"></span>
               <template v-if="result.write.undoId && !result.write.undone">
                 <input v-if="result.write.production" v-model="result.write.undoConfirm" class="ctrl-input sq-confirm" :placeholder="result.write.table" data-test="sql-undo-confirm" />
@@ -577,6 +579,7 @@ defineExpose({ text, run, runCurrent, runAll })
 <style scoped>
 .sq-written { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px; border: 1px solid var(--border); border-radius: 6px; }
 .sq-written :deep(svg) { width: 16px; height: 16px; color: #3fb950; }
+.sq-backup { font-size: 12px; overflow-wrap: anywhere; }
 .sq-confirm { width: 160px; }
 .sq-review { width: min(1000px, 95vw); }
 .sq-review-sql { margin: 0 0 8px; padding: 8px; background: var(--bg-panel); border-radius: 4px; white-space: pre-wrap; font-size: 12px; max-height: 140px; overflow: auto; }

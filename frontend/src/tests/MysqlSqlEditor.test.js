@@ -148,11 +148,31 @@ describe('MysqlSqlEditor (#560)', () => {
     expect(calls.find(call => call.url.endsWith('/data/sql/apply')).body).toEqual({ sql: "UPDATE customers SET email = 'x@example.com' WHERE id IN (1, 2)", schema: 'tienda', expect: 2 })
     expect(wrapper.find('[data-test="sql-review"]').exists()).toBe(false)
     expect(wrapper.get('[data-test="sql-written-text"]').text()).toBe('2 rows updated in tienda.customers')
+    // Only SQLite answers say whether KUA copied the file first.
+    expect(wrapper.find('[data-test="sql-backup"]').exists()).toBe(false)
 
     await wrapper.get('[data-test="sql-undo"]').trigger('click')
     await flushPromises()
     expect(calls.find(call => call.url.endsWith('/edits/undo')).body).toEqual({ undoId: 'u1' })
     expect(wrapper.find('[data-test="sql-undone"]').exists()).toBe(true)
+  })
+
+  it('names the copy of a SQLite file KUA took before the change (#549)', async () => {
+    respond(call => {
+      if (call.url.endsWith('/data/sql/preview')) return [200, PREVIEW()]
+      if (call.url.endsWith('/data/sql/apply')) return [200, { op: 'update', rows: 2, schema: 'main', table: 'customers', undoId: 'u1', backup: '/home/me/.kuadashboard/sqlite-backups/app.db.1a2b.db' }]
+      return [200, ANSWER()]
+    })
+    const wrapper = mountEditor()
+    await flushPromises()
+    const input = wrapper.get('[data-test="sql-input"]')
+    await input.setValue("UPDATE customers SET email = 'x@example.com' WHERE id IN (1, 2)")
+    await input.trigger('keydown', { key: 'Enter', ctrlKey: true })
+    await flushPromises()
+    await wrapper.get('[data-test="sql-review-apply"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="sql-backup"]').text()).toContain('sqlite-backups/app.db.1a2b.db')
+    wrapper.unmount()
   })
 
   it('asks for the table name on production and reviews again when the rows changed', async () => {

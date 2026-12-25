@@ -572,11 +572,94 @@ test('SQLite files (#549): a path on this computer, level 1 and 2 reads of the r
     const read = await subject.request('/data/query', desktop, { sql: 'SELECT count(*) AS n FROM users' });
     assert.deepEqual(read.body.rows, [[1]]);
     assert.equal((await subject.request('/data/query', desktop, { sql: 'DELETE FROM users' })).body.code, 'invalid_query');
-    assert.equal((await subject.request('/data/sql/preview', desktop, { sql: "UPDATE users SET email = 'x' WHERE id = 1" })).body.code, 'unsupported_engine');
-    assert.equal((await subject.request('/data/edits/preview', desktop, { schema: 'main', table: 'users', edits: [] })).body.code, 'unsupported_engine');
+    // Changes wait until the person allows them on this connection.
+    assert.equal((await subject.request('/data/sql/preview', desktop, { sql: "UPDATE users SET email = 'x' WHERE id = 1" })).body.code, 'no_writer');
+    assert.equal((await subject.request('/data/edits/preview', desktop, { schema: 'main', table: 'users', edits: [] })).body.code, 'no_writer');
   } finally { await subject.close(); }
   // Nothing KUA did wrote to the file.
   assert.deepEqual(new Database(file, { readonly: true }).prepare('SELECT email FROM users').pluck().all(), ['ana@example.com']);
+});
+
+test('SQLite changes (#549): allowed per connection, reviewed, applied with a copy of the file first, and undone', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const Database = require('better-sqlite3');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kua-sqlite-write-'));
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kua-sqlite-data-'));
+  const previousDataDir = process.env.KUA_DATA_DIR;
+  process.env.KUA_DATA_DIR = dataDir;
+  const file = path.join(dir, 'shop.db');
+  const db = new Database(file);
+  db.exec("CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, visits INTEGER); INSERT INTO users (email, visits) VALUES ('ana@example.com', 1), ('bea@example.com', 2), ('cai@example.com', 3);");
+  db.close();
+  const rows = () => { const read = new Database(file, { readonly: true }); try { return read.prepare('SELECT id, email, visits FROM users ORDER BY id').raw().all(); } finally { read.close(); } };
+  const keys = { DB_ENGINE: 'sqlite', DB_SQLITE_PATH: file, DB_SQLITE_WRITES: 'true' };
+  const profile = await resolveMysqlProfile('s', { getRawKeys: async () => keys });
+  assert.deepEqual(profile.writer, { user: 'KUA' });
+  const TOKEN = 'route-test-desktop-token-0123456789abcdef';
+  require('../lib/desktopGate').desktopGate.setToken(TOKEN);
+  const subject = await serve({ resolveProfile: async () => resolveMysqlProfile('s', { getRawKeys: async () => keys }) });
+  const desktop = { 'X-Profile-Id': 's', 'X-KUA-Desktop-Token': TOKEN };
+  try {
+    const page = await subject.request('/data/rows', desktop, { schema: 'main', table: 'users' });
+    assert.deepEqual([page.body.editable, page.body.engine], [true, 'sqlite']);
+
+    // The SQL editor: the preview rolls back, apply copies the file and commits, undo puts it back.
+    const sql = 'UPDATE users SET visits = visits + 10 WHERE id <= 2';
+    const preview = await subject.request('/data/sql/preview', desktop, { sql });
+    assert.equal(preview.status, 200, JSON.stringify(preview.body));
+    assert.deepEqual([preview.body.rows, preview.body.undo], [2, true]);
+    assert.deepEqual(rows().map(row => row[2]), [1, 2, 3], 'the preview changed nothing');
+    const applied = await subject.request('/data/sql/apply', desktop, { sql, expect: 2 });
+    assert.equal(applied.status, 200, JSON.stringify(applied.body));
+    assert.deepEqual(rows().map(row => row[2]), [11, 12, 3]);
+    assert.ok(applied.body.backup.startsWith(path.join(dataDir, 'sqlite-backups')));
+    const copy = new Database(applied.body.backup, { readonly: true });
+    assert.deepEqual(copy.prepare('SELECT visits FROM users ORDER BY id').pluck().all(), [1, 2, 3], 'the copy is the file before the change');
+    copy.close();
+    assert.equal((await subject.request('/data/edits/undo', desktop, { undoId: applied.body.undoId })).status, 200);
+    assert.deepEqual(rows().map(row => row[2]), [1, 2, 3]);
+
+    // An insert gives back its key with RETURNING, so it can be undone too.
+    const inserted = await subject.request('/data/sql/apply', desktop, { sql: "INSERT INTO users (email, visits) VALUES ('dan@example.com', 4)", expect: 1 });
+    assert.equal(inserted.status, 200, JSON.stringify(inserted.body));
+    assert.equal(rows().length, 4);
+    assert.equal((await subject.request('/data/edits/undo', desktop, { undoId: inserted.body.undoId })).status, 200);
+    assert.equal(rows().length, 3);
+
+    // The data viewer: an edit checks the row still holds what the person saw.
+    const edited = await subject.request('/data/edits/apply', desktop, { schema: 'main', table: 'users', edits: [{ op: 'update', key: { id: '3' }, set: { email: 'c@example.com' }, original: { email: 'cai@example.com' } }] });
+    assert.equal(edited.status, 200, JSON.stringify(edited.body));
+    assert.equal(rows()[2][1], 'c@example.com');
+    const stale = await subject.request('/data/edits/apply', desktop, { schema: 'main', table: 'users', edits: [{ op: 'update', key: { id: '3' }, set: { email: 'x' }, original: { email: 'cai@example.com' } }] });
+    assert.equal(stale.body.code, 'row_changed');
+    assert.equal(rows()[2][1], 'c@example.com');
+    const removed = await subject.request('/data/edits/apply', desktop, { schema: 'main', table: 'users', edits: [{ op: 'delete', key: { id: '1' }, original: { email: 'ana@example.com', visits: '1' } }] });
+    assert.equal(removed.status, 200, JSON.stringify(removed.body));
+    assert.equal((await subject.request('/data/edits/undo', desktop, { undoId: removed.body.undoId })).status, 200);
+    assert.deepEqual(rows()[0], [1, 'ana@example.com', 1]);
+
+    // Refused before anything runs: other databases, settings, upserts, files.
+    for (const bad of [
+      "ATTACH DATABASE '/tmp/x.db' AS x",
+      'PRAGMA journal_mode = DELETE',
+      "INSERT OR REPLACE INTO users (id, email) VALUES (1, 'x')",
+      "INSERT INTO users (id, email) VALUES (1, 'x') ON CONFLICT (id) DO UPDATE SET email = 'y'",
+      "UPDATE users SET email = readfile('/etc/passwd') WHERE id = 1",
+      'DELETE FROM users WHERE id = 1; DROP TABLE users',
+      'DROP TABLE users',
+    ]) assert.equal((await subject.request('/data/sql/preview', desktop, { sql: bad })).body.code, 'invalid_query', bad);
+    // Agents still read only: allowing changes does not raise their level past 2 (level 3 is a later step).
+    assert.equal((await resolveMysqlProfile('s', { getRawKeys: async () => ({ ...keys, MYSQL_AI_LEVEL: '3' }) })).policy.level, 2);
+    assert.equal(rows().length, 3);
+    // Copies: at most five of each file are kept.
+    const kept = fs.readdirSync(path.join(dataDir, 'sqlite-backups'));
+    assert.ok(kept.length >= 1 && kept.length <= 5, String(kept.length));
+  } finally {
+    await subject.close();
+    if (previousDataDir === undefined) delete process.env.KUA_DATA_DIR; else process.env.KUA_DATA_DIR = previousDataDir;
+  }
 });
 
 test('RDS IAM sign-in and import from AWS (#551): a token instead of a password, TLS required, the dialog lists databases', async () => {

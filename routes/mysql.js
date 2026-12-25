@@ -90,9 +90,17 @@ function requireSqlEngine(profile, what) {
 // SQLite rows (#549) and DynamoDB items (#550) at level 2: their changes arrive in later steps.
 // MongoDB (#548) takes every level: documents at 2, approved changes at 3.
 const MAX_LEVEL = { mongo: 3, sqlite: 2, dynamodb: 2 };
-/** Changes to rows: SQLite files are read-only in KUA for now (#549). */
+/** Changes to rows: a SQLite file only when its connection allows them (#549). */
 function requireWritableEngine(profile) {
-  if (profile.engine === 'sqlite') throw Object.assign(new Error('KUA opens SQLite files read-only for now; changes come in a later step'), { kind: 'unsupported_engine' });
+  if (profile.engine === 'sqlite' && !profile.writer) throw Object.assign(new Error('This SQLite connection does not allow changes: allow them in the connection\'s settings'), { kind: 'no_writer' });
+}
+/** The writer of a reviewed change; a SQLite file is copied first, and the answer names the copy. */
+function reviewedWriter(client, sink = {}) {
+  if (client.engine !== 'sqlite') return client.writeSession;
+  return fn => client.writeSession(async (query, server) => {
+    Object.assign(sink, { backup: server.backup, backupSkipped: server.backupSkipped });
+    return fn(query, server);
+  }, { backup: true });
 }
 /** The agent policy of a connection, held to what its engine offers today. */
 function policyOf(keys) {
@@ -199,7 +207,8 @@ function sqliteFromKeys(keys) {
     policy: policyOf(keys),
     agentSchemas: [],
     maskColumns: maskFragments(keys.MYSQL_MASK_COLUMNS),
-    writer: null,
+    // The person allows changes to the file (#549): KUA writes it itself, after a review and a copy.
+    writer: ['1', 'true', 'yes', 'on'].includes(String(keys.DB_SQLITE_WRITES || '').toLowerCase()) ? { user: 'KUA' } : null,
     allowDdl: false,
     workload: false,
   };
@@ -335,7 +344,7 @@ const DIALOG_KEYS = ['DB_ENGINE', 'MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYS
   'MYSQL_AI_LEVEL', 'MYSQL_AGENT_SCHEMAS', 'MYSQL_MASK_COLUMNS', 'MYSQL_WRITE_USER', 'MYSQL_ALLOW_DDL', 'MYSQL_WORKLOAD',
   'DB_CLOUD_RESOURCE', 'DB_TRANSPORT', 'DB_SSM_TARGET', 'DB_CLOUDSQL_INSTANCE', 'DB_CLOUDSQL_PRIVATE_IP', 'DB_SSH_HOST', 'DB_SSH_PORT', 'DB_SSH_USER', 'DB_SSH_HOST_KEY', 'DB_PROXY_HOST', 'DB_PROXY_PORT', 'DB_PROXY_USER',
   'DB_REDIS_MODE', 'DB_REDIS_MASTER', 'DB_REDIS_SENTINELS', 'DB_REDIS_SENTINEL_USER', 'DB_REDIS_NODES',
-  'DB_MONGO_SRV', 'DB_MONGO_HOSTS', 'DB_MONGO_REPLICA_SET', 'DB_MONGO_AUTH_SOURCE', 'DB_SQLITE_PATH',
+  'DB_MONGO_SRV', 'DB_MONGO_HOSTS', 'DB_MONGO_REPLICA_SET', 'DB_MONGO_AUTH_SOURCE', 'DB_SQLITE_PATH', 'DB_SQLITE_WRITES',
   'DB_AWS_PROFILE', 'DB_AWS_REGION', 'DB_DYNAMODB_ENDPOINT', 'DB_AUTH', 'DB_GCP_PROFILE'];
 const DIALOG_SECRETS = ['MYSQL_PASSWORD', 'MYSQL_WRITE_PASSWORD', 'DB_SSH_PASSWORD', 'DB_SSH_PRIVATE_KEY', 'DB_SSH_PASSPHRASE', 'DB_PROXY_PASSWORD', 'DB_REDIS_SENTINEL_PASSWORD'];
 
@@ -805,7 +814,7 @@ function createMysqlRouter({
       const page = await viewerRead(profile, table, () => readRows(client.viewerSession || client.session, engineName(client), table, req.body));
       record(req, 'Database rows viewed', { schema: table.schema, table: table.name, rows: page.rows.length, offset: page.offset, filters: Array.isArray(req.body.filters) ? req.body.filters.length : 0 });
       res.set('Cache-Control', 'no-store');
-      res.json({ ...page, keyKind: table.keyKind, editable: Boolean(table.keyKind && profile.writer?.user), writer: profile.writer?.user || null, production: Boolean(profile.policy?.production), readAt: new Date(now()).toISOString() });
+      res.json({ ...page, engine: profile.engine, keyKind: table.keyKind, editable: Boolean(table.keyKind && profile.writer?.user), writer: profile.writer?.user || null, production: Boolean(profile.policy?.production), readAt: new Date(now()).toISOString() });
     } catch (error) { fail(res, viewerError(error)); }
   });
 
@@ -864,7 +873,7 @@ function createMysqlRouter({
     const parsed = parseWriteStatement(engine, req.body?.sql);
     const chosen = typeof req.body?.schema === 'string' && req.body.schema ? req.body.schema.slice(0, 128) : null;
     // Unqualified names: the editor's schema, then public on PostgreSQL (the search_path KUA sets).
-    const candidates = [...new Set(parsed.schema ? [parsed.schema] : [chosen, engine === 'postgres' ? 'public' : null].filter(Boolean))];
+    const candidates = [...new Set(parsed.schema ? [parsed.schema] : [chosen, engine === 'postgres' ? 'public' : engine === 'sqlite' ? 'main' : null].filter(Boolean))];
     if (!candidates.length) throw Object.assign(new Error('Choose a schema, or name the table with its schema'), { kind: 'invalid_request' });
     for (const schemaName of candidates) {
       const described = await describeSchema(req, client, schemaName);
@@ -905,11 +914,12 @@ function createMysqlRouter({
       if (profile.policy?.production && String(req.body.confirm || '') !== table.name) {
         throw Object.assign(new Error(`This is a production connection: type the table name (${table.name}) to apply`), { kind: 'confirm_required' });
       }
-      const { inverse, ...answer } = await runSqlWrite(client.writeSession, engine, { parsed, table, schema, mode: 'apply', expect });
+      const copy = {};
+      const { inverse, ...answer } = await runSqlWrite(reviewedWriter(client, copy), engine, { parsed, table, schema, mode: 'apply', expect });
       const undoId = inverse.length ? newUndoId() : null;
       if (undoId) undo.save(undoId, { kind: 'viewer-edits', profileId: req.get('X-Profile-Id') || '', schema: table.schema, table: table.name, edits: inverse, at: new Date(now()).toISOString() });
       record(req, 'Database rows edited', { source: 'sql', schema: table.schema, table: table.name, [answer.op]: answer.rows, undo: undoId });
-      res.json({ op: answer.op, rows: answer.rows, schema: table.schema, table: table.name, undoId });
+      res.json({ op: answer.op, rows: answer.rows, schema: table.schema, table: table.name, undoId, ...(copy.backup || copy.backupSkipped ? { backup: copy.backup || null } : {}) });
     } catch (error) {
       record(req, 'Database edit refused', { source: 'sql', ...(context ? { schema: context.table.schema, table: context.table.name } : {}), reason: error.kind || 'failed' }, 'warning');
       fail(res, sqlWriteError(error));
@@ -925,11 +935,12 @@ function createMysqlRouter({
       throw Object.assign(new Error(`This is a production connection: type the table name (${table.name}) to apply`), { kind: 'confirm_required' });
     }
     try {
-      const { counts, inverse } = await applyEdits(client.writeSession, engineName(client), table, edits);
+      const copy = {};
+      const { counts, inverse } = await applyEdits(reviewedWriter(client, copy), engineName(client), table, edits);
       const undoId = newUndoId();
       if (inverse.length) undo.save(undoId, { kind: 'viewer-edits', profileId: req.get('X-Profile-Id') || '', schema: table.schema, table: table.name, edits: inverse, at: new Date(now()).toISOString() });
       record(req, revertOf ? 'Database edits undone' : 'Database rows edited', { schema: table.schema, table: table.name, ...counts, ...(revertOf ? { revertOf } : {}), undo: inverse.length ? undoId : null });
-      return { counts, undoId: inverse.length ? undoId : null };
+      return { counts, undoId: inverse.length ? undoId : null, ...(copy.backup || copy.backupSkipped ? { backup: copy.backup || null } : {}) };
     } catch (error) {
       record(req, 'Database edit refused', { schema: table.schema, table: table.name, reason: error.kind || 'failed', ...(error.index !== undefined ? { index: error.index } : {}) }, 'warning');
       throw error;

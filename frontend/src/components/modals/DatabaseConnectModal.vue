@@ -49,7 +49,12 @@
               </div>
               <small class="text-dim">{{ t(canBrowse ? 'databases.sqlite.fileHint' : 'databases.sqlite.fileHintBrowser') }}</small>
             </div>
-            <small class="text-dim" data-test="db-sqlite-readonly">{{ t('databases.sqlite.readOnly') }}</small>
+            <small v-if="!form.sqliteWrites" class="text-dim" data-test="db-sqlite-readonly">{{ t('databases.sqlite.readOnly') }}</small>
+            <!-- Changes to the file (#549): the person's own, reviewed, after a copy of the file. -->
+            <label class="db-switch">
+              <input type="checkbox" v-model="form.sqliteWrites" data-test="db-sqlite-writes" /> {{ t('databases.sqlite.allowWrites') }}
+            </label>
+            <small v-if="form.sqliteWrites" class="text-dim" data-test="db-sqlite-writes-hint">{{ t('databases.sqlite.allowWritesHint') }}</small>
           </template>
           <!-- DynamoDB (#550): an AWS profile KUA already has, its region and, optionally, an endpoint. -->
           <template v-else-if="activeTab === 'main' && isDynamo">
@@ -548,8 +553,8 @@ const blank = () => ({
   redisMode: 'standalone', redisMaster: '', redisSentinels: '', sentinelUser: '', sentinelPassword: '', redisNodes: '',
   // MongoDB (#548): one server, a replica set with more hosts, or a mongodb+srv name.
   mongoMode: 'standalone', mongoHosts: '', replicaSet: '', authSource: '',
-  // SQLite (#549): the file's absolute path on this computer.
-  sqlitePath: '',
+  // SQLite (#549): the file's absolute path on this computer, and whether the person may change it.
+  sqlitePath: '', sqliteWrites: false,
   // DynamoDB (#550): an AWS profile id (or local:<name>), a region and an optional endpoint.
   awsProfile: '', awsRegion: '', dynamoEndpoint: '',
   // IAM sign-in to RDS and Aurora (#551): password or aws-iam, signed with awsProfile.
@@ -765,7 +770,7 @@ function onStringToggle() {
 /** The keys of a SQLite file or a DynamoDB connection: no server, user or tunnel settings. */
 function serverlessKeys() {
   const common = { MYSQL_ENVIRONMENT: form.environment, MYSQL_AI_LEVEL: form.level, DB_TRANSPORT: 'direct' }
-  if (isSqlite.value) return { DB_ENGINE: 'sqlite', DB_SQLITE_PATH: form.sqlitePath.trim(), MYSQL_MASK_COLUMNS: form.maskColumns.trim(), ...common }
+  if (isSqlite.value) return { DB_ENGINE: 'sqlite', DB_SQLITE_PATH: form.sqlitePath.trim(), DB_SQLITE_WRITES: form.sqliteWrites ? 'true' : 'false', MYSQL_MASK_COLUMNS: form.maskColumns.trim(), ...common }
   return { DB_ENGINE: 'dynamodb', DB_AWS_PROFILE: form.awsProfile, DB_AWS_REGION: form.awsRegion.trim(), DB_DYNAMODB_ENDPOINT: form.dynamoEndpoint.trim(), MYSQL_MASK_COLUMNS: form.maskColumns.trim(), ...common }
 }
 
@@ -917,6 +922,7 @@ async function load() {
       mongoMode: ['1', 'true', 'yes', 'on'].includes(String(settings.DB_MONGO_SRV || '').toLowerCase()) ? 'srv' : settings.DB_MONGO_HOSTS || settings.DB_MONGO_REPLICA_SET ? 'replicaset' : 'standalone',
       mongoHosts: settings.DB_MONGO_HOSTS || '', replicaSet: settings.DB_MONGO_REPLICA_SET || '', authSource: settings.DB_MONGO_AUTH_SOURCE || '',
       sqlitePath: settings.DB_SQLITE_PATH || '',
+      sqliteWrites: ['1', 'true', 'yes', 'on'].includes(String(settings.DB_SQLITE_WRITES || '').toLowerCase()),
       awsProfile: settings.DB_AWS_PROFILE || '', awsRegion: settings.DB_AWS_REGION || '', dynamoEndpoint: settings.DB_DYNAMODB_ENDPOINT || '',
       auth: ['aws-iam', 'gcp-iam'].includes(settings.DB_AUTH) ? settings.DB_AUTH : 'password',
       gcpProfile: settings.DB_GCP_PROFILE || '',

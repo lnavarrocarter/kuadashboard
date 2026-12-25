@@ -268,7 +268,7 @@ const readAt = computed(() => (props.activeService === 'health' ? health.value?.
 const ENGINE_LABELS = { mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite' }
 // SQLite files (#549): one schema, the file's pages for health, agents at level 1 for now.
 const isSqlite = computed(() => overview.value?.server?.engine === 'sqlite' || databaseEngineOf(props.profileId) === 'sqlite')
-const levelSoon = level => isSqlite.value && level > 1
+const levelSoon = level => isSqlite.value && level > 2
 const freeShare = computed(() => {
   const status = health.value?.status
   return status?.fileBytes ? Math.round(((status.freeBytes || 0) / status.fileBytes) * 100) : 0
