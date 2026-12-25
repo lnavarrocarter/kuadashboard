@@ -635,11 +635,11 @@ test('RDS IAM sign-in and import from AWS (#551): a token instead of a password,
   } finally { await subject.close(); }
 });
 
-test('DynamoDB connections (#550): an AWS profile and region, level 1 reads, SQL and rows refused', async () => {
+test('DynamoDB connections (#550): an AWS profile and region, level 1 reads, level 2 items with their cost, SQL refused', async () => {
   const resolve = keys => resolveMysqlProfile('d', { getRawKeys: async () => keys });
   const base = { DB_ENGINE: 'dynamodb', DB_AWS_PROFILE: 'aws-1', DB_AWS_REGION: 'eu-west-1', MYSQL_AI_LEVEL: '3' };
   const profile = await resolve(base);
-  assert.deepEqual([profile.engine, profile.aws, profile.policy.level, profile.writer], ['dynamodb', { profile: 'aws-1', region: 'eu-west-1', endpoint: null }, 1, null]);
+  assert.deepEqual([profile.engine, profile.aws, profile.policy.level, profile.writer], ['dynamodb', { profile: 'aws-1', region: 'eu-west-1', endpoint: null }, 2, null]);
   assert.equal((await resolve({ ...base, DB_DYNAMODB_ENDPOINT: 'http://localhost:8000' })).aws.endpoint, 'http://localhost:8000');
   for (const bad of [{ DB_AWS_PROFILE: '' }, { DB_AWS_REGION: 'moon-1' }, { DB_DYNAMODB_ENDPOINT: 'https://collector.example.com' }, { DB_TRANSPORT: 'ssh' }]) {
     await assert.rejects(resolve({ ...base, ...bad }), { kind: 'invalid_profile' }, JSON.stringify(bad));
@@ -648,8 +648,10 @@ test('DynamoDB connections (#550): an AWS profile and region, level 1 reads, SQL
 
   const calls = [];
   const subject = await serve({
-    resolveProfile: async id => profileOf({ id, engine: 'dynamodb', aws: { profile: 'aws-1' }, policy: { level: id === 'off' ? 0 : 1, id: 'structure', production: false, writeApproval: 'kua-ui' } }),
-    createClient: profile => ({ engine: profile.engine, session: 'dynamo-session' }),
+    resolveProfile: async id => profileOf({ id, engine: 'dynamodb', aws: { profile: 'aws-1' }, maskColumns: [], policy: { level: { off: 0, two: 2 }[id] ?? 1, id: 'structure', production: false, writeApproval: 'kua-ui' } }),
+    createClient: profile => ({ engine: profile.engine, session: profile.id === 'two'
+      ? (fn, options) => fn(async name => (name === 'DescribeTable' ? { Table: { BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' } } } : { Item: { pk: { S: 'o1' }, email: { S: 'ana@example.com' } }, ConsumedCapacity: { CapacityUnits: 0.5 }, itemReads: options?.itemReads }), { local: false })
+      : 'dynamo-session' }),
     dynamodb: {
       overview: async session => { calls.push(`overview ${session}`); return { server: { engine: 'dynamodb', region: 'eu-west-1' }, tables: { available: true, items: [{ name: 'orders' }] } }; },
       schema: async (_session, name) => { calls.push(`table ${name}`); return { schema: name, table: { name } }; },
@@ -670,6 +672,10 @@ test('DynamoDB connections (#550): an AWS profile and region, level 1 reads, SQL
     assert.deepEqual(calls, ['overview dynamo-session', 'table orders', 'health', 'advisor dynamo-session']);
     assert.equal((await subject.request('/overview', { 'X-Profile-Id': 'off', 'X-KUA-Actor': 'mcp' })).status, 403);
     assert.ok([400, 403].includes((await subject.request('/query', agent, { sql: 'SELECT 1' })).status));
+    // Items (level 2): refused at level 1, read at level 2 with the cost; only DynamoDB has them.
+    assert.equal((await subject.request('/items', agent, { table: 'orders', key: { pk: 'o1' } })).status, 403);
+    const items = await subject.request('/items', { 'X-Profile-Id': 'two', 'X-KUA-Actor': 'mcp' }, { table: 'orders', key: { pk: 'o1' } });
+    assert.deepEqual([items.status, items.body.items, items.body.cost.readUnits, items.body.cost.billing], [200, [{ pk: 'o1', email: '[masked]' }], 0.5, 'on-demand']);
   } finally { await subject.close(); }
 });
 

@@ -60,6 +60,7 @@ const { evaluateRedisAdvisor, readRedisAdvisorFacts } = require('../lib/redis/ad
 const { createMongoClient } = require('../lib/mongo/client');
 const mongoReads = require('../lib/mongo/reads');
 const { readDocuments: readMongoDocuments } = require('../lib/mongo/documents');
+const { readItems: readDynamoItems } = require('../lib/dynamodb/items');
 const { evaluateMongoAdvisor, readMongoAdvisorFacts } = require('../lib/mongo/advisor');
 const { createSqliteClient } = require('../lib/sqlite/client');
 const { sqliteAgentExplain, sqliteAgentRead } = require('../lib/sqlite/agentRead');
@@ -86,9 +87,9 @@ const isSqlEngine = profile => !NOT_SQL[profile.engine];
 function requireSqlEngine(profile, what) {
   if (!isSqlEngine(profile)) throw Object.assign(new Error(`${what} is not available for ${NOT_SQL[profile.engine]} connections yet`), { kind: 'unsupported_engine' });
 }
-// MongoDB (#548) reads documents and SQLite files (#549) rows at level 2: their changes arrive in
-// later steps. DynamoDB (#550) reads at level 1 for now.
-const MAX_LEVEL = { mongo: 2, sqlite: 2, dynamodb: 1 };
+// MongoDB documents (#548), SQLite rows (#549) and DynamoDB items (#550) at level 2: their
+// changes arrive in later steps.
+const MAX_LEVEL = { mongo: 2, sqlite: 2, dynamodb: 2 };
 /** Changes to rows: SQLite files are read-only in KUA for now (#549). */
 function requireWritableEngine(profile) {
   if (profile.engine === 'sqlite') throw Object.assign(new Error('KUA opens SQLite files read-only for now; changes come in a later step'), { kind: 'unsupported_engine' });
@@ -464,7 +465,7 @@ function createMysqlRouter({
         }
         if (server.engine === 'dynamodb') {
           // The AWS profile's "grants": where KUA reads, and that only free calls are made.
-          return { version: server.version, engine: 'dynamodb', latencyMs, grants: [`region ${server.region}`, server.local ? `DynamoDB Local ${server.endpoint}` : (server.endpoint ? `endpoint ${server.endpoint}` : 'AWS'), 'ListTables, DescribeTable (no cost)'], performanceSchema: null };
+          return { version: server.version, engine: 'dynamodb', latencyMs, grants: [`region ${server.region}`, server.local ? `DynamoDB Local ${server.endpoint}` : (server.endpoint ? `endpoint ${server.endpoint}` : 'AWS'), 'ListTables, DescribeTable (no cost)', 'GetItem, Query, Scan at level 2 (billed, cost in each answer)'], performanceSchema: null };
         }
         if (server.engine === 'sqlite') {
           // A SQLite file has no user: what KUA may do with it is read it.
@@ -719,6 +720,23 @@ function createMysqlRouter({
       res.json({ ...answer, policy: profile.policy });
     } catch (error) {
       record(req, 'MongoDB documents refused', { database: typeof database === 'string' ? database.slice(0, 64) : null, collection: typeof collection === 'string' ? collection.slice(0, 120) : null, reason: error.kind || 'failed' }, 'warning');
+      fail(res, readError(error));
+    }
+  });
+
+  // DynamoDB items (#550, level 2): billed reads, each answered and audited with its cost.
+  router.post('/items', async (req, res) => {
+    const { table, operation } = req.body || {};
+    try {
+      const profile = await resolveProfile(req.get('X-Profile-Id') || '');
+      if (profile.engine !== 'dynamodb') throw Object.assign(new Error('Items are read from DynamoDB connections'), { kind: 'unsupported_engine' });
+      requireLevel(profile.policy, 2);
+      const answer = await readDynamoItems(createClient(profile).session, req.body || {}, { mask: profile.maskColumns || [] });
+      record(req, 'DynamoDB items read', { table: answer.table, operation: answer.operation, index: answer.index || null, items: answer.count, scanned: answer.scanned, readUnits: answer.cost.readUnits, usd: answer.cost.usd, masked: answer.masked });
+      res.set('Cache-Control', 'no-store');
+      res.json({ ...answer, policy: profile.policy });
+    } catch (error) {
+      record(req, 'DynamoDB items refused', { table: typeof table === 'string' ? table.slice(0, 255) : null, operation: typeof operation === 'string' ? operation.slice(0, 16) : null, reason: error.kind || 'failed' }, 'warning');
       fail(res, readError(error));
     }
   });

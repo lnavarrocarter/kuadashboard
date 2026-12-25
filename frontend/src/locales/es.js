@@ -8649,7 +8649,7 @@ export default {
   "databases.dynamo.endpoint": "Endpoint",
   "databases.dynamo.endpointHint": "Solo para DynamoDB Local en este equipo o un endpoint amazonaws.com (un endpoint de VPC). KUA no envía las credenciales del perfil a ningún otro lugar.",
   "databases.dynamo.freeCalls": "KUA lee las tablas con llamadas que DynamoDB no cobra (ListTables, DescribeTable, respaldos, TTL y límites); en el nivel 1 nunca lee un ítem.",
-  "databases.dynamo.levelsHint": "Por ahora DynamoDB permite agentes hasta el nivel 1: Query y Scan con su costo a la vista (nivel 2) y los cambios aprobados de ítems (nivel 3) vienen después.",
+  "databases.dynamo.levelsHint": "DynamoDB lleva a los agentes hasta el nivel 2: ítems de una tabla con GetItem, Query o Scan, como mucho 100 por lectura, con los atributos sensibles enmascarados. AWS cobra estas lecturas (bajo demanda, unos $0,125 por millón de unidades de lectura; las tablas aprovisionadas usan su capacidad); cada respuesta y el registro de auditoría muestran lo que consumió. Los cambios aprobados de ítems (nivel 3) llegan después.",
   "databases.dynamo.access": "Dónde lee KUA ({n})",
   "databases.dynamo.local": "DynamoDB Local",
   "databases.dynamo.tables": "Tablas",
