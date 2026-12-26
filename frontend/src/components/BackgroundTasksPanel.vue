@@ -172,6 +172,7 @@ const PROVIDER_LABELS = {
   mixed: 'AWS + Kubernetes', kua: 'KUA', local: 'Local',
   // The Databases plugin keeps the id "mysql" (#598).
   mysql: 'Databases',
+  docker: 'Docker',
 }
 const LEGACY_TASK_PROVIDERS = {
   'apm.collection': 'mixed',

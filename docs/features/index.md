@@ -85,6 +85,11 @@ See [Vercel Integration](./vercel.md).
 
 See [Proxmox VE](./proxmox.md).
 
+### Docker hosts <Badge type="tip" text="next release" />
+- **Containers** — This computer's Docker or Podman, or remote hosts over SSH or TCP with mutual TLS: containers, Compose projects, images, volumes and networks, with a container's configuration, logs and stats, read-only
+
+See [Docker hosts](./docker.md).
+
 ## Observability
 
 - **[Local Application APM](./observability.md)** — Confirmed Lambda and Kubernetes membership, 30-minute UTC aggregates, local thresholds, manual dependencies, and cost guardrails without cloud provisioning.
@@ -102,7 +107,7 @@ See [Proxmox VE](./proxmox.md).
 
 ## Plugins <Badge type="tip" text="next release" />
 
-**Plugins/Connections** lists the first-party plugins (GitHub CI/CD, Vercel, Proxmox VE) with what each one reads and costs, and turns them on or off for this computer.
+**Plugins/Connections** lists the first-party plugins (GitHub CI/CD, Vercel, Proxmox VE, Databases, Docker) with what each one reads and costs, and turns them on or off for this computer.
 
 With **GitHub CI/CD** on, each KUA Application has a **GitHub** tab. Pick its repositories in **Settings → Sources and sync**; KUA reads them with the GitHub CLI (`gh`) logged in on this computer and writes nothing. The tab shows:
 

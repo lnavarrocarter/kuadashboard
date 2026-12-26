@@ -94,6 +94,7 @@ const pluginRegistry = require('./lib/plugins/pluginRegistry').createPluginRegis
     require('./lib/plugins/builtinPlugins').vercelPlugin({ listProfiles: () => require('./lib/credentialStore').getStore().listProfiles() }),
     require('./lib/plugins/builtinPlugins').proxmoxPlugin({ listProfiles: () => require('./lib/credentialStore').getStore().listProfiles() }),
     require('./lib/plugins/builtinPlugins').mysqlPlugin({ listProfiles: () => require('./lib/credentialStore').getStore().listProfiles() }),
+    require('./lib/plugins/builtinPlugins').dockerPlugin({ listProfiles: () => require('./lib/credentialStore').getStore().listProfiles() }),
   ],
 });
 // Whether a provider is on: always for the base clouds, else its plugin (lib/providers.js).
@@ -568,6 +569,10 @@ const mysqlRouter = require('./routes/mysql').createMysqlRouter({ changes: mysql
 app.use('/api/cloud/mysql',   providerGuard('mysql'), mysqlRouter);
 // A deleted database connection takes its requests, workload history and undo with it (#556).
 require('./lib/profileEvents').onProfileDeleted(profile => (profile.provider === 'mysql' ? mysqlRouter.forgetConnection(profile.id) : null));
+// Docker hosts (#197), read-only.
+const dockerRouter = require('./routes/docker').createDockerRouter();
+app.use('/api/cloud/docker', providerGuard('docker'), dockerRouter);
+require('./lib/profileEvents').onProfileDeleted(profile => (profile.provider === 'docker' ? dockerRouter.forget(profile.id) : null));
 // The KUA desktop app (electron/main.js) forks this server and sends here the changes a person
 // approved in its native dialog. Nothing reachable over HTTP can send on this channel.
 if (typeof process.send === 'function') {

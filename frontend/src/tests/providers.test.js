@@ -8,11 +8,11 @@ describe('providers catalog (#193)', () => {
 
   it('lists the providers by flag from the catalog shared with the backend', async () => {
     const { providerIds } = await import('../lib/providers')
-    expect(providerIds('cloudApi')).toEqual(['aws', 'gcp', 'vercel', 'proxmox', 'mysql'])
-    expect(providerIds('view')).toEqual(['kubernetes', 'aws', 'gcp', 'vercel', 'proxmox', 'mysql'])
+    expect(providerIds('cloudApi')).toEqual(['aws', 'gcp', 'vercel', 'proxmox', 'mysql', 'docker'])
+    expect(providerIds('view')).toEqual(['kubernetes', 'aws', 'gcp', 'vercel', 'proxmox', 'mysql', 'docker'])
     expect(providerIds('observability')).toEqual(['aws', 'gcp', 'vercel', 'generic'])
     const { VIEWS } = await import('../composables/useViewUrl')
-    expect(VIEWS).toEqual(['kubernetes', 'aws', 'gcp', 'vercel', 'proxmox', 'mysql', 'kuapps'])
+    expect(VIEWS).toEqual(['kubernetes', 'aws', 'gcp', 'vercel', 'proxmox', 'mysql', 'docker', 'kuapps'])
   })
 
   it('shows every provider until the backend answers, then only those that are on', async () => {

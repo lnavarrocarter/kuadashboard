@@ -7,7 +7,8 @@ import { icons } from '../lib/lucideIcons.js'
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 // Quoted tokens that are SVG/CSS names, not icons, even when lucide has an icon of that name.
-const NOT_ICONS = new Set(['stroke-width'])
+// Quoted tokens that happen to be icon names but are ids: Docker's "images" section (#197).
+const NOT_ICONS = new Set(['stroke-width', 'images'])
 const pascal = name => name.replace(/(^|-)(\w)/g, (_, __, c) => c.toUpperCase())
 
 function sources(dir = SRC, files = []) {
