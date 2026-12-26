@@ -40,6 +40,8 @@ Built with **Node.js, Express, Vue 3, Vite, and Pinia**. Available as a web app 
 - **Kubernetes:** multi-context and multi-namespace resource management, logs, pod exec, metrics, events, YAML editing, port forwarding, and Helm.
 - **AWS and GCP:** browse and operate supported compute, storage, networking, database, messaging, security, and observability services.
 - **Vercel:** browse projects, deployments, and deployment logs.
+- **Databases:** MySQL, MariaDB, PostgreSQL, Redis and Valkey, MongoDB, SQLite, DynamoDB, and Firestore in one workspace, with a data viewer, a SQL editor, an advisor, reviewed and undoable changes, and a per-connection level for AI agents.
+- **Docker and Proxmox VE:** local or remote Docker and Podman hosts (containers, Compose, logs, actions, and a shell), and Proxmox VE clusters, also as resources of a KUA Application.
 - **KUApps:** connect application resources, architecture, and observability signals.
 - **Insights:** deterministic Advisor checks, local log analysis, CloudWatch dashboards, and estimated KUA API costs.
 - **AI tools:** MCP queries are read-only by default. Applying an application change requires enabling agent writes and confirming its preview.

@@ -1,6 +1,6 @@
 ---
 title: Funcionalidades del Dashboard Kubernetes y Multi-Cloud
-description: Conoce las funcionalidades de KUA para gestionar Kubernetes, AWS, GCP, Vercel, Proxmox VE, logs, Helm, port forwarding, el Advisor, KUA Applications, agentes de IA (MCP) y credenciales cifradas.
+description: Conoce las funcionalidades de KUA para gestionar Kubernetes, AWS, GCP, Vercel, Proxmox VE, Docker, bases de datos, logs, Helm, port forwarding, el Advisor, KUA Applications, agentes de IA (MCP) y credenciales cifradas.
 ---
 
 # Resumen de Funcionalidades
@@ -79,16 +79,29 @@ Mira [Integración AWS](./aws.md) para todos los servicios.
 
 Mira [Integración Vercel](./vercel.md).
 
-### Proxmox VE <Badge type="tip" text="próxima versión" />
+### Proxmox VE
 - **Inventario** — Clúster y quórum, nodos, VMs QEMU y contenedores LXC, storage, jobs de backup y tareas recientes, en solo lectura con un API token y un certificado TLS fijado
 - **Architecture y KUApps** — Nodos, guests y storage como recursos de una aplicación
 
 Mira [Proxmox VE](./proxmox.md).
 
-### Hosts Docker <Badge type="tip" text="próxima versión" />
-- **Contenedores** — El Docker o Podman de este equipo, u hosts remotos por SSH o TCP con TLS mutuo: contenedores, proyectos Compose, imágenes, volúmenes y redes, con la configuración, logs y estadísticas de un contenedor, en solo lectura
+### Hosts Docker
+- **Contenedores** — El Docker o Podman de este equipo, u hosts remotos por SSH o TCP con TLS mutuo: contenedores, proyectos Compose, imágenes, volúmenes y redes, con la configuración, logs y estadísticas de un contenedor
+- **Acciones y terminal** — Iniciar, detener, reiniciar, eliminar y limpiar desde la app de escritorio, y una shell en un contenedor en ejecución en la terminal de KUA
+- **Inteligencia de logs y Advisor** — Errores recurrentes de los logs en caché de un contenedor, y hallazgos del Advisor de Docker
+- **Agentes IA** — Inventario, logs y Advisor por MCP, y acciones que un agente solicita para que las apruebes
+- **Architecture y KUApps** — Los contenedores, proyectos Compose, volúmenes y redes de un host como recursos de una aplicación
 
 Mira [Hosts Docker](./docker.md).
+
+### Databases
+- **Motores** — MySQL, MariaDB, PostgreSQL, Redis y Valkey, MongoDB, SQLite, DynamoDB y Firestore, directo o por túnel SSH, proxy, SSM o el Cloud SQL Auth Proxy, importados desde AWS o GCP y con inicio de sesión IAM
+- **Espacio de trabajo** — Todas las conexiones en un árbol, con tablas, estructuras, diagramas ER, salud y consultas en pestañas
+- **Visor de datos y editor SQL** — Navega, filtra y edita filas, y ejecuta SQL, con cada cambio revisado antes de ejecutarse y reversible
+- **Advisor y carga** — Chequeos deterministas por motor, y un historial de carga de 30 días registrado localmente
+- **Agentes IA** — Un nivel por conexión, desde solo estructura hasta cambios que apruebas en la app de escritorio
+
+Mira [Databases](./databases.md).
 
 ## Observabilidad
 
@@ -103,9 +116,9 @@ Mira [Hosts Docker](./docker.md).
 ## Agentes de IA y editores
 
 - **[Agentes de IA (MCP)](./ai-agents.md)** — Un servidor MCP local para Claude Code, Codex CLI y otros agentes: perfiles, hallazgos del Advisor, log intelligence y KUA Applications, con cambios a KUApps solo después de que apruebas. **Conectar un agente de IA** lo instala.
-- **[VS Code](./vscode.md)** <Badge type="tip" text="próxima versión" /> — El estado de KUA, las herramientas MCP para el chat del editor y tus KUA Applications en el editor.
+- **[VS Code](./vscode.md)** — El estado de KUA, las herramientas MCP para el chat del editor y tus KUA Applications en el editor.
 
-## Plugins <Badge type="tip" text="próxima versión" />
+## Plugins
 
 **Plugins/Conexiones** lista los plugins first-party (GitHub CI/CD, Vercel, Proxmox VE, Databases, Docker) con lo que lee y cuesta cada uno, y los activa o desactiva en este equipo.
 

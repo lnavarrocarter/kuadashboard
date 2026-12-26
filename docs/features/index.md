@@ -1,6 +1,6 @@
 ---
 title: Kubernetes & Multi-Cloud Dashboard Features
-description: Explore KUA features for Kubernetes management, AWS, GCP, Vercel, Proxmox VE, logs, Helm, port forwarding, the Advisor, KUA Applications, AI agents (MCP) and encrypted credential profiles.
+description: Explore KUA features for Kubernetes management, AWS, GCP, Vercel, Proxmox VE, Docker, databases, logs, Helm, port forwarding, the Advisor, KUA Applications, AI agents (MCP) and encrypted credential profiles.
 ---
 
 # Features Overview
@@ -79,16 +79,29 @@ See [AWS Integration](./aws.md) for every service.
 
 See [Vercel Integration](./vercel.md).
 
-### Proxmox VE <Badge type="tip" text="next release" />
+### Proxmox VE
 - **Inventory** — Cluster and quorum, nodes, QEMU VMs and LXC containers, storage, backup jobs and recent tasks, read-only with an API token and a pinned TLS certificate
 - **Architecture and KUApps** — Nodes, guests and storage as resources of an application
 
 See [Proxmox VE](./proxmox.md).
 
-### Docker hosts <Badge type="tip" text="next release" />
-- **Containers** — This computer's Docker or Podman, or remote hosts over SSH or TCP with mutual TLS: containers, Compose projects, images, volumes and networks, with a container's configuration, logs and stats, read-only
+### Docker hosts
+- **Containers** — This computer's Docker or Podman, or remote hosts over SSH or TCP with mutual TLS: containers, Compose projects, images, volumes and networks, with a container's configuration, logs and stats
+- **Actions and terminal** — Start, stop, restart, remove and clean up from the desktop app, and a shell in a running container at KUA's terminal
+- **Log intelligence and Advisor** — Recurring errors of a container's cached logs, and Docker Advisor findings
+- **AI agents** — Inventory, logs and Advisor through MCP, and actions an agent requests for you to approve
+- **Architecture and KUApps** — A host's containers, Compose projects, volumes and networks as resources of an application
 
 See [Docker hosts](./docker.md).
+
+### Databases
+- **Engines** — MySQL, MariaDB, PostgreSQL, Redis and Valkey, MongoDB, SQLite, DynamoDB and Firestore, directly or through an SSH tunnel, a proxy, SSM or the Cloud SQL Auth Proxy, imported from AWS or GCP and with IAM sign-in
+- **Workspace** — Every connection in one tree, with tables, structures, ER diagrams, health and queries in tabs
+- **Data viewer and SQL editor** — Browse, filter and edit rows, and run SQL, with every change reviewed before it runs and undoable
+- **Advisor and workload** — Deterministic checks for each engine, and a 30-day workload history recorded locally
+- **AI agents** — A level per connection, from structure only to changes you approve in the desktop app
+
+See [Databases](./databases.md).
 
 ## Observability
 
@@ -103,9 +116,9 @@ See [Docker hosts](./docker.md).
 ## AI agents and editors
 
 - **[AI agents (MCP)](./ai-agents.md)** — A local MCP server for Claude Code, Codex CLI and other agents: profiles, Advisor findings, log intelligence and KUA Applications, with changes to KUApps only after you approve. **Connect an AI agent** installs it.
-- **[VS Code](./vscode.md)** <Badge type="tip" text="next release" /> — KUA's status, MCP tools for the editor's chat and your KUA Applications in the editor.
+- **[VS Code](./vscode.md)** — KUA's status, MCP tools for the editor's chat and your KUA Applications in the editor.
 
-## Plugins <Badge type="tip" text="next release" />
+## Plugins
 
 **Plugins/Connections** lists the first-party plugins (GitHub CI/CD, Vercel, Proxmox VE, Databases, Docker) with what each one reads and costs, and turns them on or off for this computer.
 

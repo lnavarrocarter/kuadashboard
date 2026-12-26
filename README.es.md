@@ -27,7 +27,7 @@ Para desarrolladores y equipos DevOps/SRE que administran Kubernetes, AWS, GCP o
 
 Necesitas acceso a un entorno propio: este recorrido no proporciona una demo pública ni recursos cloud. Las consultas pueden generar cargos del proveedor. Si no aparecen recursos, verifica contexto, namespace, región y permisos antes de cambiar credenciales.
 
-Versión actual: **v2.1.2**. Construido con **Node.js + Express** y **Vue 3 + Vite + Pinia**; disponible como aplicación web o escritorio con Electron para **Windows**, **macOS** y **Linux**.
+Versión actual: **v2.2.0**. Construido con **Node.js + Express** y **Vue 3 + Vite + Pinia**; disponible como aplicación web o escritorio con Electron para **Windows**, **macOS** y **Linux**.
 
 Consulta el [changelog](docs/changelog.md) para las entregas y el [roadmap](docs/ROADMAP.md) para el backlog y la dirección futura. Las funciones listadas abajo describen el producto disponible; las ideas del roadmap no implican que ya estén implementadas.
 
@@ -101,9 +101,11 @@ Consulta el [changelog](docs/changelog.md) para las entregas y el [roadmap](docs
 - Import de secretos directamente desde Secret Manager (AWS y GCP)
 - Credenciales seleccionadas persisten entre sesiones
 
-### Vercel, arquitectura y observabilidad
+### Vercel, bases de datos, contenedores, arquitectura y observabilidad
 
 - Vercel: proyectos, despliegues y sus logs.
+- Databases: MySQL, MariaDB, PostgreSQL, Redis y Valkey, MongoDB, SQLite, DynamoDB y Firestore en un espacio de trabajo, con visor de datos, editor SQL, advisor, cambios revisados y reversibles, y un nivel por conexión para los agentes de IA.
+- Docker y Proxmox VE: hosts Docker y Podman locales o remotos (contenedores, Compose, logs, acciones y una shell) y clústeres Proxmox VE, también como recursos de una aplicación de KUA.
 - KUApps reúne recursos, relaciones, arquitectura y señales de observabilidad por aplicación.
 - Resúmenes de Kubernetes, AWS y GCP incluyen Advisor determinista; los logs admiten caché local cifrada, análisis y consultas.
 - El servidor MCP consulta datos y resúmenes en modo de solo lectura por defecto. Aplicar un cambio de aplicación requiere activar las escrituras de agentes y confirmar su vista previa.
@@ -207,7 +209,7 @@ cd .. && npm test
 
 ## Changelog
 
-La versión actual es **v2.1.2**. Entre las entregas recientes están el agente de host y APM para tus máquinas, trazas de aplicaciones de punta a punta, el mapa de dependencias en KUApps, endpoints públicos en el Advisor, Cloud Insights y costos de AWS, dashboards de CloudWatch, servicios SQS/SNS/SES, sesiones de consola unificadas, KUApps y análisis inteligente de logs. El [changelog completo](docs/changelog.md) contiene el detalle por versión.
+La versión actual es **v2.2.0**. Entre las entregas recientes están la pestaña Databases para nueve motores, los hosts Docker y Podman, el agente de host y APM para tus máquinas, trazas de aplicaciones de punta a punta, el mapa de dependencias en KUApps, endpoints públicos en el Advisor, Cloud Insights y costos de AWS, dashboards de CloudWatch, servicios SQS/SNS/SES, sesiones de consola unificadas, KUApps y análisis inteligente de logs. El [changelog completo](docs/changelog.md) contiene el detalle por versión.
 
 ## Roadmap
 

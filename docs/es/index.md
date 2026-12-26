@@ -76,11 +76,13 @@ KUA reúne tus **clústeres de Kubernetes**, tus cuentas de **AWS** y **GCP** y 
 - **Kubernetes:** kubeconfig multi-clúster, workloads, ConfigMaps y Secrets, logs, exec, port forwarding, eventos, métricas, Helm.
 - **AWS:** EC2, ECS, EKS, Lambda, S3, DynamoDB, RDS, Secrets Manager, CloudWatch Logs y Logs Insights, con permisos IAM mínimos.
 - **GCP:** Cloud Run, GKE, Cloud SQL, Cloud Storage.
+- **Databases:** MySQL, MariaDB, PostgreSQL, Redis, MongoDB, SQLite, DynamoDB y Firestore en un espacio de trabajo, con visor de datos, editor SQL, advisor y cambios que revisas.
+- **Docker y Proxmox VE:** hosts Docker o Podman locales y remotos, y clústeres Proxmox VE.
 - **Advisor y KUA Applications:** hallazgos de buenas prácticas por proveedor y un espacio de trabajo por aplicación con sus recursos, mapa y señales.
 - **Agentes de IA:** un servidor MCP local para Claude Code, Codex CLI y otros agentes, con cambios solo después de tu aprobación.
 - **Local y privado:** las credenciales quedan cifradas en tu equipo; la app es open source.
 
-**En la próxima versión:** Plugins/Conexiones (Vercel y Proxmox VE como plugins), una extensión de KUA para VS Code, un plugin para Claude Code, una extensión para Claude Desktop e instalación con un clic en Cursor, Windsurf, Gemini CLI y Kiro. Mira [Unreleased en el changelog](/es/changelog#unreleased).
+**Novedades de 2.2:** la pestaña [Databases](/es/features/databases) para nueve motores y los [hosts Docker](/es/features/docker). Mira el [changelog](/es/changelog).
 
 <script setup>
 import { withBase } from 'vitepress'
