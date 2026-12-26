@@ -194,7 +194,10 @@ jobs:
           for p in 36390 36391 36392; do
             docker run -d --name kua-it-cluster-$p --network host redis:7 redis-server --port $p --cluster-enabled yes --cluster-config-file nodes-$p.conf --requirepass kua-it-root --masterauth kua-it-root
           done
-          sleep 2
+          # Each node must answer before the cluster is created: a fixed sleep raced on slow runners.
+          for p in 36390 36391 36392; do
+            for i in $(seq 1 30); do docker exec kua-it-cluster-$p redis-cli -p $p -a kua-it-root --no-auth-warning PING 2>/dev/null | grep -q PONG && break; sleep 1; done
+          done
           docker exec kua-it-cluster-36390 redis-cli -a kua-it-root --no-auth-warning --cluster create 127.0.0.1:36390 127.0.0.1:36391 127.0.0.1:36392 --cluster-replicas 0 --cluster-yes
           for i in $(seq 1 30); do docker exec kua-it-cluster-36390 redis-cli -p 36390 -a kua-it-root --no-auth-warning CLUSTER INFO | grep -q 'cluster_state:ok' && break; sleep 1; done
 
