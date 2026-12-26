@@ -30,6 +30,9 @@
           <button v-if="isProviderOn('mysql')" :class="['provider-tab', { active: activeProvider === 'mysql' }]" :title="t('databases.tab')" :aria-label="t('databases.tab')" data-test="provider-tab-mysql" @click="setProvider('mysql')">
             <i data-lucide="database"></i> {{ t('databases.tab') }}<span v-if="mysqlChanges.state.pending.length" class="badge-count" :title="t('mysql.changes.waiting')">{{ mysqlChanges.state.pending.length }}</span>
           </button>
+          <button v-if="isProviderOn('docker')" :class="['provider-tab', { active: activeProvider === 'docker' }]" title="Docker" aria-label="Docker" data-test="provider-tab-docker" @click="setProvider('docker')">
+            <i data-lucide="container"></i> Docker
+          </button>
           <button :class="['provider-tab', { active: activeProvider === 'kuapps' }]" title="KUApps" aria-label="KUApps" @click="setProvider('kuapps')">
             <i data-lucide="boxes"></i> KUApps
           </button>
@@ -91,6 +94,12 @@
             </optgroup>
           </select>
         </template>
+        <template v-else-if="activeProvider === 'docker'">
+          <select class="ctrl-select" v-model="dockerProfileId" data-test="docker-profile-select">
+            <option value="">{{ t('docker.noProfileOption') }}</option>
+            <option v-for="p in dockerProfiles" :key="p.id" :value="p.id">{{ p.name }}</option>
+          </select>
+        </template>
         <template v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace'">
           <select class="ctrl-select" v-model="mysqlProfileId" data-test="mysql-profile-select">
             <option value="">{{ t('mysql.noProfileOption') }}</option>
@@ -133,6 +142,10 @@
         <template v-else-if="activeProvider === 'proxmox'">
           <button class="btn btn-icon" :title="t('proxmox.addProfile')" @click="openAddConnection('proxmox')"><i data-lucide="plus-circle"></i></button>
           <button class="btn btn-icon" :title="t('proxmox.deleteProfile')" :disabled="!proxmoxProfileId" @click="deleteConnectionConfirm('proxmox')"><i data-lucide="trash-2"></i></button>
+        </template>
+        <template v-else-if="activeProvider === 'docker'">
+          <button class="btn btn-icon" :title="t('docker.addProfile')" data-test="docker-add-host" @click="modals.dockerConnect = true"><i data-lucide="plus-circle"></i></button>
+          <button class="btn btn-icon" :title="t('docker.deleteProfile')" :disabled="!dockerProfileId" @click="deleteConnectionConfirm('docker')"><i data-lucide="trash-2"></i></button>
         </template>
         <template v-else-if="activeProvider === 'mysql'">
           <button class="btn btn-icon" :title="t('mysql.addProfile')" data-test="db-add-connection" @click="openDatabaseConnect('')"><i data-lucide="plus-circle"></i></button>
@@ -299,6 +312,16 @@
             <button type="button" v-for="r in PROXMOX_SIDEBAR" :key="r.id"
                :class="['sidebar-item', { active: proxmoxTab === r.id }]"
                @click="closeGlobalView(); proxmoxTab = r.id" :aria-current="(proxmoxTab === r.id) ? 'page' : undefined">{{ t(r.labelKey) }}</button>
+          </div>
+        </nav>
+
+        <!-- Docker sidebar (#197) -->
+        <nav class="sidebar" v-if="activeProvider === 'docker'">
+          <div class="sidebar-section">
+            <div class="sidebar-section-title">Docker</div>
+            <button type="button" v-for="r in DOCKER_SIDEBAR" :key="r.id"
+               :class="['sidebar-item', { active: dockerTab === r.id }]" :data-test="`docker-nav-${r.id}`"
+               @click="closeGlobalView(); dockerTab = r.id" :aria-current="(dockerTab === r.id) ? 'page' : undefined">{{ t(r.labelKey) }}</button>
           </div>
         </nav>
 
@@ -474,6 +497,7 @@
             @filters-change="(tab, filters) => { gcpFiltersByTab[tab] = filters }" @resource-change="(tab, key) => { gcpResourceByTab[tab] = key }" @manage-connections="openEnvManager" />
           <VercelView  ref="vercelViewRef" v-else-if="activeProvider === 'vercel'" :active-service="vercelTab" :application-id="activeApplicationContext?.provider === 'vercel' ? activeApplicationContext.id : ''" :environment="activeApplicationContext?.provider === 'vercel' ? activeApplicationContext.environment : ''" @open-architecture="openApplicationArchitecture" />
           <ProxmoxView v-else-if="activeProvider === 'proxmox'" :profile-id="proxmoxProfileId" :active-service="proxmoxTab" @add-connection="openAddConnection('proxmox')" />
+          <DockerView v-else-if="activeProvider === 'docker'" :profile-id="dockerProfileId" :active-service="dockerTab" @add-connection="modals.dockerConnect = true" />
           <RedisView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace' && mysqlProfileId && isRedisEngine(databaseEngineOf(mysqlProfileId))" :key="mysqlProfileId" :profile-id="mysqlProfileId" :active-service="mysqlTab" @navigate="tab => { mysqlTab = tab }" />
           <MongoView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace' && mysqlProfileId && isMongoEngine(databaseEngineOf(mysqlProfileId))" :key="mysqlProfileId" :profile-id="mysqlProfileId" :active-service="mysqlTab" @navigate="tab => { mysqlTab = tab }" />
           <DynamoView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace' && mysqlProfileId && isDynamoEngine(databaseEngineOf(mysqlProfileId))" :key="mysqlProfileId" :profile-id="mysqlProfileId" :active-service="mysqlTab" @navigate="tab => { mysqlTab = tab }" />
@@ -552,6 +576,7 @@
           : activeProvider === 'kuapps' ? `KUApps / ${t('kuapps.applications')}`
           : activeProvider === 'mysql' ? t('databases.tab')
           : activeProvider === 'proxmox' ? 'Proxmox VE'
+          : activeProvider === 'docker' ? 'Docker'
           : activeProvider
         }}</span>
         <span class="sb-spacer"></span>
@@ -570,6 +595,7 @@
     <KubeconfigModal  :show="modals.kubeconfig"                                              @close="modals.kubeconfig = false" />
     <HelpModal        :show="modals.help" :initial-tab="helpTab"                             @close="modals.help = false; helpTab = ''" />
     <BlockedNotice />
+    <DockerConnectModal :show="modals.dockerConnect" @close="modals.dockerConnect = false" @save="onDockerSave" />
     <DatabaseConnectModal
       :show="modals.databaseConnect"
       :profile-id="modalData.databaseProfileId"
@@ -646,6 +672,7 @@ import KubeconfigModal  from './components/modals/KubeconfigModal.vue'
 import HelpModal        from './components/modals/HelpModal.vue'
 import ProfileModal     from './components/modals/ProfileModal.vue'
 import DatabaseConnectModal from './components/modals/DatabaseConnectModal.vue'
+import DockerConnectModal from './components/modals/DockerConnectModal.vue'
 import DonationModal    from './components/modals/DonationModal.vue'
 import WelcomeModal     from './components/modals/WelcomeModal.vue'
 import UpdateNotice     from './components/UpdateNotice.vue'
@@ -690,6 +717,7 @@ const AwsView              = lazyView(() => import('./components/cloud/AwsView.v
 const GcpView              = lazyView(() => import('./components/cloud/GcpView.vue'))
 const VercelView           = lazyView(() => import('./components/cloud/VercelView.vue'))
 const ProxmoxView          = lazyView(() => import('./components/cloud/ProxmoxView.vue'))
+const DockerView           = lazyView(() => import('./components/cloud/DockerView.vue'))
 const MysqlView            = lazyView(() => import('./components/cloud/MysqlView.vue'))
 const DynamoView           = lazyView(() => import('./components/cloud/DynamoView.vue'))
 const FirestoreView        = lazyView(() => import('./components/cloud/FirestoreView.vue'))
@@ -771,6 +799,16 @@ const PROXMOX_SIDEBAR = [
   { id: 'backups', labelKey: 'proxmox.section.backups' },
   { id: 'tasks', labelKey: 'proxmox.section.tasks' },
   { id: 'metrics', labelKey: 'proxmox.section.metrics' },
+]
+
+// Docker hosts (#197).
+const DOCKER_SIDEBAR = [
+  { id: 'overview', labelKey: 'sidebar.overview' },
+  { id: 'containers', labelKey: 'docker.section.containers' },
+  { id: 'compose', labelKey: 'docker.section.compose' },
+  { id: 'images', labelKey: 'docker.section.images' },
+  { id: 'volumes', labelKey: 'docker.section.volumes' },
+  { id: 'networks', labelKey: 'docker.section.networks' },
 ]
 
 const MYSQL_SIDEBAR = [
@@ -943,6 +981,9 @@ const gcpProfileId     = ref(LS.get('gcpProfile',    ''))
 const vercelProfileId  = ref(LS.get('vercelProfile', ''))
 const proxmoxProfileId = ref(LS.get('proxmoxProfile', ''))
 const proxmoxTab       = ref('overview')
+const dockerProfileId  = ref(LS.get('dockerProfile', ''))
+const dockerTab        = ref('overview')
+const dockerProfiles   = computed(() => envStore.profiles.filter(p => p.provider === 'docker'))
 const mysqlProfileId   = ref(LS.get('mysqlProfile', ''))
 const mysqlTab         = ref('workspace')
 const databaseWorkspaceShown = computed(() => !cloudView.value && activeProvider.value === 'mysql' && mysqlTab.value === 'workspace')
@@ -990,6 +1031,7 @@ watch(awsProfileId,     v  => LS.set('awsProfile',     v))
 watch(gcpProfileId,     v  => LS.set('gcpProfile',     v))
 watch(vercelProfileId,  v  => LS.set('vercelProfile',  v))
 watch(proxmoxProfileId, v  => LS.set('proxmoxProfile', v))
+watch(dockerProfileId, v  => LS.set('dockerProfile', v))
 watch(mysqlProfileId,   v  => LS.set('mysqlProfile',   v))
 // The engine of each connection decides its view and sections (#547): read when the list changes.
 watch(() => envStore.mysqlProfiles.map(profile => profile.id).join(','), ids => { if (ids) refreshDatabaseEngines() }, { immediate: true })
@@ -1011,6 +1053,11 @@ watch(() => envStore.profiles, (profiles) => {
   if (!proxmoxProfileId.value) {
     const proxmox = profiles.filter(p => p.provider === 'proxmox')
     if (proxmox.length === 1) proxmoxProfileId.value = proxmox[0].id
+  }
+  if (!exists(dockerProfileId.value)) dockerProfileId.value = ''
+  if (!dockerProfileId.value) {
+    const docker = profiles.filter(p => p.provider === 'docker')
+    if (docker.length === 1) dockerProfileId.value = docker[0].id
   }
   if (!exists(mysqlProfileId.value)) mysqlProfileId.value = ''
   if (!mysqlProfileId.value) {
@@ -1048,7 +1095,7 @@ window.addEventListener('kua:open-help', event => {
   helpTab.value = event.detail?.tab || ''
   modals.help = true
 })
-const modals    = reactive({ delete: false, deleteContext: false, scale: false, yaml: false, portForward: false, kubeconfig: false, help: false, kubeAction: false, addConnection: false, databaseConnect: false })
+const modals    = reactive({ delete: false, deleteContext: false, scale: false, yaml: false, portForward: false, kubeconfig: false, help: false, kubeAction: false, addConnection: false, databaseConnect: false, dockerConnect: false })
 const modalData = reactive({
   databaseProfileId: '',
   deleteMsg: '',
@@ -1085,6 +1132,11 @@ function setLinkedAwsFilters(service, filters) {
 const GCP_TABS = new Set(['apm', 'overview', ...Object.values(GCP_SIDEBAR).flat().map(item => item.id)])
 const VERCEL_TABS = new Set(['apm', 'overview', ...Object.values(VERCEL_SIDEBAR).flat().map(item => item.id)])
 const PROXMOX_TABS = new Set(PROXMOX_SIDEBAR.map(item => item.id))
+const DOCKER_TABS = new Set(DOCKER_SIDEBAR.map(item => item.id))
+function applyDockerLink(linked) {
+  if (DOCKER_TABS.has(linked.service)) dockerTab.value = linked.service
+  if (linked.profile) dockerProfileId.value = linked.profile
+}
 // Proxmox (#195): its tab and profile from a link or the history. The profile id stays local.
 function applyProxmoxLink(linked) {
   if (PROXMOX_TABS.has(linked.service)) proxmoxTab.value = linked.service
@@ -1153,13 +1205,14 @@ function serviceState() {
   if (activeProvider.value === 'gcp') return { service: gcpTab.value, profile: gcpProfileId.value, filters: { ...(gcpFiltersByTab[gcpTab.value] || {}) }, resource: gcpResourceByTab[gcpTab.value] || '' }
   if (activeProvider.value === 'vercel') return { service: vercelTab.value, profile: vercelProfileId.value, project: vercelStore.selectedProject?.id || '', filters: {} }
   if (activeProvider.value === 'proxmox') return { service: proxmoxTab.value, profile: proxmoxProfileId.value, filters: {} }
+  if (activeProvider.value === 'docker') return { service: dockerTab.value, profile: dockerProfileId.value, filters: {} }
   if (activeProvider.value === 'mysql') return { service: mysqlTab.value, profile: mysqlProfileId.value, filters: {} }
   return { service: '', profile: '', filters: {} }
 }
 const viewUrl = useViewUrl({
   state: () => ({ view: activeProvider.value, ...serviceState() }),
-  navigation: [activeProvider, awsTab, gcpTab, vercelTab, proxmoxTab, mysqlTab],
-  context: [awsProfileId, gcpProfileId, vercelProfileId, proxmoxProfileId, mysqlProfileId, () => vercelStore.selectedProject?.id || '', activeApplicationContext, () => JSON.stringify(awsFiltersByTab[awsTab.value] || {}),
+  navigation: [activeProvider, awsTab, gcpTab, vercelTab, proxmoxTab, mysqlTab, dockerTab],
+  context: [awsProfileId, gcpProfileId, vercelProfileId, proxmoxProfileId, mysqlProfileId, dockerProfileId, () => vercelStore.selectedProject?.id || '', activeApplicationContext, () => JSON.stringify(awsFiltersByTab[awsTab.value] || {}),
     () => JSON.stringify(gcpFiltersByTab[gcpTab.value] || {}), () => gcpResourceByTab[gcpTab.value] || ''],
   onPop: applyViewFromHistory,
 })
@@ -1181,6 +1234,7 @@ function applyLinkedView(linked) {
   if (linked.view === 'vercel' && VERCEL_TABS.has(linked.service)) vercelTab.value = linked.service
   if (linked.view === 'vercel' && linked.profile) linkedVercel = { profile: linked.profile, project: linked.project }
   if (linked.view === 'proxmox') applyProxmoxLink(linked)
+  if (linked.view === 'docker') applyDockerLink(linked)
   if (linked.view === 'mysql') applyMysqlLink(linked)
 }
 // Vercel profile and project named by a link, applied once the profiles are known.
@@ -1226,6 +1280,7 @@ async function applyViewFromHistory(linked) {
   if (linked.view === 'gcp') return applyGcpFromHistory(linked)
   if (linked.view === 'vercel') return applyVercelFromHistory(linked)
   if (linked.view === 'proxmox') return applyProxmoxLink(linked)
+  if (linked.view === 'docker') return applyDockerLink(linked)
   if (linked.view === 'mysql') return applyMysqlLink(linked)
   if (linked.view !== 'aws') return
   if (AWS_TABS.has(linked.service)) {
@@ -1494,6 +1549,7 @@ async function setProvider(p) {
   if (p === 'gcp')    { if (!gcpLocalConfigs.value.length) loadGcpLocalConfigs() }
   if (p === 'vercel') { envStore.fetchProfiles() }
   if (p === 'proxmox') { envStore.fetchProfiles() }
+  if (p === 'docker') { envStore.fetchProfiles() }
   if (p === 'mysql') { envStore.fetchProfiles() }
   if (p === 'architecture' && !awsLocalProfiles.value.length) loadAwsLocalProfiles()
   if (p === 'observability') selectObservabilityProvider(observabilityProvider.value)
@@ -1604,10 +1660,20 @@ async function handleConnectionSave(payload) {
     nextTick(() => createIcons({ icons }))
   }
 }
+// Docker hosts (#197): stored as a profile of provider "docker".
+async function onDockerSave({ name, category, provider, keys }) {
+  const created = await envStore.createProfile({ name, category, provider, keys })
+  if (!created) return toast(envStore.error || t('docker.connect.saveFailed'), 'error')
+  modals.dockerConnect = false
+  dockerProfileId.value = created.id
+  toast(t('docker.connect.saved', { name }), 'success')
+  nextTick(() => createIcons({ icons }))
+}
 async function deleteConnectionConfirm(provider) {
   const id = provider === 'aws' ? awsProfileId.value
            : provider === 'vercel' ? vercelProfileId.value
            : provider === 'proxmox' ? proxmoxProfileId.value
+           : provider === 'docker' ? dockerProfileId.value
            : provider === 'mysql' ? mysqlProfileId.value
            : gcpProfileId.value
   if (!id || id.startsWith('local:')) return

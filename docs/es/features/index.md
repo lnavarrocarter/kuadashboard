@@ -85,6 +85,11 @@ Mira [Integración Vercel](./vercel.md).
 
 Mira [Proxmox VE](./proxmox.md).
 
+### Hosts Docker <Badge type="tip" text="próxima versión" />
+- **Contenedores** — El Docker o Podman de este equipo, u hosts remotos por SSH o TCP con TLS mutuo: contenedores, proyectos Compose, imágenes, volúmenes y redes, con la configuración, logs y estadísticas de un contenedor, en solo lectura
+
+Mira [Hosts Docker](./docker.md).
+
 ## Observabilidad
 
 - **[APM local de aplicaciones](./observability.md)** — Pertenencia confirmada de Lambda y Kubernetes, agregados UTC de 30 minutos, umbrales locales, dependencias manuales y controles de coste sin provisionar recursos cloud.
@@ -102,7 +107,7 @@ Mira [Proxmox VE](./proxmox.md).
 
 ## Plugins <Badge type="tip" text="próxima versión" />
 
-**Plugins/Conexiones** lista los plugins first-party (GitHub CI/CD, Vercel, Proxmox VE) con lo que lee y cuesta cada uno, y los activa o desactiva en este equipo.
+**Plugins/Conexiones** lista los plugins first-party (GitHub CI/CD, Vercel, Proxmox VE, Databases, Docker) con lo que lee y cuesta cada uno, y los activa o desactiva en este equipo.
 
 Con **GitHub CI/CD** activo, cada KUA Application tiene una pestaña **GitHub**. Elige sus repositorios en **Ajustes → Fuentes y sincronización**; KUA los lee con el GitHub CLI (`gh`) autenticado en este equipo y no escribe nada. La pestaña muestra:
 
