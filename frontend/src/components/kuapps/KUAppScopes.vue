@@ -17,7 +17,7 @@
       </select>
       <input v-if="draft.provider === 'other'" v-model.trim="draft.customProvider" :placeholder="t('kuapps.scopes.providerId')" :aria-label="t('kuapps.scopes.providerId')" />
       <input v-model.trim="draft.scopeId" :placeholder="scopeIdPlaceholder" :aria-label="t('kuapps.scopes.scopeId')" />
-      <input v-if="!['kubernetes', 'proxmox'].includes(draft.provider)" v-model.trim="draft.location" :placeholder="t('kuapps.scopes.location')" :aria-label="t('kuapps.scopes.location')" />
+      <input v-if="!['kubernetes', 'proxmox', 'docker', 'mysql'].includes(draft.provider)" v-model.trim="draft.location" :placeholder="t('kuapps.scopes.location')" :aria-label="t('kuapps.scopes.location')" />
       <input v-model.trim="draft.label" :placeholder="t('kuapps.scopes.label')" :aria-label="t('kuapps.scopes.label')" />
       <button class="btn sm primary" type="submit" :disabled="busy">{{ t('kuapps.scopes.save') }}</button>
       <button class="btn sm" type="button" @click="adding = false">{{ t('kuapps.scopes.cancel') }}</button>
@@ -64,6 +64,7 @@ import { api } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
 import { useEnvStore } from '../../stores/useEnvStore'
 import { providerIds } from '../../lib/providers'
+import catalog from '../../shared/providers.json'
 
 // Portable scopes of a KUA Application and the local profile bound to each (#149).
 // Bindings stay on this computer; the server verifies them with free reads only.
@@ -88,8 +89,10 @@ const loadedProviders = new Set()
 const attention = computed(() => (view.value?.warnings || []).filter(warning => warning.kind !== 'duplicate_name').length)
 const scopeIdPlaceholder = computed(() => t(`kuapps.scopes.scopeIdHint.${PROVIDERS.includes(draft.provider) ? draft.provider : 'other'}`))
 
+// The catalog's labels (Databases for "mysql", Docker…), with the clouds' short names.
+const CATALOG_LABELS = Object.fromEntries(catalog.providers.map(provider => [provider.id, provider.label]))
 function providerName(provider) {
-  return { aws: 'AWS', gcp: 'GCP', kubernetes: 'Kubernetes', vercel: 'Vercel' }[provider] || provider
+  return { aws: 'AWS', gcp: 'GCP', kubernetes: 'Kubernetes', vercel: 'Vercel', proxmox: 'Proxmox VE' }[provider] || CATALOG_LABELS[provider] || provider
 }
 
 function bindingOf(scope) {

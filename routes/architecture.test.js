@@ -7,7 +7,7 @@ const express = require('express');
 const { ArchitectureDatabase } = require('../lib/architecture/database');
 const { createArchitectureRouter } = require('./architecture');
 
-async function fixture({ discoveryService, deploymentReader, inventoryReader, relationshipReader, kubernetesAdapter, gcpDiscoveryService, vercelDiscoveryService, proxmoxDiscoveryService, apmDatabase, awsDriftReader, providerActive } = {}) {
+async function fixture({ discoveryService, deploymentReader, inventoryReader, relationshipReader, kubernetesAdapter, gcpDiscoveryService, vercelDiscoveryService, proxmoxDiscoveryService, dockerDiscoveryService, databaseDiscoveryService, apmDatabase, awsDriftReader, providerActive } = {}) {
   const database = new ArchitectureDatabase({ filePath: ':memory:' });
   const auditEvents = [];
   const app = express();
@@ -29,6 +29,8 @@ async function fixture({ discoveryService, deploymentReader, inventoryReader, re
     gcpDiscoveryService,
     vercelDiscoveryService,
     proxmoxDiscoveryService,
+    ...(dockerDiscoveryService ? { dockerDiscoveryService } : {}),
+    ...(databaseDiscoveryService ? { databaseDiscoveryService } : {}),
     ...(providerActive ? { providerActive } : {}),
   }));
   const server = http.createServer(app);
@@ -930,6 +932,28 @@ test('Proxmox VE discovery is read while its plugin is on, and answers PLUGIN_DI
     assert.equal(off.body.code, 'PLUGIN_DISABLED');
     assert.equal((await subject.request('/projects/any/discovery/proxmox/import', { method: 'POST' })).body.code, 'PLUGIN_DISABLED');
     assert.equal(calls.length, 1);
+  } finally {
+    await subject.close();
+  }
+});
+
+test('Docker hosts and database connections are added to any map: the Docker host may be named in the body (#197)', async () => {
+  const calls = [];
+  let dockerOn = true;
+  const fake = provider => ({
+    async preview(input) { calls.push([provider, 'preview', input.profileId]); return { nodes: [], sources: [], relationships: [], scope: { provider } }; },
+    async importSelection(projectId, input) { calls.push([provider, 'import', input.profileId]); return { revision: 2, document: { nodes: [], edges: [] } }; },
+  });
+  const subject = await fixture({ dockerDiscoveryService: fake('docker'), databaseDiscoveryService: fake('mysql'), providerActive: id => id !== 'docker' || dockerOn });
+  try {
+    const project = (await subject.request('/projects', { method: 'POST', body: { name: 'shop' } })).body;
+    assert.equal((await subject.request(`/projects/${project.id}/discovery/docker/preview`, { method: 'POST', body: { profileId: 'docker-host-1' } })).status, 200);
+    await subject.request(`/projects/${project.id}/discovery/docker/import`, { method: 'POST', body: { profileId: 'docker-host-1', selectedNodeIds: ['n'] } });
+    // A database preview reads every connection; a profileId in the body changes nothing.
+    assert.equal((await subject.request(`/projects/${project.id}/discovery/mysql/preview`, { method: 'POST', body: { profileId: 'docker-host-1' } })).status, 200);
+    assert.deepEqual(calls, [['docker', 'preview', 'docker-host-1'], ['docker', 'import', 'docker-host-1'], ['mysql', 'preview', 'local:dev']]);
+    dockerOn = false;
+    assert.equal((await subject.request(`/projects/${project.id}/discovery/docker/preview`, { method: 'POST', body: {} })).body.code, 'PLUGIN_DISABLED');
   } finally {
     await subject.close();
   }

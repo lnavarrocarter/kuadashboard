@@ -781,6 +781,27 @@ describe('ArchitectureCanvas', () => {
     expect(wrapper.emitted('inspect-workflow')).toEqual([[workflow.document.nodes[0]]])
   })
 
+  it('a Docker container opens in Docker and a database connection in the Databases viewer (#197)', async () => {
+    const graph = {
+      revision: 1,
+      document: {
+        nodes: [
+          { id: 'docker:db', name: 'shop-db-1', provider: 'docker', resourceType: 'docker-container', dockerHostId: 'h1' },
+        ],
+        edges: [],
+        layout: {},
+      },
+    }
+    const wrapper = mount(ArchitectureCanvas, { props: { graph }, global: { stubs } })
+    await wrapper.get('.select-node').trigger('click')
+    await wrapper.findAll('.component-node-actions button').find(button => button.text().includes('Open in Docker')).trigger('click')
+    expect(wrapper.emitted('node-action')[0]).toEqual([{ action: 'docker-detail', node: graph.document.nodes[0] }])
+    await wrapper.setProps({ graph: { ...graph, revision: 2, document: { ...graph.document, nodes: [{ id: 'mysql:c', name: 'shop', provider: 'mysql', resourceType: 'database-connection', connectionId: 'p1' }] } } })
+    await wrapper.get('.select-node').trigger('click')
+    await wrapper.findAll('.component-node-actions button').find(button => button.text().includes('Open in Databases')).trigger('click')
+    expect(wrapper.emitted('node-action').at(-1)[0].action).toBe('database-open:p1')
+  })
+
   it('exposes Kubernetes node navigation actions', async () => {
     const kubeGraph = {
       revision: 1,

@@ -340,6 +340,7 @@
 
 <script setup>
 import { awsConsoleUrl, awsViewTarget } from '../../lib/awsResourceLinks'
+import { databaseConnectionsFor } from '../../composables/useDatabaseEngines'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { createIcons, icons } from 'lucide'
 import { Background } from '@vue-flow/background'
@@ -513,6 +514,11 @@ const nodeActions = computed(() => {
       actions.push({ key: 'observability-traces', label: t('archCanvas.action.viewTraces'), icon: 'route' })
     }
   }
+  // Docker resources open in the Docker view; database connections, and the resources they were
+  // imported from, open in the Databases viewer (#197, #551).
+  if (String(node.resourceType || '').startsWith('docker-') && node.dockerHostId) actions.push({ key: 'docker-detail', label: t('archCanvas.action.openDocker'), icon: 'container' })
+  if (node.resourceType === 'database-connection' && node.connectionId) actions.push({ key: `database-open:${node.connectionId}`, label: t('archCanvas.action.openDatabase'), icon: 'database' })
+  else for (const connection of databaseConnectionsFor(node)) actions.push({ key: `database-open:${connection.id}`, label: t('archCanvas.action.openDatabaseNamed', { name: connection.name }), icon: 'database' })
   return actions
 })
 // Custom filter: keeps only a resource and the chain of relations that leads to or from it.

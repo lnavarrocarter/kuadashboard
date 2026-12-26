@@ -498,7 +498,7 @@
             @filters-change="(tab, filters) => { gcpFiltersByTab[tab] = filters }" @resource-change="(tab, key) => { gcpResourceByTab[tab] = key }" @manage-connections="openEnvManager" />
           <VercelView  ref="vercelViewRef" v-else-if="activeProvider === 'vercel'" :active-service="vercelTab" :application-id="activeApplicationContext?.provider === 'vercel' ? activeApplicationContext.id : ''" :environment="activeApplicationContext?.provider === 'vercel' ? activeApplicationContext.environment : ''" @open-architecture="openApplicationArchitecture" />
           <ProxmoxView v-else-if="activeProvider === 'proxmox'" :profile-id="proxmoxProfileId" :active-service="proxmoxTab" @add-connection="openAddConnection('proxmox')" />
-          <DockerView v-else-if="activeProvider === 'docker'" :profile-id="dockerProfileId" :active-service="dockerTab" @add-connection="openDockerConnect('')" />
+          <DockerView v-else-if="activeProvider === 'docker'" :profile-id="dockerProfileId" :active-service="dockerTab" :focus-container="dockerFocus" @add-connection="openDockerConnect('')" />
           <RedisView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace' && mysqlProfileId && isRedisEngine(databaseEngineOf(mysqlProfileId))" :key="mysqlProfileId" :profile-id="mysqlProfileId" :active-service="mysqlTab" @navigate="tab => { mysqlTab = tab }" />
           <MongoView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace' && mysqlProfileId && isMongoEngine(databaseEngineOf(mysqlProfileId))" :key="mysqlProfileId" :profile-id="mysqlProfileId" :active-service="mysqlTab" @navigate="tab => { mysqlTab = tab }" />
           <DynamoView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace' && mysqlProfileId && isDynamoEngine(databaseEngineOf(mysqlProfileId))" :key="mysqlProfileId" :profile-id="mysqlProfileId" :active-service="mysqlTab" @navigate="tab => { mysqlTab = tab }" />
@@ -516,6 +516,7 @@
             :focus-resource="observabilityFocus"
             compact-navigation
             @update-view="kuappsView = $event"
+            @open-docker="openDockerResource"
             @open-observability="openApplicationObservability"
             @open-architecture="openApplicationArchitecture"
             @application-context="handleKuAppsApplicationContext"
@@ -551,7 +552,7 @@
             :apm-focus-resource="observabilityFocus"
             @open-architecture="openApplicationArchitecture"
           />
-          <ArchitectureView v-else-if="activeProvider === 'architecture'" :profile-id="architectureProfileId" :application-id="activeApplicationContext?.id || ''" :project-id="architectureProjectId" @open-observability="openApplicationObservability" @application-context="setApplicationContext" @open-kubernetes-logs="openObservabilityKubernetesLogs" @open-kubernetes-detail="openKubernetesDetail" @open-kubernetes-pods="openArchitectureKubernetesPods" @open-aws-resource="openArchitectureAwsResource" @open-aws-logs="openArchitectureAwsLogs" />
+          <ArchitectureView v-else-if="activeProvider === 'architecture'" :profile-id="architectureProfileId" :application-id="activeApplicationContext?.id || ''" :project-id="architectureProjectId" @open-observability="openApplicationObservability" @application-context="setApplicationContext" @open-kubernetes-logs="openObservabilityKubernetesLogs" @open-kubernetes-detail="openKubernetesDetail" @open-kubernetes-pods="openArchitectureKubernetesPods" @open-aws-resource="openArchitectureAwsResource" @open-aws-logs="openArchitectureAwsLogs" @open-database="openDatabaseConnection" @open-docker="openDockerResource" />
         </main>
       </div>
 
@@ -988,6 +989,15 @@ const proxmoxProfileId = ref(LS.get('proxmoxProfile', ''))
 const proxmoxTab       = ref('overview')
 const dockerProfileId  = ref(LS.get('dockerProfile', ''))
 const dockerTab        = ref('overview')
+const dockerFocus      = ref('')
+// A Docker resource of Architecture or KUApps opens in the Docker view (#197): a container in its detail.
+async function openDockerResource({ hostId, container } = {}) {
+  if (!hostId) return
+  dockerProfileId.value = hostId
+  dockerTab.value = container ? 'containers' : 'overview'
+  dockerFocus.value = container || ''
+  await setProvider('docker')
+}
 const dockerProfiles   = computed(() => envStore.profiles.filter(p => p.provider === 'docker'))
 const mysqlProfileId   = ref(LS.get('mysqlProfile', ''))
 const mysqlTab         = ref('workspace')

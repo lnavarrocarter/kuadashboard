@@ -263,6 +263,8 @@ import { requestLabel, useDockerActions } from '../../composables/useDockerActio
 const props = defineProps({
   profileId: { type: String, default: '' },
   activeService: { type: String, default: 'overview' },
+  // A container to open once the inventory is read (from Architecture or KUApps, #197).
+  focusContainer: { type: String, default: '' },
 })
 const emit = defineEmits(['add-connection'])
 
@@ -355,6 +357,7 @@ async function load(refresh = false) {
     if (current !== sequence) return
     inventory.value = data
     if (selected.value) selected.value = data.containers.items.find(c => c.id === selected.value.id) || null
+    focus()
   } catch (e) {
     if (current !== sequence) return
     inventory.value = null
@@ -434,6 +437,12 @@ function openTab(tab) {
   if (tab === 'logs') { logs.value = null; loadLogs(); if (follow.value) timer = setInterval(loadLogs, FOLLOW_MS) }
   if (tab === 'stats') { stats.value = null; loadStats(); timer = setInterval(loadStats, STATS_MS) }
 }
+
+function focus() {
+  const wanted = props.focusContainer && inventory.value?.containers.items.find(c => c.name === props.focusContainer || c.id === props.focusContainer)
+  if (wanted && selected.value?.id !== wanted.id) select(wanted)
+}
+watch(() => props.focusContainer, focus)
 
 function select(container) {
   selected.value = container

@@ -36,6 +36,25 @@ describe('ArchitectureCloudDiscoveryPanel', () => {
     expect(wrapper.emitted('imported')).toHaveLength(1)
   })
 
+  it('Docker: lists the hosts, previews and imports the chosen one (#197)', async () => {
+    global.fetch = vi.fn(async () => ({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ hosts: [{ id: 'h1', name: 'laptop' }, { id: 'h2', name: 'build-01' }] }), text: async () => '' }))
+    const store = useArchitectureStore()
+    store.previewCloudResources = vi.fn(async () => {
+      store.dockerPreview = { nodes: [{ id: 'c', name: 'shop-db-1', resourceType: 'docker-container', image: 'mysql:8.4', composeProject: 'shop', composeService: 'db', ports: ['3307→3306/tcp'], state: 'running' }], failures: [] }
+      return store.dockerPreview
+    })
+    store.importCloudResources = vi.fn().mockResolvedValue({ revision: 1 })
+    const wrapper = mount(ArchitectureCloudDiscoveryPanel, { props: { provider: 'docker' } })
+    await flushPromises()
+    expect(store.previewCloudResources).toHaveBeenLastCalledWith('docker', { profileId: 'h1' })
+    expect(wrapper.text()).toContain('shop/db')
+    await wrapper.get('[data-test="docker-discovery-host"]').setValue('h2')
+    await flushPromises()
+    expect(store.previewCloudResources).toHaveBeenLastCalledWith('docker', { profileId: 'h2' })
+    await wrapper.find('footer button').trigger('click')
+    expect(store.importCloudResources).toHaveBeenCalledWith({ provider: 'docker', selectedNodeIds: ['c'], profileId: 'h2' })
+  })
+
   it('shows Vercel deployment coverage in the preview', async () => {
     const store = useArchitectureStore()
     store.previewCloudResources = vi.fn(async () => {

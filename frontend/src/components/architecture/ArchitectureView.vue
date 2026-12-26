@@ -34,6 +34,9 @@
             <button :class="{ active: resourceProvider === 'vercel' }" @click="resourceProvider = 'vercel'"><i data-lucide="triangle"></i> Vercel</button>
             <!-- Proxmox VE (#195): only while its plugin is on in Plugins/Connections. -->
             <button v-if="isProviderOn('proxmox')" :class="{ active: resourceProvider === 'proxmox' }" data-test="add-proxmox-resources" @click="resourceProvider = 'proxmox'"><i data-lucide="server"></i> Proxmox VE</button>
+            <!-- Docker hosts and Databases connections (#197), while their plugins are on. -->
+            <button v-if="isProviderOn('docker')" :class="{ active: resourceProvider === 'docker' }" data-test="add-docker-resources" @click="resourceProvider = 'docker'"><i data-lucide="container"></i> Docker</button>
+            <button v-if="isProviderOn('mysql')" :class="{ active: resourceProvider === 'mysql' }" data-test="add-mysql-resources" @click="resourceProvider = 'mysql'"><i data-lucide="database"></i> Databases</button>
           </div>
         </div>
         <button class="btn sm primary" :disabled="!profileId" @click="creatingProject = true">
@@ -79,6 +82,7 @@
       <ArchitectureGcpDiscoveryPanel v-if="resourceProvider === 'gcp'" @close="closePicker" @imported="pickerImported" />
       <ArchitectureCloudDiscoveryPanel v-if="resourceProvider === 'vercel'" provider="vercel" @close="closePicker" @imported="pickerImported" />
       <ArchitectureCloudDiscoveryPanel v-if="resourceProvider === 'proxmox'" provider="proxmox" @close="closePicker" @imported="pickerImported" />
+      <ArchitectureCloudDiscoveryPanel v-if="['docker', 'mysql'].includes(resourceProvider)" :key="resourceProvider" :provider="resourceProvider" @close="closePicker" @imported="pickerImported" />
     </div>
 
     <div v-else-if="props.settingsOnly" class="architecture-settings-admin">
@@ -255,8 +259,9 @@
               @imported="resourceProvider = ''"
             />
             <ArchitectureCloudDiscoveryPanel
-              v-if="resourceProvider === 'proxmox'"
-              provider="proxmox"
+              v-if="['proxmox', 'docker', 'mysql'].includes(resourceProvider)"
+              :key="resourceProvider"
+              :provider="resourceProvider"
               @close="resourceProvider = ''"
               @imported="resourceProvider = ''"
             />
@@ -443,6 +448,7 @@ const emit = defineEmits([
   'open-observability', 'application-context', 'resource-selected', 'request-resource-picker',
   'open-kubernetes-logs', 'open-kubernetes-detail', 'open-kubernetes-pods',
   'open-aws-resource', 'open-aws-logs', 'resources-imported', 'picker-closed', 'repair-connection',
+  'open-database', 'open-docker',
 ])
 const store = useArchitectureStore()
 const { apiFetch } = useApi()
@@ -1026,6 +1032,8 @@ function handleNodeAction({ action, node } = {}) {
     if (url) window.open(url, '_blank', 'noopener')
     return
   }
+  if (String(action).startsWith('database-open:')) return emit('open-database', String(action).slice('database-open:'.length))
+  if (action === 'docker-detail' && node?.dockerHostId) return emit('open-docker', { hostId: node.dockerHostId, container: node.resourceType === 'docker-container' ? node.name : '' })
   const eventName = NODE_ACTION_EVENTS[action]
   if (eventName && node) emit(eventName, node)
 }
@@ -1138,7 +1146,7 @@ async function ensurePickerReady() {
 async function openResourcePicker(provider = 'aws', { kubeContext = '' } = {}) {
   pickerKubeContext.value = kubeContext
   if (!(await ensurePickerReady())) return
-  resourceProvider.value = ['aws', 'kubernetes', 'gcp', 'vercel', 'proxmox', 'manual'].includes(provider) ? provider : 'aws'
+  resourceProvider.value = ['aws', 'kubernetes', 'gcp', 'vercel', 'proxmox', 'docker', 'mysql', 'manual'].includes(provider) ? provider : 'aws'
   nextTick(() => createIcons({ icons }))
 }
 
