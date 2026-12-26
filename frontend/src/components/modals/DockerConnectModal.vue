@@ -3,7 +3,7 @@
     <div v-if="show" class="modal-overlay" @mousedown.self="$emit('close')">
       <div class="modal-box dk-connect" data-test="docker-connect">
         <div class="modal-header">
-          <span><i data-lucide="container"></i> {{ t('docker.connect.title') }}</span>
+          <span><i data-lucide="container"></i> {{ profileId ? t('docker.connect.editTitle') : t('docker.connect.title') }}</span>
           <button class="btn-close" :aria-label="t('docker.detail.close')" @click="$emit('close')">✕</button>
         </div>
 
@@ -47,10 +47,10 @@
               <button type="button" :class="['auth-mode-tab', { active: sshAuth === 'password' }]" @click="sshAuth = 'password'">{{ t('docker.connect.password') }}</button>
             </div>
             <template v-if="sshAuth === 'key'">
-              <label class="field-label"><span>{{ t('docker.connect.privateKey') }}</span><textarea v-model="keys.DOCKER_SSH_PRIVATE_KEY" class="ctrl-input mono-xs" rows="4" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" data-test="docker-ssh-key"></textarea></label>
+              <label class="field-label"><span>{{ t('docker.connect.privateKey') }}</span><textarea v-model="keys.DOCKER_SSH_PRIVATE_KEY" class="ctrl-input mono-xs" rows="4" :placeholder="profileId ? t('docker.connect.keepSecret') : '-----BEGIN OPENSSH PRIVATE KEY-----'" data-test="docker-ssh-key"></textarea></label>
               <label class="field-label"><span>{{ t('docker.connect.passphrase') }}</span><input v-model="keys.DOCKER_SSH_PASSPHRASE" type="password" class="ctrl-input" /></label>
             </template>
-            <label v-else class="field-label"><span>{{ t('docker.connect.password') }}</span><input v-model="keys.DOCKER_SSH_PASSWORD" type="password" class="ctrl-input" data-test="docker-ssh-password" /></label>
+            <label v-else class="field-label"><span>{{ t('docker.connect.password') }}</span><input v-model="keys.DOCKER_SSH_PASSWORD" type="password" class="ctrl-input" :placeholder="profileId ? t('docker.connect.keepSecret') : ''" data-test="docker-ssh-password" /></label>
             <label class="field-label"><span>{{ t('docker.connect.remoteSocket') }}</span><input v-model="keys.DOCKER_SSH_SOCKET" class="ctrl-input mono-xs" placeholder="/var/run/docker.sock" /></label>
             <label class="field-label"><span>{{ t('docker.connect.hostKey') }}</span><input v-model="keys.DOCKER_SSH_HOST_KEY" class="ctrl-input mono-xs" placeholder="SHA256:…" data-test="docker-ssh-host-key" /></label>
           </template>
@@ -59,8 +59,16 @@
             <label class="field-label"><span>{{ t('docker.connect.url') }}</span><input v-model="keys.DOCKER_HOST_URL" class="ctrl-input mono-xs" placeholder="https://docker-01.lan:2376" data-test="docker-url" /></label>
             <label class="field-label"><span>{{ t('docker.connect.ca') }}</span><textarea v-model="keys.DOCKER_TLS_CA" class="ctrl-input mono-xs" rows="3" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
             <label class="field-label"><span>{{ t('docker.connect.cert') }}</span><textarea v-model="keys.DOCKER_TLS_CERT" class="ctrl-input mono-xs" rows="3" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
-            <label class="field-label"><span>{{ t('docker.connect.tlsKey') }}</span><textarea v-model="keys.DOCKER_TLS_KEY" class="ctrl-input mono-xs" rows="3" placeholder="-----BEGIN PRIVATE KEY-----"></textarea></label>
+            <label class="field-label"><span>{{ t('docker.connect.tlsKey') }}</span><textarea v-model="keys.DOCKER_TLS_KEY" class="ctrl-input mono-xs" rows="3" :placeholder="profileId ? t('docker.connect.keepSecret') : '-----BEGIN PRIVATE KEY-----'"></textarea></label>
           </template>
+
+          <label class="field-label">
+            <span>{{ t('docker.connect.aiAccess') }}</span>
+            <select v-model="keys.DOCKER_AI_ACCESS" class="ctrl-select" data-test="docker-ai-access">
+              <option v-for="level in ['off', 'inventory', 'logs']" :key="level" :value="level">{{ t(`docker.connect.ai.${level}`) }}</option>
+            </select>
+            <small class="text-dim">{{ t('docker.connect.aiHint') }}</small>
+          </label>
 
           <div class="gcloud-info-box dk-warning">{{ t('docker.connect.rootWarning') }}</div>
 
@@ -92,12 +100,17 @@ import { useI18n } from '../../composables/useI18n'
 
 // Docker hosts (#197): a local socket (detected), a remote socket over SSH, or TCP with mutual TLS.
 // "Test" reads only the host's version; an unknown SSH host key is shown to compare and pin.
-const props = defineProps({ show: { type: Boolean, default: false } })
+const props = defineProps({
+  show: { type: Boolean, default: false },
+  // Editing a stored host: its settings come without secrets; an empty secret keeps the stored one.
+  profileId: { type: String, default: '' },
+  profileName: { type: String, default: '' },
+})
 const emit = defineEmits(['close', 'save'])
 const { t } = useI18n()
 const { apiFetch } = useApi()
 
-const EMPTY = { DOCKER_TRANSPORT: 'local', DOCKER_SOCKET: '', DOCKER_SSH_HOST: '', DOCKER_SSH_PORT: '', DOCKER_SSH_USER: '', DOCKER_SSH_PASSWORD: '', DOCKER_SSH_PRIVATE_KEY: '', DOCKER_SSH_PASSPHRASE: '', DOCKER_SSH_HOST_KEY: '', DOCKER_SSH_SOCKET: '', DOCKER_HOST_URL: '', DOCKER_TLS_CA: '', DOCKER_TLS_CERT: '', DOCKER_TLS_KEY: '' }
+const EMPTY = { DOCKER_AI_ACCESS: 'inventory', DOCKER_TRANSPORT: 'local', DOCKER_SOCKET: '', DOCKER_SSH_HOST: '', DOCKER_SSH_PORT: '', DOCKER_SSH_USER: '', DOCKER_SSH_PASSWORD: '', DOCKER_SSH_PRIVATE_KEY: '', DOCKER_SSH_PASSPHRASE: '', DOCKER_SSH_HOST_KEY: '', DOCKER_SSH_SOCKET: '', DOCKER_HOST_URL: '', DOCKER_TLS_CA: '', DOCKER_TLS_CERT: '', DOCKER_TLS_KEY: '' }
 const FIELDS = {
   local: ['DOCKER_SOCKET'],
   ssh: ['DOCKER_SSH_HOST', 'DOCKER_SSH_PORT', 'DOCKER_SSH_USER', 'DOCKER_SSH_PASSWORD', 'DOCKER_SSH_PRIVATE_KEY', 'DOCKER_SSH_PASSPHRASE', 'DOCKER_SSH_HOST_KEY', 'DOCKER_SSH_SOCKET'],
@@ -118,7 +131,7 @@ const shownSockets = computed(() => sockets.value.filter(s => s.state !== 'missi
 
 /** Only the keys of the chosen transport, without empty ones; the other auth's secret is dropped. */
 function chosenKeys() {
-  const out = { DOCKER_TRANSPORT: keys.DOCKER_TRANSPORT }
+  const out = { DOCKER_TRANSPORT: keys.DOCKER_TRANSPORT, DOCKER_AI_ACCESS: keys.DOCKER_AI_ACCESS }
   for (const key of FIELDS[keys.DOCKER_TRANSPORT]) {
     if (keys.DOCKER_TRANSPORT === 'ssh' && sshAuth.value === 'key' && key === 'DOCKER_SSH_PASSWORD') continue
     if (keys.DOCKER_TRANSPORT === 'ssh' && sshAuth.value === 'password' && ['DOCKER_SSH_PRIVATE_KEY', 'DOCKER_SSH_PASSPHRASE'].includes(key)) continue
@@ -144,7 +157,7 @@ async function test() {
   result.value = null
   testError.value = null
   try {
-    result.value = await apiFetch('/api/cloud/docker/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keys: chosenKeys() }) })
+    result.value = await apiFetch('/api/cloud/docker/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keys: chosenKeys(), ...(props.profileId ? { profileId: props.profileId } : {}) }) })
   } catch (e) {
     testError.value = { message: e.message, fingerprint: e.details?.code === 'host_key_unknown' || e.details?.code === 'host_key_changed' ? e.details.fingerprint : null }
   } finally { testing.value = false }
@@ -157,17 +170,24 @@ function pinHostKey() {
 
 async function save() {
   saving.value = true
-  try { emit('save', { name: name.value.trim(), provider: 'docker', category: 'docker', keys: chosenKeys() }) } finally { saving.value = false }
+  try { emit('save', { id: props.profileId || null, name: name.value.trim(), provider: 'docker', category: 'docker', keys: chosenKeys() }) } finally { saving.value = false }
 }
 
-watch(() => props.show, open => {
+watch(() => props.show, async open => {
   if (!open) return
-  name.value = ''
+  name.value = props.profileName || ''
   Object.assign(keys, EMPTY)
   sshAuth.value = 'key'
   result.value = null
   testError.value = null
-  detect()
+  if (props.profileId) {
+    try {
+      const { settings, secrets } = await apiFetch('/api/cloud/docker/connection', { headers: { 'X-Profile-Id': props.profileId } })
+      Object.assign(keys, settings)
+      if (secrets.includes('DOCKER_SSH_PASSWORD') && !secrets.includes('DOCKER_SSH_PRIVATE_KEY')) sshAuth.value = 'password'
+    } catch (e) { testError.value = { message: e.message } }
+  }
+  if (keys.DOCKER_TRANSPORT === 'local') detect()
   nextTick(() => createIcons({ icons }))
 }, { immediate: true })
 </script>

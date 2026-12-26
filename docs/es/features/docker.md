@@ -28,11 +28,15 @@ Quien puede usar un socket de Docker puede correr un contenedor privilegiado en 
 ## Qué ves
 
 - **Resumen** — contenedores en ejecución y detenidos, proyectos Compose, imágenes y su tamaño, imágenes sin tag, volúmenes (y cuántos no usa ningún contenedor), redes, y el sistema operativo, kernel, CPUs, memoria y driver de almacenamiento del host.
-- **Contenedores** — nombre, imagen, estado, puertos publicados, proyecto y servicio Compose. Haz clic en uno para ver su configuración (comando, política de reinicio, salud, usuario, modo privilegiado, límites, puertos, montajes y entorno, con los valores de nombres sensibles ocultos), sus logs (últimas 100–5000 líneas, stdout y stderr separados, sin colores, con seguimiento opcional cada 3 s) y estadísticas (CPU, memoria, red, disco y PIDs cada 5 s).
+- **Contenedores** — nombre, imagen, estado, puertos publicados, proyecto y servicio Compose. Haz clic en uno para ver su configuración (comando, política de reinicio, salud, usuario, modo privilegiado, límites, puertos, montajes y entorno, con los valores de nombres sensibles ocultos, también los de opciones del comando con nombre de secreto), sus logs (últimas 100–5000 líneas, stdout y stderr separados, sin colores, con seguimiento opcional cada 3 s) y estadísticas (CPU, memoria, red, disco y PIDs cada 5 s).
 - **Proyectos Compose, Imágenes, Volúmenes, Redes** — desde las etiquetas de Compose y las listas del motor.
 
 Una lista que el motor rechaza lo dice; las demás se siguen mostrando.
 
+## Advisor y agentes de IA
+
+La sección **Advisor** lista los hallazgos de buenas prácticas del host (mira [Advisor de Docker](advisor.md#advisor-de-docker)). Los agentes de IA leen el host por MCP dentro de lo que permitas en la configuración del host (ícono de lápiz): **Nada**, **Inventario, configuración y Advisor** (por defecto) o **También logs y estadísticas de contenedores**. Subirlo requiere la app de escritorio de KUA. Mira [Agentes de IA](ai-agents.md).
+
 ## Todavía no
 
-Iniciar, detener y eliminar contenedores, el Docker Advisor (#198), exec en un contenedor y los logs en log intelligence llegan en etapas siguientes.
+Iniciar, detener y eliminar contenedores, exec en un contenedor y los logs en log intelligence llegan en etapas siguientes.

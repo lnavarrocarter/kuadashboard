@@ -81,3 +81,40 @@ test('only Docker profiles are Docker hosts', async () => {
   await assert.rejects(readDockerKeys('m', store), { kind: 'not_found' });
   await assert.rejects(readDockerKeys('', store), { kind: 'invalid_profile' });
 });
+
+test('AI agents read a host within its DOCKER_AI_ACCESS, also from the cache; the Advisor is scoped per host', async () => {
+  const seen = [];
+  let access = 'inventory';
+  const recorded = [];
+  const posture = () => ({ list: () => [], now: () => 0, record: scope => recorded.push(scope), alertAcceptances: () => {}, cacheLatest: () => {} });
+  const app = await serve({ readKeys: async () => ({ DOCKER_TRANSPORT: 'local', DOCKER_SOCKET: '/s.sock', DOCKER_AI_ACCESS: access }), detect: async () => [], createClient: fakeClient(seen), posture, listHosts: async () => [{ id: 'h1', name: 'laptop', transport: 'local', aiAccess: access }] });
+  const agent = { 'X-Profile-Id': 'h1', 'X-KUA-Actor': 'mcp' };
+  try {
+    assert.equal((await app.request('/inventory', { headers: { 'X-Profile-Id': 'h1' } })).status, 200);
+    assert.equal((await app.request('/inventory', { headers: agent })).status, 200);
+    assert.equal((await app.request('/containers/web', { headers: agent })).status, 200);
+    const logs = await app.request('/containers/web/logs', { headers: agent });
+    assert.deepEqual([logs.status, logs.body.code], [403, 'policy']);
+    access = 'off';
+    const cached = await app.request('/inventory', { headers: agent });
+    assert.deepEqual([cached.status, cached.body.code], [403, 'policy'], 'the cache does not bypass the policy');
+    assert.equal((await app.request('/advisor', { headers: agent })).status, 403);
+    access = 'inventory';
+    const advisor = await app.request('/advisor', { headers: { 'X-Profile-Id': 'h1' } });
+    assert.equal(advisor.status, 200);
+    assert.ok(Array.isArray(advisor.body.findings));
+    assert.equal(advisor.body.posture.acceptanceScope, 'docker:h1');
+    assert.deepEqual(recorded, ['docker:h1:engine']);
+    assert.equal((await app.request('/advisor', { headers: { 'X-Profile-Id': 'h1' } })).body.fromCache, true);
+    assert.deepEqual((await app.request('/hosts')).body.hosts, [{ id: 'h1', name: 'laptop', transport: 'local', aiAccess: 'inventory' }]);
+  } finally { await app.close(); }
+});
+
+test('a host is edited without its secrets coming back, and only by the person', async () => {
+  const app = await serve({ readKeys: async () => ({ DOCKER_TRANSPORT: 'ssh', DOCKER_SSH_HOST: 'pve', DOCKER_SSH_USER: 'kua', DOCKER_SSH_PRIVATE_KEY: 'KEY', DOCKER_AI_ACCESS: 'logs' }), detect: async () => [] });
+  try {
+    const person = await app.request('/connection', { headers: { 'X-Profile-Id': 'h1' } });
+    assert.deepEqual(person.body, { settings: { DOCKER_TRANSPORT: 'ssh', DOCKER_SSH_HOST: 'pve', DOCKER_SSH_USER: 'kua', DOCKER_AI_ACCESS: 'logs' }, secrets: ['DOCKER_SSH_PRIVATE_KEY'] });
+    assert.equal((await app.request('/connection', { headers: { 'X-Profile-Id': 'h1', 'X-KUA-Actor': 'mcp' } })).status, 403);
+  } finally { await app.close(); }
+});

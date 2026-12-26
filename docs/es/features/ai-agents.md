@@ -72,6 +72,10 @@ Todas leen, excepto `apply_application_change`, que aplica un cambio de KUApps q
 | `run_read_query` (nivel 2) | Un SELECT, SHOW, DESCRIBE o EXPLAIN revisado: solo lectura, límites de filas y tamaño, columnas sensibles enmascaradas |
 | `preview_database_change` (nivel 3) | Propone un cambio: KUA lo ensaya, lo deshace y espera a que lo apruebes en la app de escritorio |
 | `get_database_change` | El estado de un cambio propuesto: pendiente, aplicado, abortado, fallido, rechazado, vencido, cancelado (se eliminó su conexión) o desconocido |
+| `list_docker_hosts` | Hosts Docker y Podman (id, nombre, transporte) con lo que permites leer a los agentes: `off`, `inventory` (por defecto) o `logs`. Nunca credenciales |
+| `docker_inventory` (inventory) | El motor y los totales de un host, sus contenedores, proyectos Compose, imágenes, volúmenes o redes (`section`, `filter`) |
+| `docker_container` (inventory, logs) | La configuración de un contenedor con los valores sensibles del entorno ocultos; con `logs: true` y un host que permita logs, sus últimas líneas de log y una muestra de estadísticas |
+| `docker_advisor` (Pro, inventory) | Hallazgos del Advisor de Docker de un host (mira [Advisor de Docker](advisor.md#advisor-de-docker)), caché de 5 min |
 
 Las herramientas del Advisor y de logs aceptan `format` (`markdown` por defecto, o `json` para los datos crudos) y `lang` (`en` o `es`). `profile` acepta el id o el nombre de un perfil de KUA, o el nombre de un perfil de la CLI de AWS o de una configuración de gcloud de este equipo (por ejemplo `prod`), así el agente puede trabajar antes de agregar el perfil a KUA. Se puede omitir cuando hay un solo perfil de ese proveedor.
 
@@ -85,6 +89,7 @@ La API local de KUA no tiene inicio de sesión: cualquier programa que corre com
 
 - encender **Acceso de agentes de IA (MCP)**, o dejar que los agentes cambien KUApps;
 - ampliar lo que pueden hacer los agentes en una conexión MySQL: un nivel más alto, **DDL en producción**, más esquemas o todos, menos columnas enmascaradas, pasar de producción a otro entorno, o cambiar el host, los usuarios, las contraseñas o el TLS de una conexión que los agentes pueden usar. Vale para el formulario de conexión, las importaciones de `.env` y las importaciones desde secretos de AWS o GCP;
+- ampliar lo que los agentes pueden leer de un host Docker (de nada a inventario, o de inventario a logs);
 - exportar un perfil con sus secretos;
 - deshacer un cambio de MySQL.
 
@@ -94,7 +99,7 @@ Lo que el token detiene y lo que no: detiene a un agente que llega a KUA solo po
 
 ### Plugins desactivados
 
-Las herramientas de un proveedor cuyo plugin está desactivado en **Plugins/Conexiones** (hoy Vercel y MySQL) no se ofrecen a los agentes: `vercel_advisor` y las herramientas MySQL salen de la lista de herramientas y `vercel` sale de las opciones de proveedor de `list_profiles` y `cloud_resource_inventory`. Llamarlas de todos modos responde `PLUGIN_DISABLED` con dónde activar el plugin. Si KUA no puede decir qué plugins están activos, se ofrece la lista completa, como antes.
+Las herramientas de un proveedor cuyo plugin está desactivado en **Plugins/Conexiones** (hoy Vercel, Databases y Docker) no se ofrecen a los agentes: `vercel_advisor` y las herramientas MySQL salen de la lista de herramientas y `vercel` sale de las opciones de proveedor de `list_profiles` y `cloud_resource_inventory`. Llamarlas de todos modos responde `PLUGIN_DISABLED` con dónde activar el plugin. Si KUA no puede decir qué plugins están activos, se ofrece la lista completa, como antes.
 
 ### Leer MySQL desde un agente
 

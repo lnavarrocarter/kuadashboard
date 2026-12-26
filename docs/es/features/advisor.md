@@ -109,6 +109,17 @@ Con suficientes muestras en la ventana, el asesor añade estas revisiones:
 
 Los archivos SQLite y las tablas DynamoDB no registran carga. Un archivo SQLite no guarda estadísticas de sentencias, y las métricas de DynamoDB son de CloudWatch, que se cobran.
 
+## Advisor de Docker
+
+La sección **Advisor** de un host Docker revisa sus contenedores con lo que responde la API de Docker Engine: un inspect por contenedor (hasta 200) y las listas de imágenes y volúmenes. No lee nada más ni cambia nada.
+
+- **Seguridad:** contenedores privilegiados, capacidades agregadas que alcanzan al host (`SYS_ADMIN`, `NET_ADMIN`, `SYS_PTRACE`…), el socket de Docker o una ruta sensible del host (`/`, `/etc`, `/root`, `/var/lib/docker`…) montados, namespaces de red, PID o IPC del host, puertos publicados en todas las interfaces, variables de entorno con nombre de credencial (por nombre; los valores nunca se guardan), credenciales pasadas en la línea de comandos (`--requirepass x`, `--password=x`), contenedores que corren como root.
+- **Infraestructura:** contenedores no sanos, reinicios en bucle, terminados por memoria (OOM), terminados con error, contenedores en ejecución sin política de reinicio o sin límite de memoria, imágenes sin tag y el disco que ocupan, volúmenes que no usa ningún contenedor.
+- **Arquitectura:** contenedores en ejecución en la red bridge por defecto.
+- **Desarrollo:** tags de imagen flotantes (`:latest` o sin tag), contenedores en ejecución sin healthcheck, un motor anterior a la versión más antigua mantenida (Docker 26, Podman 4).
+
+Los hallazgos se aceptan y silencian, quedan en el historial de postura y se programan como en los demás Advisors; el alcance es el host.
+
 ## Análisis programado
 
 Debajo de los hallazgos, **Análisis programado** hace que KUA analice ese alcance por su cuenta, así el historial y las alertas de postura avanzan aunque nadie tenga el resumen abierto: cada 6, 12 o 24 horas en Pro, y también cada hora en Team. Un análisis programado llama a la misma ruta que el resumen, así sus resultados coinciden con un escaneo manual.
@@ -118,6 +129,7 @@ Debajo de los hallazgos, **Análisis programado** hace que KUA analice ese alcan
 | AWS | Las mismas APIs de control que el resumen | Gratis |
 | GCP | Unas 20 lecturas del resumen | Las listas de Storage y Secret Manager tienen costo: alrededor de USD 0,001 al mes cada 6 horas |
 | Kubernetes | El cluster | Gratis. Corre mientras ese contexto sea el activo en KUA; si no, espera |
+| Docker | La API de Docker Engine del host | Gratis |
 | KUApps | Datos que KUA ya tiene | Sin llamadas cloud |
 
 El panel muestra el último análisis, el próximo, y por qué uno falló o está en espera. Cada cambio de una programación queda en el audit log.
