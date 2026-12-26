@@ -109,6 +109,17 @@ With enough samples in the window, the advisor adds these checks:
 
 SQLite files and DynamoDB tables record no workload. A SQLite file keeps no statement statistics, and DynamoDB metrics are CloudWatch's, which are billed.
 
+## Docker advisor
+
+The **Advisor** section of a Docker host checks its containers from what the Engine API answers: one inspect per container (up to 200), and the image and volume lists. It reads nothing else and changes nothing.
+
+- **Security:** privileged containers, added capabilities that reach the host (`SYS_ADMIN`, `NET_ADMIN`, `SYS_PTRACE`…), the Docker socket or a sensitive host path (`/`, `/etc`, `/root`, `/var/lib/docker`…) mounted, host network, PID or IPC namespaces, ports published on every interface, environment variables named like credentials (by name; values are never kept), credentials passed on the command line (`--requirepass x`, `--password=x`), containers running as root.
+- **Infrastructure:** unhealthy containers, restart loops, OOM kills, containers that exited with an error, running containers without a restart policy or a memory limit, untagged images and the disk they take, volumes no container uses.
+- **Architecture:** running containers on the default bridge network.
+- **Development:** floating image tags (`:latest` or none), running containers without a healthcheck, an engine older than the oldest maintained version (Docker 26, Podman 4).
+
+Findings are accepted and silenced, recorded in the posture history and scheduled like the other Advisors; the scope is the host.
+
 ## Scheduled analysis
 
 Below the findings, **Scheduled analysis** makes KUA analyse that scope on its own, so the history and the posture alerts keep moving while nobody has the overview open: every 6, 12 or 24 hours on Pro, and also every hour on Team. A scheduled run calls the same route as the overview, so its results match an interactive scan.
@@ -118,6 +129,7 @@ Below the findings, **Scheduled analysis** makes KUA analyse that scope on its o
 | AWS | The same control-plane APIs as the overview | Free |
 | GCP | About 20 list calls of the overview | The Storage and Secret Manager lists are billed: about USD 0.001 a month every 6 hours |
 | Kubernetes | The cluster | Free. It runs while that context is the active one in KUA; otherwise it waits |
+| Docker | The host's Engine API | Free |
 | KUApps | Data KUA already has | No cloud call |
 
 The panel shows the last run, the next one, and why a run failed or is waiting. Every change of a schedule is recorded in the audit log.

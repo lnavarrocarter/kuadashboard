@@ -77,6 +77,22 @@ describe('DockerView (#197)', () => {
     expect(wrapper.find('.dk-line.stderr').exists()).toBe(true)
   })
 
+  it('the Advisor section reads the host\'s findings and shows them', async () => {
+    const report = {
+      generatedAt: '2026-12-26T12:00:00Z', categories: ['security', 'infrastructure', 'architecture', 'development'], unavailable: [], fromCache: false,
+      summary: { security: { high: 1, medium: 0, low: 0, findings: 1, passed: 7, checks: 8 }, infrastructure: { high: 0, medium: 0, low: 0, findings: 0, passed: 8, checks: 8 }, architecture: { high: 0, medium: 0, low: 0, findings: 0, passed: 1, checks: 1 }, development: { high: 0, medium: 0, low: 0, findings: 0, passed: 3, checks: 3 } },
+      findings: [{ id: 'docker.socket_mounted', category: 'security', severity: 'high', count: 1, params: {}, docs: null, resources: [{ kind: 'container', name: 'portainer' }], truncated: false }],
+    }
+    const calls = respond(url => (url.includes('/advisor') ? [200, report] : [200, INVENTORY]))
+    const wrapper = mount(DockerView, { props: { profileId: 'p1', activeService: 'overview' } })
+    await flushPromises()
+    expect(calls.some(call => call.url.includes('/advisor'))).toBe(false)
+    await wrapper.setProps({ activeService: 'advisor' })
+    await flushPromises()
+    expect(calls.find(call => call.url.includes('/api/cloud/docker/advisor')).headers['X-Profile-Id']).toBe('p1')
+    expect(wrapper.get('[data-test="docker-advisor"]').text()).toContain('mount the Docker socket')
+  })
+
   it('an error says why the host could not be read', async () => {
     respond(() => [403, { error: 'KUA may not open /var/run/docker.sock', code: 'forbidden' }])
     const wrapper = mount(DockerView, { props: { profileId: 'p1' } })
@@ -116,8 +132,32 @@ describe('DockerConnectModal (#197)', () => {
     modal.querySelector('[data-test="docker-save"]').click()
     const [saved] = wrapper.emitted('save')[0]
     expect(saved).toMatchObject({ name: 'pve-docker', provider: 'docker' })
-    expect(saved.keys).toEqual({ DOCKER_TRANSPORT: 'ssh', DOCKER_SSH_HOST: 'pve', DOCKER_SSH_USER: 'kua', DOCKER_SSH_PRIVATE_KEY: '-----BEGIN OPENSSH PRIVATE KEY-----', DOCKER_SSH_HOST_KEY: 'SHA256:abc' })
+    expect(saved.keys).toEqual({ DOCKER_TRANSPORT: 'ssh', DOCKER_AI_ACCESS: 'inventory', DOCKER_SSH_HOST: 'pve', DOCKER_SSH_USER: 'kua', DOCKER_SSH_PRIVATE_KEY: '-----BEGIN OPENSSH PRIVATE KEY-----', DOCKER_SSH_HOST_KEY: 'SHA256:abc' })
     expect(calls.filter(call => call.method === 'POST').every(call => call.url.endsWith('/api/cloud/docker/test'))).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('edits a stored host: loads its settings without secrets, tests with the stored ones, saves the agent access', async () => {
+    const calls = respond((url) => {
+      if (url.endsWith('/connection')) return [200, { settings: { DOCKER_TRANSPORT: 'ssh', DOCKER_SSH_HOST: 'pve', DOCKER_SSH_USER: 'kua', DOCKER_SSH_HOST_KEY: 'SHA256:abc', DOCKER_AI_ACCESS: 'inventory' }, secrets: ['DOCKER_SSH_PASSWORD'] }]
+      return [200, { ok: true, engine: 'docker', version: '27.3.1', latencyMs: 9 }]
+    })
+    const wrapper = mount(DockerConnectModal, { props: { show: false, profileId: 'h1', profileName: 'pve-docker' }, attachTo: document.body })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    const modal = document.body.querySelector('[data-test="docker-connect"]')
+    expect(modal.querySelector('[data-test="docker-name"]').value).toBe('pve-docker')
+    expect(modal.querySelector('[data-test="docker-ssh-host"]').value).toBe('pve')
+    expect(modal.querySelector('[data-test="docker-ssh-password"]').getAttribute('placeholder')).toContain('keep')
+    const select = modal.querySelector('[data-test="docker-ai-access"]')
+    select.value = 'logs'; select.dispatchEvent(new Event('change'))
+    modal.querySelector('[data-test="docker-test"]').click()
+    await flushPromises()
+    expect(calls.find(call => call.method === 'POST').body.profileId).toBe('h1')
+    modal.querySelector('[data-test="docker-save"]').click()
+    const [saved] = wrapper.emitted('save')[0]
+    expect(saved.id).toBe('h1')
+    expect(saved.keys).toEqual({ DOCKER_TRANSPORT: 'ssh', DOCKER_AI_ACCESS: 'logs', DOCKER_SSH_HOST: 'pve', DOCKER_SSH_USER: 'kua', DOCKER_SSH_HOST_KEY: 'SHA256:abc' })
     wrapper.unmount()
   })
 })

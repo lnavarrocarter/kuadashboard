@@ -28,11 +28,15 @@ Whoever can use a Docker socket can run a privileged container on that host. KUA
 ## What you see
 
 - **Overview** — running and stopped containers, Compose projects, images and their size, untagged images, volumes (and how many no container uses), networks, and the host's OS, kernel, CPUs, memory and storage driver.
-- **Containers** — name, image, state, published ports, Compose project and service. Click one to see its configuration (command, restart policy, health, user, privileged mode, limits, ports, mounts and environment, with values whose names look sensitive masked), its logs (last 100–5000 lines, stdout and stderr apart, colours removed, optionally followed every 3 s) and stats (CPU, memory, network, disk and PIDs every 5 s).
+- **Containers** — name, image, state, published ports, Compose project and service. Click one to see its configuration (command, restart policy, health, user, privileged mode, limits, ports, mounts and environment, with values whose names look sensitive masked, also secret-looking flags of the command), its logs (last 100–5000 lines, stdout and stderr apart, colours removed, optionally followed every 3 s) and stats (CPU, memory, network, disk and PIDs every 5 s).
 - **Compose projects, Images, Volumes, Networks** — from the Compose labels and the engine's lists.
 
 A list the engine refuses says so; the others are still shown.
 
+## Advisor and AI agents
+
+The **Advisor** section lists good-practice findings for the host (see [Docker advisor](advisor.md#docker-advisor)). AI agents read the host through MCP within what you allow in the host's settings (pencil icon): **Nothing**, **Inventory, configuration and Advisor** (the default) or **Also container logs and stats**. Raising it needs the KUA desktop app. See [AI agents](ai-agents.md).
+
 ## Not yet
 
-Starting, stopping and removing containers, the Docker Advisor (#198), exec into a container, and logs in log intelligence come in later stages.
+Starting, stopping and removing containers, exec into a container, and logs in log intelligence come in later stages.

@@ -127,6 +127,20 @@
         </div>
       </template>
 
+      <!-- Advisor (#198) -->
+      <div v-if="activeService === 'advisor'" class="tab-panel" data-test="docker-advisor">
+        <AdvisorPanel
+          :report="advisor"
+          :loading="advisorLoading"
+          :error="advisorError"
+          refreshable
+          storage-key="advisor.docker"
+          :brief-context="{ [t('docker.title')]: inventory?.server?.name || '' }"
+          @refresh="loadAdvisor(true)"
+          @posture-changed="loadAdvisor(false)"
+        />
+      </div>
+
       <!-- A container: configuration, logs, stats -->
       <aside v-if="selected && activeService === 'containers'" class="dk-detail" data-test="docker-detail">
         <header>
@@ -193,6 +207,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { createIcons, icons } from 'lucide'
 import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
+import AdvisorPanel from '../advisor/AdvisorPanel.vue'
 
 // Docker hosts (#197): the inventory of the selected host, read-only, and one container's
 // configuration, logs and stats on demand. Logs are followed by reading the new lines every 3 s.
@@ -221,6 +236,10 @@ const logFilter = ref('')
 const follow = ref(false)
 const stats = ref(null)
 const logBox = ref(null)
+const advisor = ref(null)
+const advisorLoading = ref(false)
+const advisorError = ref('')
+let advisorFor = ''
 let sequence = 0
 let timer = null
 
@@ -277,6 +296,23 @@ async function load(refresh = false) {
   }
 }
 
+async function loadAdvisor(refresh = false) {
+  if (!props.profileId) return
+  const profile = props.profileId
+  advisorLoading.value = true
+  advisorError.value = ''
+  try {
+    const report = await apiFetch(`/api/cloud/docker/advisor${refresh ? '?refresh=1' : ''}`, { headers: headers() })
+    if (profile !== props.profileId) return
+    advisor.value = report
+    advisorFor = profile
+  } catch (e) {
+    if (profile === props.profileId) advisorError.value = e.message
+  } finally {
+    if (profile === props.profileId) advisorLoading.value = false
+  }
+}
+
 function stopTimer() { if (timer) { clearInterval(timer); timer = null } }
 
 async function loadDetail() {
@@ -318,9 +354,13 @@ function select(container) {
 
 watch(follow, on => { if (detailTab.value !== 'logs') return; stopTimer(); if (on) timer = setInterval(loadLogs, FOLLOW_MS) })
 watch(selected, value => { if (!value) stopTimer() })
-watch(() => props.profileId, () => { selected.value = null; inventory.value = null; load() })
-watch(() => props.activeService, () => { filter.value = ''; nextTick(() => createIcons({ icons })) })
-onMounted(() => load())
+watch(() => props.profileId, () => { selected.value = null; inventory.value = null; advisor.value = null; load(); if (props.activeService === 'advisor') loadAdvisor() })
+watch(() => props.activeService, service => {
+  filter.value = ''
+  if (service === 'advisor' && advisorFor !== props.profileId) loadAdvisor()
+  nextTick(() => createIcons({ icons }))
+})
+onMounted(() => { load(); if (props.activeService === 'advisor') loadAdvisor() })
 onBeforeUnmount(stopTimer)
 </script>
 

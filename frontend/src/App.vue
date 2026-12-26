@@ -144,7 +144,8 @@
           <button class="btn btn-icon" :title="t('proxmox.deleteProfile')" :disabled="!proxmoxProfileId" @click="deleteConnectionConfirm('proxmox')"><i data-lucide="trash-2"></i></button>
         </template>
         <template v-else-if="activeProvider === 'docker'">
-          <button class="btn btn-icon" :title="t('docker.addProfile')" data-test="docker-add-host" @click="modals.dockerConnect = true"><i data-lucide="plus-circle"></i></button>
+          <button class="btn btn-icon" :title="t('docker.addProfile')" data-test="docker-add-host" @click="openDockerConnect('')"><i data-lucide="plus-circle"></i></button>
+          <button class="btn btn-icon" :title="t('docker.editProfile')" :disabled="!dockerProfileId" data-test="docker-edit-host" @click="openDockerConnect(dockerProfileId)"><i data-lucide="pencil"></i></button>
           <button class="btn btn-icon" :title="t('docker.deleteProfile')" :disabled="!dockerProfileId" @click="deleteConnectionConfirm('docker')"><i data-lucide="trash-2"></i></button>
         </template>
         <template v-else-if="activeProvider === 'mysql'">
@@ -497,7 +498,7 @@
             @filters-change="(tab, filters) => { gcpFiltersByTab[tab] = filters }" @resource-change="(tab, key) => { gcpResourceByTab[tab] = key }" @manage-connections="openEnvManager" />
           <VercelView  ref="vercelViewRef" v-else-if="activeProvider === 'vercel'" :active-service="vercelTab" :application-id="activeApplicationContext?.provider === 'vercel' ? activeApplicationContext.id : ''" :environment="activeApplicationContext?.provider === 'vercel' ? activeApplicationContext.environment : ''" @open-architecture="openApplicationArchitecture" />
           <ProxmoxView v-else-if="activeProvider === 'proxmox'" :profile-id="proxmoxProfileId" :active-service="proxmoxTab" @add-connection="openAddConnection('proxmox')" />
-          <DockerView v-else-if="activeProvider === 'docker'" :profile-id="dockerProfileId" :active-service="dockerTab" @add-connection="modals.dockerConnect = true" />
+          <DockerView v-else-if="activeProvider === 'docker'" :profile-id="dockerProfileId" :active-service="dockerTab" @add-connection="openDockerConnect('')" />
           <RedisView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace' && mysqlProfileId && isRedisEngine(databaseEngineOf(mysqlProfileId))" :key="mysqlProfileId" :profile-id="mysqlProfileId" :active-service="mysqlTab" @navigate="tab => { mysqlTab = tab }" />
           <MongoView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace' && mysqlProfileId && isMongoEngine(databaseEngineOf(mysqlProfileId))" :key="mysqlProfileId" :profile-id="mysqlProfileId" :active-service="mysqlTab" @navigate="tab => { mysqlTab = tab }" />
           <DynamoView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace' && mysqlProfileId && isDynamoEngine(databaseEngineOf(mysqlProfileId))" :key="mysqlProfileId" :profile-id="mysqlProfileId" :active-service="mysqlTab" @navigate="tab => { mysqlTab = tab }" />
@@ -595,7 +596,7 @@
     <KubeconfigModal  :show="modals.kubeconfig"                                              @close="modals.kubeconfig = false" />
     <HelpModal        :show="modals.help" :initial-tab="helpTab"                             @close="modals.help = false; helpTab = ''" />
     <BlockedNotice />
-    <DockerConnectModal :show="modals.dockerConnect" @close="modals.dockerConnect = false" @save="onDockerSave" />
+    <DockerConnectModal :show="modals.dockerConnect" :profile-id="modalData.dockerProfileId" :profile-name="dockerProfiles.find(p => p.id === modalData.dockerProfileId)?.name || ''" @close="modals.dockerConnect = false" @save="onDockerSave" />
     <DatabaseConnectModal
       :show="modals.databaseConnect"
       :profile-id="modalData.databaseProfileId"
@@ -809,6 +810,7 @@ const DOCKER_SIDEBAR = [
   { id: 'images', labelKey: 'docker.section.images' },
   { id: 'volumes', labelKey: 'docker.section.volumes' },
   { id: 'networks', labelKey: 'docker.section.networks' },
+  { id: 'advisor', labelKey: 'docker.section.advisor' },
 ]
 
 const MYSQL_SIDEBAR = [
@@ -1098,6 +1100,7 @@ window.addEventListener('kua:open-help', event => {
 const modals    = reactive({ delete: false, deleteContext: false, scale: false, yaml: false, portForward: false, kubeconfig: false, help: false, kubeAction: false, addConnection: false, databaseConnect: false, dockerConnect: false })
 const modalData = reactive({
   databaseProfileId: '',
+  dockerProfileId: '',
   deleteMsg: '',
   deleteContextMsg: '', deleteContextName: '',
   scaleName: '', scaleCurrent: 0, scalePending: null,
@@ -1381,6 +1384,10 @@ async function openAdvisorAlert(alert) {
     if (known && vercelProfileId.value !== scope.profileId) { vercelProfileId.value = scope.profileId; onVercelProfileChange() }
     vercelTab.value = 'overview'
     await setProvider('vercel')
+  } else if (scope.provider === 'docker') {
+    if (scope.profileId && dockerProfiles.value.some(profile => profile.id === scope.profileId)) dockerProfileId.value = scope.profileId
+    dockerTab.value = 'advisor'
+    await setProvider('docker')
   } else if (scope.provider === 'kubernetes') {
     await setProvider('kubernetes')
     cloudView.value = 'kube-overview'
@@ -1661,12 +1668,16 @@ async function handleConnectionSave(payload) {
   }
 }
 // Docker hosts (#197): stored as a profile of provider "docker".
-async function onDockerSave({ name, category, provider, keys }) {
-  const created = await envStore.createProfile({ name, category, provider, keys })
-  if (!created) return toast(envStore.error || t('docker.connect.saveFailed'), 'error')
+function openDockerConnect(profileId) {
+  modalData.dockerProfileId = profileId
+  modals.dockerConnect = true
+}
+async function onDockerSave({ id, name, category, provider, keys }) {
+  const saved = id ? await envStore.updateProfile(id, { name, category, keys }) : await envStore.createProfile({ name, category, provider, keys })
+  if (!saved) return toast(envStore.error || t('docker.connect.saveFailed'), 'error')
   modals.dockerConnect = false
-  dockerProfileId.value = created.id
-  toast(t('docker.connect.saved', { name }), 'success')
+  dockerProfileId.value = saved.id
+  toast(t(id ? 'docker.connect.updated' : 'docker.connect.saved', { name }), 'success')
   nextTick(() => createIcons({ icons }))
 }
 async function deleteConnectionConfirm(provider) {

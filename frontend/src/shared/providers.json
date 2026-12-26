@@ -7,7 +7,7 @@
     { "id": "vercel", "label": "Vercel", "plugin": "vercel", "view": true, "cloudApi": true, "advisor": true, "observability": true, "scopes": true },
     { "id": "proxmox", "label": "Proxmox", "plugin": "proxmox", "view": true, "cloudApi": true, "advisor": false, "observability": false, "scopes": true },
     { "id": "mysql", "label": "Databases", "plugin": "mysql", "view": true, "cloudApi": true, "advisor": false, "observability": false, "scopes": false },
-    { "id": "docker", "label": "Docker", "plugin": "docker", "view": true, "cloudApi": true, "advisor": false, "observability": false, "scopes": false },
+    { "id": "docker", "label": "Docker", "plugin": "docker", "view": true, "cloudApi": true, "advisor": true, "observability": false, "scopes": false },
     { "id": "generic", "label": "Generic", "plugin": null, "view": false, "cloudApi": false, "advisor": false, "observability": true, "scopes": false }
   ]
 }
