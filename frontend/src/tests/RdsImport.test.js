@@ -182,6 +182,37 @@ describe('Managed caches import (#551)', () => {
     wrapper.unmount()
   })
 
+  it('an imported ElastiCache cache signs in with AWS IAM: the cache name and kind, a user, a profile, no password', async () => {
+    const listed = { region: 'eu-west-1', skipped: [], items: [{ kind: 'serverless', id: 'Sessions', arn: 'arn:aws:elasticache:eu-west-1:1:serverlesscache:sessions', engine: 'redis', flavor: 'valkey', version: '8', host: 'sessions-abc.serverless.euw1.cache.amazonaws.com', port: 6379, mode: 'cluster', tls: true, auth: 'acl', public: false }] }
+    const calls = respond(url => (url.startsWith('/api/cloud/mysql/import/aws') ? [200, listed] : url === '/api/cloud/aws/local-profiles' ? [200, []] : url === '/api/cloud/mysql/test' ? [200, { ok: true, version: '8.0', engine: 'valkey', grants: [] }] : [200, {}]))
+    useEnvStore().profiles = [{ id: 'aws-1', name: 'Prod', provider: 'aws' }]
+    const wrapper = mount(DatabaseConnectModal, { props: { show: true }, attachTo: document.body, global: { stubs: { Teleport: true } } })
+    await flushPromises()
+    await wrapper.get('[data-test="db-engine-redis"]').trigger('click')
+    await wrapper.get('[data-test="db-import-open"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="db-import-profile"]').setValue('aws-1')
+    await wrapper.get('[data-test="db-import-list"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="db-import-item-Sessions"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[data-test="db-auth-modes"] button').map(button => button.attributes('data-test'))).toEqual(['db-auth-password', 'db-auth-aws-iam'])
+    await wrapper.get('[data-test="db-auth-aws-iam"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.vm.form).toMatchObject({ cacheName: 'Sessions', cacheKind: 'serverless', awsProfile: 'aws-1', awsRegion: 'eu-west-1' })
+    expect(wrapper.find('[data-test="db-password"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="db-iam-hint"]').text()).toContain('elasticache:Connect')
+    // The IAM user is required.
+    expect(wrapper.get('[data-test="db-test"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="db-user"]').setValue('kua-reader')
+    await wrapper.get('[data-test="db-test"]').trigger('click')
+    await flushPromises()
+    const keys = calls.find(call => call.url === '/api/cloud/mysql/test').body.keys
+    expect(keys).toMatchObject({ DB_ENGINE: 'redis', MYSQL_USER: 'kua-reader', MYSQL_TLS: 'verify', DB_AUTH: 'aws-iam', DB_AWS_PROFILE: 'aws-1', DB_AWS_REGION: 'eu-west-1', DB_CACHE_NAME: 'Sessions', DB_CACHE_KIND: 'serverless', DB_REDIS_MODE: 'cluster' })
+    expect(keys.MYSQL_PASSWORD).toBeUndefined()
+    wrapper.unmount()
+  })
+
   it('Memorystore fills its private IP and verifies the chain against the instance\'s CA', async () => {
     const listed = { project: 'acme', items: [{ kind: 'memorystore', id: 'cache', engine: 'redis', flavor: 'redis', version: 'REDIS_7_2', region: 'europe-west1-b', host: '10.1.0.3', port: 6378, mode: 'standalone', tls: true, auth: 'token', ca: 'CA-PEM', public: false }] }
     respond(url => (url === '/api/cloud/gcp/gcloud-configs' ? [200, [{ name: 'dev' }]] : url.startsWith('/api/cloud/mysql/import/gcp') ? [200, listed] : [200, {}]))

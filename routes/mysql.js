@@ -69,6 +69,7 @@ const { sqliteAgentExplain, sqliteAgentRead } = require('../lib/sqlite/agentRead
 const sqliteReads = require('../lib/sqlite/structure');
 const { evaluateSqliteAdvisor, readSqliteAdvisorFacts } = require('../lib/sqlite/advisor');
 const { checkEndpoint, checkRegion, createDynamoClient } = require('../lib/dynamodb/client');
+const { CACHE_NAME: ELASTICACHE_NAME } = require('../lib/databases/elasticacheIam');
 const dynamoReads = require('../lib/dynamodb/reads');
 const { checkEmulator: checkFirestoreEmulator, checkTarget: checkFirestoreTarget, createFirestoreClient } = require('../lib/firestore/client');
 const firestoreReads = require('../lib/firestore/reads');
@@ -287,7 +288,8 @@ function iamFromKeys(keys, engine, tls) {
   const auth = String(keys.DB_AUTH || 'password').toLowerCase();
   if (auth === 'password') return null;
   if (!['aws-iam', 'gcp-iam'].includes(auth)) throw Object.assign(new Error('DB_AUTH must be "password", "aws-iam" or "gcp-iam"'), { kind: 'invalid_profile' });
-  if (!['mysql', 'postgres'].includes(engine)) throw Object.assign(new Error('IAM sign-in is for MySQL, MariaDB and PostgreSQL on RDS, Aurora and Cloud SQL'), { kind: 'invalid_profile' });
+  if (!['mysql', 'postgres', 'redis'].includes(engine)) throw Object.assign(new Error('IAM sign-in is for MySQL, MariaDB and PostgreSQL on RDS, Aurora and Cloud SQL, and for Redis and Valkey on ElastiCache and MemoryDB'), { kind: 'invalid_profile' });
+  if (engine === 'redis' && auth !== 'aws-iam') throw Object.assign(new Error('Redis IAM sign-in is for ElastiCache and MemoryDB: DB_AUTH "aws-iam"'), { kind: 'invalid_profile' });
   if (tls === 'off') throw Object.assign(new Error('IAM sign-in sends its token as the password: turn TLS on for this connection'), { kind: 'invalid_profile' });
   if (keys.MYSQL_SOCKET) throw Object.assign(new Error('IAM sign-in needs the host name of the server, not a socket'), { kind: 'invalid_profile' });
   // Cloud SQL (gcp-iam): the GCP profile's access token is the password of an IAM database user.
@@ -298,7 +300,16 @@ function iamFromKeys(keys, engine, tls) {
   }
   const awsProfile = String(keys.DB_AWS_PROFILE || '').trim();
   if (!awsProfile || awsProfile.length > 200) throw Object.assign(new Error('IAM sign-in needs DB_AWS_PROFILE, the AWS profile that signs the token'), { kind: 'invalid_profile' });
-  return { provider: 'aws', profile: awsProfile, region: checkRegion(String(keys.DB_AWS_REGION || '').trim() || null) };
+  const region = checkRegion(String(keys.DB_AWS_REGION || '').trim() || null);
+  if (engine !== 'redis') return { provider: 'aws', profile: awsProfile, region };
+  // ElastiCache and MemoryDB (#551): the token names the cache, not the host, and an IAM user.
+  if (String(keys.DB_REDIS_MODE || '').toLowerCase() === 'sentinel') throw Object.assign(new Error('ElastiCache and MemoryDB have no Sentinel: IAM sign-in is for a primary endpoint or a cluster'), { kind: 'invalid_profile' });
+  const cacheKind = String(keys.DB_CACHE_KIND || 'elasticache').toLowerCase();
+  if (!['elasticache', 'serverless', 'memorydb'].includes(cacheKind)) throw Object.assign(new Error('DB_CACHE_KIND must be "elasticache", "serverless" or "memorydb"'), { kind: 'invalid_profile' });
+  const cacheName = String(keys.DB_CACHE_NAME || '').trim();
+  if (!ELASTICACHE_NAME.test(cacheName)) throw Object.assign(new Error('ElastiCache IAM sign-in needs DB_CACHE_NAME: the replication group, serverless cache or MemoryDB cluster name'), { kind: 'invalid_profile' });
+  if (!keys.MYSQL_USER) throw Object.assign(new Error('ElastiCache IAM sign-in needs the user: an IAM-enabled user whose id and name are the same'), { kind: 'invalid_profile' });
+  return { provider: 'aws', profile: awsProfile, region, cacheName, cacheKind };
 }
 
 /** A connection from its keys, stored or typed in the connect dialog and not yet saved (#544). */
@@ -397,7 +408,7 @@ const DIALOG_KEYS = ['DB_ENGINE', 'MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYS
   'DB_CLOUD_RESOURCE', 'DB_TRANSPORT', 'DB_SSM_TARGET', 'DB_CLOUDSQL_INSTANCE', 'DB_CLOUDSQL_PRIVATE_IP', 'DB_SSH_HOST', 'DB_SSH_PORT', 'DB_SSH_USER', 'DB_SSH_HOST_KEY', 'DB_PROXY_HOST', 'DB_PROXY_PORT', 'DB_PROXY_USER',
   'DB_REDIS_MODE', 'DB_REDIS_MASTER', 'DB_REDIS_SENTINELS', 'DB_REDIS_SENTINEL_USER', 'DB_REDIS_NODES',
   'DB_MONGO_SRV', 'DB_MONGO_HOSTS', 'DB_MONGO_REPLICA_SET', 'DB_MONGO_AUTH_SOURCE', 'DB_SQLITE_PATH', 'DB_SQLITE_WRITES', 'DB_DYNAMODB_WRITE_PROFILE', 'DB_FIRESTORE_WRITE_PROFILE',
-  'DB_AWS_PROFILE', 'DB_AWS_REGION', 'DB_DYNAMODB_ENDPOINT', 'DB_AUTH', 'DB_GCP_PROFILE', 'DB_GCP_PROJECT', 'DB_FIRESTORE_DATABASE', 'DB_FIRESTORE_EMULATOR'];
+  'DB_AWS_PROFILE', 'DB_AWS_REGION', 'DB_DYNAMODB_ENDPOINT', 'DB_AUTH', 'DB_GCP_PROFILE', 'DB_GCP_PROJECT', 'DB_FIRESTORE_DATABASE', 'DB_FIRESTORE_EMULATOR', 'DB_CACHE_NAME', 'DB_CACHE_KIND'];
 const DIALOG_SECRETS = ['MYSQL_PASSWORD', 'MYSQL_WRITE_PASSWORD', 'DB_SSH_PASSWORD', 'DB_SSH_PRIVATE_KEY', 'DB_SSH_PASSPHRASE', 'DB_PROXY_PASSWORD', 'DB_REDIS_SENTINEL_PASSWORD'];
 
 function createMysqlRouter({
