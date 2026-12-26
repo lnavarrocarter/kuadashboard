@@ -550,6 +550,8 @@
           : activeProvider === 'gcp' ? 'Google Cloud Platform'
           : activeProvider === 'vercel' ? 'Vercel'
           : activeProvider === 'kuapps' ? `KUApps / ${t('kuapps.applications')}`
+          : activeProvider === 'mysql' ? t('databases.tab')
+          : activeProvider === 'proxmox' ? 'Proxmox VE'
           : activeProvider
         }}</span>
         <span class="sb-spacer"></span>

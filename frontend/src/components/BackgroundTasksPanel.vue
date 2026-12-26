@@ -170,6 +170,8 @@ const DESCRIPTION_KEYS = {
 const PROVIDER_LABELS = {
   aws: 'AWS', gcp: 'Google Cloud', kubernetes: 'Kubernetes', vercel: 'Vercel',
   mixed: 'AWS + Kubernetes', kua: 'KUA', local: 'Local',
+  // The Databases plugin keeps the id "mysql" (#598).
+  mysql: 'Databases',
 }
 const LEGACY_TASK_PROVIDERS = {
   'apm.collection': 'mixed',
