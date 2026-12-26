@@ -199,10 +199,13 @@ export const useTerminalStore = defineStore('terminal', () => {
 
   /** Open a cloud shell tab (future: AWS SSM, GCP Cloud Shell, etc.) */
   function openCloudTab(contextType, label, meta = {}) {
-    const aliases = { ec2: ['aws', 'ssh'], ssm: ['aws', 'ssm'], gcp: ['gcp', 'cloud-shell'], 'gcp-logs': ['gcp', 'logs'], 'gcp-ssh': ['gcp', 'ssh'], vercel: ['vercel', 'deployment-logs'] }
+    const aliases = { ec2: ['aws', 'ssh'], ssm: ['aws', 'ssm'], gcp: ['gcp', 'cloud-shell'], 'gcp-logs': ['gcp', 'logs'], 'gcp-ssh': ['gcp', 'ssh'], vercel: ['vercel', 'deployment-logs'], 'docker-exec': ['docker', 'exec'] }
     const [provider, transport] = aliases[contextType] || [contextType, meta.transport]
     const descriptor = sessionDescriptor({ ...meta, provider, transport, target: meta.target || { instanceId: meta.instanceId } })
-    if (descriptor.target.host) {
+    if (contextType === 'docker-exec') {
+      const existing = tabs.value.find(t => t.type === 'docker-exec' && t.target?.name === descriptor.target.name && t.profileId === descriptor.profileId)
+      if (existing) { activateTab(existing.id); visible.value = true; return existing }
+    } else if (descriptor.target.host) {
       const existing = tabs.value.find(t => t.type === contextType && t.target?.host === descriptor.target.host
         && t.target?.user === descriptor.target.user && t.profileId === descriptor.profileId)
       if (existing) { activateTab(existing.id); visible.value = true; return existing }

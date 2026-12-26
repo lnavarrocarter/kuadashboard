@@ -3,7 +3,9 @@ import { flushPromises, mount } from '@vue/test-utils'
 
 vi.mock('lucide', () => ({ createIcons: vi.fn(), icons: {} }))
 
+import { createPinia, setActivePinia } from 'pinia'
 import DockerView from '../components/cloud/DockerView.vue'
+import { useTerminalStore } from '../stores/useTerminalStore'
 import DockerConnectModal from '../components/modals/DockerConnectModal.vue'
 
 const list = items => ({ available: true, reason: null, items })
@@ -75,6 +77,23 @@ describe('DockerView (#197)', () => {
     expect(calls.some(call => call.url.endsWith('/api/cloud/docker/containers/c1/logs?tail=200'))).toBe(true)
     expect(wrapper.get('[data-test="docker-logs"]').text()).toContain('warn: slow')
     expect(wrapper.find('.dk-line.stderr').exists()).toBe(true)
+  })
+
+  it('a running container opens a shell tab in the terminal; a stopped one offers none', async () => {
+    setActivePinia(createPinia())
+    respond(url => (url.includes('/containers/c1') ? [200, DETAIL] : url.includes('/containers/c2') ? [200, { ...DETAIL, id: 'c2', state: { running: false } }] : [200, INVENTORY]))
+    global.WebSocket = vi.fn(() => ({ addEventListener: vi.fn(), send: vi.fn(), close: vi.fn() }))
+    const wrapper = mount(DockerView, { props: { profileId: 'p1', activeService: 'containers' } })
+    await flushPromises()
+    await wrapper.findAll('[data-test="docker-container-row"]')[0].trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="docker-exec"]').trigger('click')
+    await flushPromises()
+    const tab = useTerminalStore().tabs.find(t => t.type === 'docker-exec')
+    expect(tab).toMatchObject({ provider: 'docker', transport: 'exec', profileId: 'p1', target: { name: 'c1', container: 'shop-web-1' } })
+    await wrapper.findAll('[data-test="docker-container-row"]')[1].trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="docker-exec"]').exists()).toBe(false)
   })
 
   it('the Advisor section reads the host\'s findings and shows them', async () => {

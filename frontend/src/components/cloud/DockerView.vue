@@ -188,6 +188,7 @@
           <span :class="['dk-state', selected.state]">{{ selected.state }}</span>
           <div class="dk-container-actions" data-test="docker-container-actions">
             <button v-for="a in containerActions" :key="a" class="btn sm" :class="{ danger: a === 'remove' }" type="button" :title="t(`docker.actions.title.${a}`)" :data-test="`docker-action-${a}`" @click="openAction(a, selected)">{{ t(`docker.actions.verb.${a}`) }}</button>
+            <button v-if="selected.state === 'running'" class="btn sm" type="button" :title="t('docker.exec.title')" data-test="docker-exec" @click="openShell(selected)"><i data-lucide="terminal"></i> {{ t('docker.exec.button') }}</button>
           </div>
           <div class="dk-tabs">
             <button v-for="tab in ['config', 'logs', 'stats']" :key="tab" type="button" :class="['btn', 'sm', { primary: detailTab === tab }]" :data-test="`docker-detail-${tab}`" @click="openTab(tab)">{{ t(`docker.detail.${tab}`) }}</button>
@@ -253,6 +254,8 @@ import { useI18n } from '../../composables/useI18n'
 import AdvisorPanel from '../advisor/AdvisorPanel.vue'
 import DockerActionDialog from '../modals/DockerActionDialog.vue'
 import DockerLogsView from './logs/DockerLogsView.vue'
+import { useTerminalStore } from '../../stores/useTerminalStore'
+import { useTerminalStreams } from '../../composables/useTerminalStreams'
 import { requestLabel, useDockerActions } from '../../composables/useDockerActions'
 
 // Docker hosts (#197): the inventory of the selected host, read-only, and one container's
@@ -264,6 +267,15 @@ const props = defineProps({
 const emit = defineEmits(['add-connection'])
 
 const { t } = useI18n()
+// A shell in the container at KUA's terminal (#197): a console ticket of this window, never an agent.
+function openShell(container) {
+  const { startDockerExecStream } = useTerminalStreams()
+  const tab = useTerminalStore().openCloudTab('docker-exec', container.name, {
+    profileId: props.profileId,
+    target: { name: container.id, container: container.name, host: inventory.value?.server?.name || undefined },
+  })
+  if (!tab.ws) startDockerExecStream(tab)
+}
 const { apiFetch } = useApi()
 const FOLLOW_MS = 3000
 const STATS_MS = 5000

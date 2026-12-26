@@ -9215,6 +9215,8 @@ export default {
   'docker.connect.ai.actions': "Also request actions (you approve each one in the desktop app)",
   'docker.section.requests': "Requests",
   'docker.section.logs': 'Log intelligence',
+  'docker.exec.button': "Terminal",
+  'docker.exec.title': "Open a shell (/bin/sh) in this container at KUA's terminal. What you type runs in the container as its user; AI agents cannot open it.",
   'docker.requests.title': "Request from an AI agent",
   'docker.requests.host': "Host",
   'docker.requests.requestedBy': "Requested by",

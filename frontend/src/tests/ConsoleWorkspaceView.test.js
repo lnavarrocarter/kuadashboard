@@ -166,10 +166,11 @@ describe('ConsoleWorkspaceView', () => {
     expect(text).not.toContain('gcp-logs')
 
     const hints = wrapper.findAll('.console-hint')
-    expect(hints).toHaveLength(2) // ec2-rdp (AWS view), gcp-ssh (GCP VMs table)
+    expect(hints).toHaveLength(3) // ec2-rdp (AWS view), gcp-ssh (GCP VMs table), docker-exec (container detail)
     expect(text).toContain('ec2-rdp')
     expect(text).toContain('gcp-ssh')
-    expect(hints.map(h => h.text()).sort()).toEqual(['Open from the AWS view', 'Open from the GCP view'])
+    expect(text).toContain('docker-exec')
+    expect(hints.map(h => h.text()).sort()).toEqual(['Open from the AWS view', 'Open from the DOCKER view', 'Open from the GCP view'])
 
     const unavailable = wrapper.findAll('.console-unavailable-badge')
     expect(unavailable).toHaveLength(1) // gcp-shell

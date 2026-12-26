@@ -63,6 +63,6 @@ KUA reads what the engine keeps: lines rotated out by the json-file or local dri
 
 AI agents read cached containers with `list_docker_log_containers`, `docker_log_intelligence` and `search_logs` with `provider: "docker"`, on hosts that allow at least **Also container logs and stats**.
 
-## Not yet
+## Terminal
 
-Exec into a container comes in a later stage.
+**Terminal**, in a running container's detail, opens a shell (`/bin/sh`) in that container at KUA's terminal, over the host's Docker Engine API (also through SSH or TCP with TLS). It is line based, without a TTY: type a command and press Enter; stdout and stderr are shown apart, and the end of the session shows the shell's exit code. It runs as the container's user. The session is opened only from the KUA window (a console ticket, like a pod's shell), is written to the audit log, and is refused while read-only mode is on. AI agents have no tool to open it. A container without `/bin/sh` (distroless images) has no shell to open.

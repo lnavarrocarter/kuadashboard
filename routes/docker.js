@@ -90,6 +90,24 @@ async function readDockerKeys(profileId, store = getStore()) {
   return store.getRawKeys(profileId);
 }
 
+/** A host from its keys; a local one left to detection takes the first socket that answers. */
+async function resolveHost(keys, detect = detectSockets) {
+  const host = hostFromKeys(keys);
+  if (host.transport !== 'local' || host.socket) return host;
+  const sockets = await detect();
+  const found = sockets.find(socket => socket.state === 'ok');
+  if (found) return { ...host, socket: found.socket };
+  const denied = sockets.find(socket => socket.state === 'denied');
+  throw Object.assign(new Error(denied
+    ? `KUA may not open ${denied.socket}: this user needs access to it (on Linux, the docker group), or point the host at a rootless or Podman socket`
+    : 'No Docker socket answers on this computer: start Docker Desktop, Docker Engine, Colima or Podman (podman system service), or give the socket\'s path'), { kind: denied ? 'forbidden' : 'unreachable' });
+}
+
+/** A client of a stored host, for the terminal (lib/docker/exec.js). */
+async function openDockerHost(hostId, { store, detect = detectSockets, createClient = createDockerClient } = {}) {
+  return createClient(await resolveHost(await readDockerKeys(hostId, store), detect));
+}
+
 function createDockerRouter({
   readKeys = readDockerKeys,
   listHosts = listDockerHosts,
@@ -112,18 +130,7 @@ function createDockerRouter({
     ...(error.fingerprint ? { fingerprint: error.fingerprint } : {}),
   });
 
-  /** A host from its keys; a local one left to detection takes the first socket that answers. */
-  async function hostOf(keys) {
-    const host = hostFromKeys(keys);
-    if (host.transport !== 'local' || host.socket) return host;
-    const sockets = await detect();
-    const found = sockets.find(socket => socket.state === 'ok');
-    if (found) return { ...host, socket: found.socket };
-    const denied = sockets.find(socket => socket.state === 'denied');
-    throw Object.assign(new Error(denied
-      ? `KUA may not open ${denied.socket}: this user needs access to it (on Linux, the docker group), or point the host at a rootless or Podman socket`
-      : 'No Docker socket answers on this computer: start Docker Desktop, Docker Engine, Colima or Podman (podman system service), or give the socket\'s path'), { kind: denied ? 'forbidden' : 'unreachable' });
-  }
+  const hostOf = keys => resolveHost(keys, detect);
 
   /** The host of the request's profile; an AI agent only within the host's DOCKER_AI_ACCESS. */
   async function allowed(req, need = 'inventory') {
@@ -351,4 +358,4 @@ function createDockerRouter({
   return router;
 }
 
-module.exports = { AI_ACCESS, STATUS_BY_KIND, aiAccessOf, createDockerRouter, listDockerHosts, readDockerKeys };
+module.exports = { AI_ACCESS, STATUS_BY_KIND, aiAccessOf, createDockerRouter, listDockerHosts, openDockerHost, readDockerKeys, resolveHost };

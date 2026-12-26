@@ -63,6 +63,6 @@ KUA lee lo que guarda el motor: las líneas que rotó el driver json-file o loca
 
 Los agentes de IA leen los contenedores en caché con `list_docker_log_containers`, `docker_log_intelligence` y `search_logs` con `provider: "docker"`, en hosts que permiten al menos **También logs y estadísticas de contenedores**.
 
-## Todavía no
+## Terminal
 
-Exec en un contenedor llega en una etapa siguiente.
+**Terminal**, en el detalle de un contenedor en ejecución, abre un shell (`/bin/sh`) en ese contenedor en la terminal de KUA, por la API de Docker Engine del host (también por SSH o TCP con TLS). Funciona por líneas, sin TTY: escribe un comando y presiona Enter; stdout y stderr se muestran por separado, y al terminar la sesión se ve el código de salida del shell. Corre con el usuario del contenedor. La sesión solo se abre desde la ventana de KUA (un ticket de consola, como el shell de un pod), queda en el registro de auditoría y se rechaza con el modo solo lectura activo. Los agentes de IA no tienen herramienta para abrirla. Un contenedor sin `/bin/sh` (imágenes distroless) no tiene shell que abrir.
