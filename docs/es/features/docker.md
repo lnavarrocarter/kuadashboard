@@ -1,11 +1,11 @@
 ---
 title: Hosts Docker
-description: Vista de solo lectura de hosts Docker y Podman en KUA, locales o remotos por SSH o TCP con TLS mutuo.
+description: Hosts Docker y Podman en KUA, locales o remotos por SSH o TCP con TLS mutuo, con acciones confirmadas que los agentes de IA pueden solicitar.
 ---
 
 # Hosts Docker
 
-KUA muestra un host Docker o Podman en la pestaña **Docker**: el host, sus contenedores, proyectos Compose, imágenes, volúmenes y redes, y de cada contenedor su configuración, logs y una muestra de estadísticas. Solo lee: KUA nunca inicia, detiene ni elimina nada. Las lecturas van a la API de Docker Engine de este equipo o de tu red, sin costo de nube.
+KUA muestra un host Docker o Podman en la pestaña **Docker**: el host, sus contenedores, proyectos Compose, imágenes, volúmenes y redes, y de cada contenedor su configuración, logs y una muestra de estadísticas. Puedes iniciar, detener, reiniciar y eliminar contenedores y limpiar el host desde la app de escritorio, y los agentes de IA pueden solicitar esas acciones para que las apruebes. Las lecturas y acciones van a la API de Docker Engine de este equipo o de tu red, sin costo de nube.
 
 ## Activar el plugin
 
@@ -35,8 +35,19 @@ Una lista que el motor rechaza lo dice; las demás se siguen mostrando.
 
 ## Advisor y agentes de IA
 
-La sección **Advisor** lista los hallazgos de buenas prácticas del host (mira [Advisor de Docker](advisor.md#advisor-de-docker)). Los agentes de IA leen el host por MCP dentro de lo que permitas en la configuración del host (ícono de lápiz): **Nada**, **Inventario, configuración y Advisor** (por defecto) o **También logs y estadísticas de contenedores**. Subirlo requiere la app de escritorio de KUA. Mira [Agentes de IA](ai-agents.md).
+La sección **Advisor** lista los hallazgos de buenas prácticas del host (mira [Advisor de Docker](advisor.md#advisor-de-docker)). Los agentes de IA usan el host por MCP dentro de lo que permitas en la configuración del host (ícono de lápiz): **Nada**, **Inventario, configuración y Advisor** (por defecto), **También logs y estadísticas de contenedores** o **También solicitar acciones**. Cada nivel incluye los anteriores, y subirlo requiere la app de escritorio de KUA. Mira [Agentes de IA](ai-agents.md).
+
+## Acciones
+
+Las acciones corren solo en la app de escritorio de KUA, después de que las confirmes; la versión de navegador y otros programas reciben un rechazo. Cada una queda en el audit log (categoría Docker).
+
+- **Un contenedor:** selecciónalo en **Contenedores** y usa **Iniciar**, **Detener** o **Reiniciar** (detener le da 10 segundos antes de terminarlo a la fuerza), o **Eliminar** para un contenedor detenido: escribes su nombre, se va con su capa de escritura y sus volúmenes con nombre se conservan.
+- **Limpiar…** en **Resumen** lista los contenedores detenidos, las imágenes sin tag que no usa ningún contenedor y los volúmenes que no monta ningún contenedor, con el espacio que libera cada uno. Contenedores e imágenes vienen elegidos; los volúmenes guardan datos, así que ninguno viene elegido. KUA nunca llama a un endpoint de prune: revisa otra vez cada elemento elegido y lo elimina por separado, sin forzar, así que uno que volvió a usarse mientras tanto se omite y se informa.
+
+## Solicitudes de agentes de IA
+
+En un host con **También solicitar acciones**, un agente llama a `request_docker_action` con la acción y un motivo. Nada corre: KUA revisa la acción contra el host y la guarda en **Solicitudes** con el contenedor exacto (por id, así que un contenedor recreado con el mismo nombre no se toca) o los elementos exactos de una limpieza y el espacio que liberan. Una insignia en la pestaña Docker y una notificación del sistema avisan que hay una solicitud esperando. **Revisar** la muestra; **Aprobar y ejecutar** la ejecuta desde la app de escritorio y **Rechazar** la cierra. Las solicitudes vencen a las 24 horas, y eliminar el host cancela las pendientes. El agente lee el resultado con `get_docker_action`.
 
 ## Todavía no
 
-Iniciar, detener y eliminar contenedores, exec en un contenedor y los logs en log intelligence llegan en etapas siguientes.
+Exec en un contenedor y los logs en log intelligence llegan en etapas siguientes.

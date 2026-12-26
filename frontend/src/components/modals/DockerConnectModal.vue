@@ -65,7 +65,7 @@
           <label class="field-label">
             <span>{{ t('docker.connect.aiAccess') }}</span>
             <select v-model="keys.DOCKER_AI_ACCESS" class="ctrl-select" data-test="docker-ai-access">
-              <option v-for="level in ['off', 'inventory', 'logs']" :key="level" :value="level">{{ t(`docker.connect.ai.${level}`) }}</option>
+              <option v-for="level in ['off', 'inventory', 'logs', 'actions']" :key="level" :value="level">{{ t(`docker.connect.ai.${level}`) }}</option>
             </select>
             <small class="text-dim">{{ t('docker.connect.aiHint') }}</small>
           </label>

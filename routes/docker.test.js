@@ -118,3 +118,53 @@ test('a host is edited without its secrets coming back, and only by the person',
     assert.equal((await app.request('/connection', { headers: { 'X-Profile-Id': 'h1', 'X-KUA-Actor': 'mcp' } })).status, 403);
   } finally { await app.close(); }
 });
+
+test('actions: an agent only requests them, within the host\'s access; the person approves in the desktop app', async () => {
+  const calls = [];
+  const access = { h1: 'actions', h2: 'logs' };
+  const client = () => ({
+    session: fn => fn(async (name, input) => {
+      if (name === 'container') return { Id: 'c-web', Name: '/web', Config: { Image: 'nginx', Labels: {} }, State: { Status: 'running', Running: !calls.some(call => call[0] === 'stop') } };
+      if (name === 'containers') return [];
+      return name === 'volumes' ? { Volumes: [] } : [];
+    }, async (name, input) => { calls.push([name, input.id]); return ''; }),
+  });
+  const gate = { require: (req, res) => (req.get('X-KUA-Desktop-Token') === 'desk' ? true : (res.status(403).json({ code: 'DESKTOP_REQUIRED' }), false)) };
+  const app = await serve({
+    readKeys: async id => ({ DOCKER_TRANSPORT: 'tcp', DOCKER_HOST_URL: 'http://127.0.0.1:2375', DOCKER_AI_ACCESS: access[id] }),
+    listHosts: async () => [{ id: 'h1', name: 'build-01' }, { id: 'h2', name: 'pve' }],
+    createClient: client,
+    gate,
+  });
+  const agent = id => ({ 'X-KUA-Actor': 'mcp', 'X-Profile-Id': id });
+  try {
+    const refused = await app.request('/actions', { method: 'POST', headers: agent('h2'), body: { action: 'stop', container: 'web' } });
+    assert.equal(refused.status, 403);
+    assert.match(refused.body.error, /request actions/);
+    assert.equal((await app.request('/actions/run', { method: 'POST', headers: agent('h1'), body: { action: 'stop', container: 'web' } })).status, 403);
+
+    const asked = await app.request('/actions', { method: 'POST', headers: agent('h1'), body: { action: 'stop', container: 'web', reason: 'memory leak' } });
+    assert.equal(asked.status, 201);
+    assert.equal(asked.body.status, 'pending');
+    assert.equal(asked.body.hostName, 'build-01');
+    assert.deepEqual(calls, []);
+    assert.equal((await app.request(`/actions/${asked.body.id}/approve`, { method: 'POST', headers: agent('h1') })).status, 403);
+    assert.equal((await app.request(`/actions/${asked.body.id}`, { headers: agent('h2') })).status, 404, 'another host does not see it');
+
+    const person = { 'X-Profile-Id': 'h1' };
+    assert.equal((await app.request('/actions', { method: 'POST', headers: person, body: { action: 'stop', container: 'web' } })).status, 400);
+    assert.equal((await app.request(`/actions/${asked.body.id}/approve`, { method: 'POST', headers: person })).body.code, 'DESKTOP_REQUIRED');
+    const approved = await app.request(`/actions/${asked.body.id}/approve`, { method: 'POST', headers: { ...person, 'X-KUA-Desktop-Token': 'desk' } });
+    assert.equal(approved.body.status, 'applied');
+    assert.deepEqual(calls, [['stop', 'c-web']]);
+    assert.equal((await app.request(`/actions/${asked.body.id}`, { headers: agent('h1') })).body.status, 'applied');
+
+    const second = await app.request('/actions', { method: 'POST', headers: agent('h1'), body: { action: 'start', container: 'web' } });
+    assert.equal((await app.request(`/actions/${second.body.id}/reject`, { method: 'POST', headers: person })).body.status, 'rejected');
+    assert.deepEqual((await app.request('/actions?status=pending', { headers: person })).body.actions, []);
+
+    assert.equal((await app.request('/actions/run', { method: 'POST', headers: person, body: { action: 'start', container: 'web' } })).body.code, 'DESKTOP_REQUIRED');
+    const ran = await app.request('/actions/run', { method: 'POST', headers: { ...person, 'X-KUA-Desktop-Token': 'desk' }, body: { action: 'remove', container: 'web', confirm: 'web' } });
+    assert.equal(ran.body.outcome.state, 'removed');
+  } finally { await app.close(); }
+});

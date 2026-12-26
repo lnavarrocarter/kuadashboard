@@ -569,8 +569,11 @@ const mysqlRouter = require('./routes/mysql').createMysqlRouter({ changes: mysql
 app.use('/api/cloud/mysql',   providerGuard('mysql'), mysqlRouter);
 // A deleted database connection takes its requests, workload history and undo with it (#556).
 require('./lib/profileEvents').onProfileDeleted(profile => (profile.provider === 'mysql' ? mysqlRouter.forgetConnection(profile.id) : null));
-// Docker hosts (#197), read-only.
-const dockerRouter = require('./routes/docker').createDockerRouter();
+// Docker hosts (#197) and their actions (#198): agents' requests wait in their own file for the person.
+const dockerRouter = require('./routes/docker').createDockerRouter({
+  actionStore: require('./lib/mysql/changes').createFileStore(require('path').join(require('./lib/account/account').resolveDataDir(), 'docker-actions.json')),
+  audit: auditLog,
+});
 app.use('/api/cloud/docker', providerGuard('docker'), dockerRouter);
 require('./lib/profileEvents').onProfileDeleted(profile => (profile.provider === 'docker' ? dockerRouter.forget(profile.id) : null));
 // The KUA desktop app (electron/main.js) forks this server and sends here the changes a person

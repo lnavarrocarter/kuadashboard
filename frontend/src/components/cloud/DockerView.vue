@@ -42,7 +42,10 @@
             <div><dt>{{ t('docker.host.api') }}</dt><dd>{{ inventory.server.apiVersion || '—' }}</dd></div>
           </dl>
           <p v-for="name in unavailable" :key="name" class="dk-unavailable" data-test="docker-unavailable">{{ t('docker.sectionUnavailable', { section: t(`docker.section.${name}`), reason: t(`docker.error.${inventory[name].reason}`) }) }}</p>
-          <p class="text-dim dk-hint">{{ t('docker.readOnlyHint') }}</p>
+          <div class="dk-cleanup-bar">
+            <button class="btn sm" type="button" data-test="docker-cleanup" @click="openAction('cleanup')"><i data-lucide="eraser"></i> {{ t('docker.actions.cleanupButton') }}</button>
+            <span class="text-dim dk-hint">{{ t('docker.actionsHint') }}</span>
+          </div>
         </div>
 
         <!-- Containers -->
@@ -141,11 +144,46 @@
         />
       </div>
 
+      <!-- Requests AI agents made (#198) -->
+      <div v-if="activeService === 'requests'" class="tab-panel dk-requests" data-test="docker-requests">
+        <div class="dk-requests-bar">
+          <label class="text-dim"><input v-model="allRequests" type="checkbox" data-test="docker-requests-all" /> {{ t('docker.requests.showAll') }}</label>
+          <span class="text-dim dk-hint">{{ t('docker.requests.hint') }}</span>
+        </div>
+        <p v-if="requestsError" class="alert-error" role="alert">{{ requestsError }}</p>
+        <div v-if="!shownRequests.length" class="empty-row">{{ t('docker.requests.empty') }}</div>
+        <table v-else class="cloud-table">
+          <thead><tr><th>{{ t('docker.requests.action') }}</th><th>{{ t('docker.requests.reason') }}</th><th>{{ t('docker.requests.status') }}</th><th>{{ t('docker.requests.when') }}</th><th></th></tr></thead>
+          <tbody>
+            <tr v-for="r in shownRequests" :key="r.id" data-test="docker-request-row">
+              <td class="fw-medium">{{ requestLabel(r, t) }}</td>
+              <td class="text-dim">{{ r.reason }}</td>
+              <td :class="`dk-status-${r.status}`">{{ t(`docker.requests.state.${r.status}`) }}</td>
+              <td class="text-dim">{{ when(r.createdAt) }}</td>
+              <td><button class="btn sm" :class="{ primary: r.status === 'pending' }" type="button" data-test="docker-request-open" @click="openRequest(r)">{{ r.status === 'pending' ? t('docker.requests.review') : t('docker.requests.details') }}</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <DockerActionDialog
+        :show="Boolean(dialog)"
+        :profile-id="profileId"
+        :action="dialog?.action || ''"
+        :container="dialog?.container || null"
+        :request="dialog?.request || null"
+        @close="dialog = null"
+        @done="actionDone"
+      />
+
       <!-- A container: configuration, logs, stats -->
       <aside v-if="selected && activeService === 'containers'" class="dk-detail" data-test="docker-detail">
         <header>
           <strong>{{ selected.name }}</strong>
           <span :class="['dk-state', selected.state]">{{ selected.state }}</span>
+          <div class="dk-container-actions" data-test="docker-container-actions">
+            <button v-for="a in containerActions" :key="a" class="btn sm" :class="{ danger: a === 'remove' }" type="button" :title="t(`docker.actions.title.${a}`)" :data-test="`docker-action-${a}`" @click="openAction(a, selected)">{{ t(`docker.actions.verb.${a}`) }}</button>
+          </div>
           <div class="dk-tabs">
             <button v-for="tab in ['config', 'logs', 'stats']" :key="tab" type="button" :class="['btn', 'sm', { primary: detailTab === tab }]" :data-test="`docker-detail-${tab}`" @click="openTab(tab)">{{ t(`docker.detail.${tab}`) }}</button>
           </div>
@@ -208,6 +246,8 @@ import { createIcons, icons } from 'lucide'
 import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
 import AdvisorPanel from '../advisor/AdvisorPanel.vue'
+import DockerActionDialog from '../modals/DockerActionDialog.vue'
+import { requestLabel, useDockerActions } from '../../composables/useDockerActions'
 
 // Docker hosts (#197): the inventory of the selected host, read-only, and one container's
 // configuration, logs and stats on demand. Logs are followed by reading the new lines every 3 s.
@@ -240,6 +280,18 @@ const advisor = ref(null)
 const advisorLoading = ref(false)
 const advisorError = ref('')
 let advisorFor = ''
+const shared = useDockerActions()
+const dialog = ref(null)
+const requests = ref([])
+const requestsError = ref('')
+const allRequests = ref(false)
+const shownRequests = computed(() => requests.value.filter(r => allRequests.value || r.status === 'pending'))
+// What a container's state allows: the server checks it again before running.
+const containerActions = computed(() => {
+  const state = selected.value?.state
+  if (state === 'running') return ['stop', 'restart']
+  return ['start', 'restart', 'remove']
+})
 let sequence = 0
 let timer = null
 
@@ -313,6 +365,24 @@ async function loadAdvisor(refresh = false) {
   }
 }
 
+async function loadRequests() {
+  if (!props.profileId) return
+  requestsError.value = ''
+  try {
+    requests.value = (await apiFetch(`/api/cloud/docker/actions?host=${encodeURIComponent(props.profileId)}`)).actions || []
+  } catch (e) { requestsError.value = e.message }
+}
+
+function openAction(action, container = null) { dialog.value = { action, container } }
+function openRequest(request) { dialog.value = { request } }
+
+function actionDone(plan) {
+  shared.refresh()
+  if (dialog.value?.request) dialog.value = { request: plan }
+  loadRequests()
+  load(true)
+}
+
 function stopTimer() { if (timer) { clearInterval(timer); timer = null } }
 
 async function loadDetail() {
@@ -354,13 +424,17 @@ function select(container) {
 
 watch(follow, on => { if (detailTab.value !== 'logs') return; stopTimer(); if (on) timer = setInterval(loadLogs, FOLLOW_MS) })
 watch(selected, value => { if (!value) stopTimer() })
-watch(() => props.profileId, () => { selected.value = null; inventory.value = null; advisor.value = null; load(); if (props.activeService === 'advisor') loadAdvisor() })
+watch(() => props.profileId, () => { selected.value = null; inventory.value = null; advisor.value = null; requests.value = []; load(); if (props.activeService === 'advisor') loadAdvisor(); if (props.activeService === 'requests') loadRequests() })
+// New requests arrive through the shared poll.
+watch(() => shared.state.pending.map(plan => plan.id).join(), () => { if (props.activeService === 'requests') loadRequests() })
 watch(() => props.activeService, service => {
   filter.value = ''
   if (service === 'advisor' && advisorFor !== props.profileId) loadAdvisor()
+  if (service === 'requests') loadRequests()
   nextTick(() => createIcons({ icons }))
 })
-onMounted(() => { load(); if (props.activeService === 'advisor') loadAdvisor() })
+onMounted(() => { load(); if (props.activeService === 'advisor') loadAdvisor(); if (props.activeService === 'requests') loadRequests() })
+defineExpose({ openRequest })
 onBeforeUnmount(stopTimer)
 </script>
 
@@ -396,4 +470,9 @@ onBeforeUnmount(stopTimer)
 .dk-logs { margin: 0; max-height: 420px; overflow: auto; font-size: 12px; line-height: 1.45; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px; white-space: pre-wrap; word-break: break-word; }
 .dk-line.stderr { color: var(--yellow); }
 .alert-error { display: grid; gap: 4px; }
+.dk-cleanup-bar, .dk-requests-bar { display: flex; gap: 12px; align-items: center; }
+.dk-container-actions { display: flex; gap: 6px; }
+.dk-status-applied { color: var(--green); }
+.dk-status-partial, .dk-status-pending { color: var(--yellow); }
+.dk-status-failed, .dk-status-rejected { color: var(--red); }
 </style>

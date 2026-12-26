@@ -1,11 +1,11 @@
 ---
 title: Docker Hosts
-description: Read-only view of Docker and Podman hosts in KUA, local or remote over SSH or TCP with mutual TLS.
+description: Docker and Podman hosts in KUA, local or remote over SSH or TCP with mutual TLS, with confirmed actions that AI agents can request.
 ---
 
 # Docker hosts
 
-KUA shows a Docker or Podman host in the **Docker** tab: the host, its containers, Compose projects, images, volumes and networks, and for each container its configuration, logs and a stats sample. It only reads: KUA never starts, stops or removes anything. The reads go to the Docker Engine API on this computer or your network, with no cloud cost.
+KUA shows a Docker or Podman host in the **Docker** tab: the host, its containers, Compose projects, images, volumes and networks, and for each container its configuration, logs and a stats sample. You can start, stop, restart and remove containers and clean up the host from the desktop app, and AI agents can request those actions for you to approve. The reads and actions go to the Docker Engine API on this computer or your network, with no cloud cost.
 
 ## Turn on the plugin
 
@@ -35,8 +35,19 @@ A list the engine refuses says so; the others are still shown.
 
 ## Advisor and AI agents
 
-The **Advisor** section lists good-practice findings for the host (see [Docker advisor](advisor.md#docker-advisor)). AI agents read the host through MCP within what you allow in the host's settings (pencil icon): **Nothing**, **Inventory, configuration and Advisor** (the default) or **Also container logs and stats**. Raising it needs the KUA desktop app. See [AI agents](ai-agents.md).
+The **Advisor** section lists good-practice findings for the host (see [Docker advisor](advisor.md#docker-advisor)). AI agents use the host through MCP within what you allow in the host's settings (pencil icon): **Nothing**, **Inventory, configuration and Advisor** (the default), **Also container logs and stats** or **Also request actions**. Each level includes the ones before, and raising it needs the KUA desktop app. See [AI agents](ai-agents.md).
+
+## Actions
+
+Actions run only in the KUA desktop app, after you confirm them; the browser build and other programs are refused. Each one is recorded in the audit log (category Docker).
+
+- **A container:** select it in **Containers** and use **Start**, **Stop** or **Restart** (stopping gives it 10 seconds before it is killed), or **Remove** for a stopped container: you type its name, its writable layer goes with it and its named volumes stay.
+- **Clean up…** in **Overview** lists the stopped containers, untagged images no container uses and volumes no container mounts, with the space each frees. Containers and images come chosen; volumes hold data, so none is chosen. KUA never calls a prune endpoint: it checks each chosen item again and removes it by itself, without force, so an item used again meanwhile is skipped and reported.
+
+## Requests from AI agents
+
+On a host set to **Also request actions**, an agent calls `request_docker_action` with the action and a reason. Nothing runs: KUA checks the action against the host and keeps it in **Requests** with the exact container (by id, so a container recreated with the same name is not touched) or the exact items of a cleanup and the space they free. A badge on the Docker tab and a system notification tell you a request is waiting. **Review** shows it; **Approve and run** runs it from the desktop app and **Reject** closes it. Requests expire after 24 hours, and deleting the host cancels its pending ones. The agent reads the outcome with `get_docker_action`.
 
 ## Not yet
 
-Starting, stopping and removing containers, exec into a container, and logs in log intelligence come in later stages.
+Exec into a container and logs in log intelligence come in later stages.
