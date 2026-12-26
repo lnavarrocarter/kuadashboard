@@ -1,6 +1,6 @@
 # 🗺️ KuaDashboard — Roadmap del Producto
 
-> **Versión actual:** v2.1.2
+> **Versión actual:** v2.2.0
 > **Última actualización:** 2026-12-07
 
 ---

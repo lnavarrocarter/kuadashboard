@@ -23,15 +23,17 @@ describe('HelpModal release history', () => {
 
     await wrapper.findAll('.help-nav-item')[1].trigger('click')
     const releases = wrapper.findAll('.release-block')
-    expect(releases[0].text()).toContain('2.1.2')
-    expect(releases[0].text()).toContain('KUApps cache the logs of the resources you attach')
-    expect(releases[1].text()).toContain('2.1.1')
-    expect(releases[1].text()).toContain('Kubernetes and EKS resource lists work again')
-    expect(releases[2].text()).toContain('2.1.0')
-    expect(releases[2].text()).toContain('Local host agent and APM')
-    expect(releases[3].text()).toContain('2.0.0')
-    expect(releases[3].text()).toContain('Free plan limits apply from 2026-11-10')
-    const firstRelease = releases[4]
+    expect(releases[0].text()).toContain('2.2.0')
+    expect(releases[0].text()).toContain('Docker hosts')
+    expect(releases[1].text()).toContain('2.1.2')
+    expect(releases[1].text()).toContain('KUApps cache the logs of the resources you attach')
+    expect(releases[2].text()).toContain('2.1.1')
+    expect(releases[2].text()).toContain('Kubernetes and EKS resource lists work again')
+    expect(releases[3].text()).toContain('2.1.0')
+    expect(releases[3].text()).toContain('Local host agent and APM')
+    expect(releases[4].text()).toContain('2.0.0')
+    expect(releases[4].text()).toContain('Free plan limits apply from 2026-11-10')
+    const firstRelease = releases[5]
 
     expect(firstRelease.text()).toContain('1.17.0')
     expect(firstRelease.findAll('.release-summary-pill').length).toBeGreaterThan(1)
@@ -40,7 +42,7 @@ describe('HelpModal release history', () => {
 
     await firstRelease.get('.release-toggle').trigger('click')
 
-    expect(wrapper.findAll('.release-block')[4].findAll('.change-item').length).toBeGreaterThan(8)
-    expect(wrapper.findAll('.release-block')[4].get('.release-toggle').text()).toContain('fewer')
+    expect(wrapper.findAll('.release-block')[5].findAll('.change-item').length).toBeGreaterThan(8)
+    expect(wrapper.findAll('.release-block')[5].get('.release-toggle').text()).toContain('fewer')
   })
 })

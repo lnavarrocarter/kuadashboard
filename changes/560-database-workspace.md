@@ -1,9 +1,0 @@
----
-type: added
----
-
-- **Databases workspace (#560):** **Databases → Workspace**, now the first section, shows every database connection in one tree (group → connection → schema → tables and views) with the engine, a production badge and whether the connection answered, and opens tables, structures, ER diagrams, health and queries in tabs. A filter finds tables across the opened connections, and a right-click menu opens data, structure, a query on the table, the diagram or the health, or copies a name. The open tabs and the expanded tree come back when KUA opens again, and each query tab keeps its own draft. Ctrl+P finds a table in any loaded connection, Ctrl+S reviews the pending changes of the data tab in front, Ctrl+W closes the tab (asking first if it has pending changes) and Ctrl+Tab moves to the next one. A connection is read only when it is opened.
-
-<!-- es -->
-
-- **Espacio de trabajo de bases de datos (#560):** **Databases → Espacio de trabajo**, ahora la primera sección, muestra todas las conexiones en un árbol (grupo → conexión → esquema → tablas y vistas) con el motor, una marca de producción y si la conexión respondió, y abre tablas, estructuras, diagramas ER, salud y consultas en pestañas. Un filtro busca tablas en las conexiones abiertas, y el menú del clic derecho abre los datos, la estructura, una consulta sobre la tabla, el diagrama o la salud, o copia un nombre. Las pestañas abiertas y el árbol expandido vuelven al abrir KUA otra vez, y cada pestaña de consulta guarda su propio borrador. Ctrl+P busca una tabla en cualquier conexión cargada, Ctrl+S revisa los cambios pendientes de la pestaña de datos que está al frente, Ctrl+W cierra la pestaña (preguntando antes si tiene cambios pendientes) y Ctrl+Tab pasa a la siguiente. Una conexión se lee solo cuando se abre.
