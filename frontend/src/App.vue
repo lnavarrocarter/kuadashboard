@@ -31,7 +31,7 @@
             <i data-lucide="database"></i> {{ t('databases.tab') }}<span v-if="mysqlChanges.state.pending.length" class="badge-count" :title="t('mysql.changes.waiting')">{{ mysqlChanges.state.pending.length }}</span>
           </button>
           <button v-if="isProviderOn('docker')" :class="['provider-tab', { active: activeProvider === 'docker' }]" title="Docker" aria-label="Docker" data-test="provider-tab-docker" @click="setProvider('docker')">
-            <i data-lucide="container"></i> Docker
+            <i data-lucide="container"></i> Docker<span v-if="dockerActions.state.pending.length" class="badge-count" :title="t('docker.requests.waiting')">{{ dockerActions.state.pending.length }}</span>
           </button>
           <button :class="['provider-tab', { active: activeProvider === 'kuapps' }]" title="KUApps" aria-label="KUApps" @click="setProvider('kuapps')">
             <i data-lucide="boxes"></i> KUApps
@@ -322,7 +322,7 @@
             <div class="sidebar-section-title">Docker</div>
             <button type="button" v-for="r in DOCKER_SIDEBAR" :key="r.id"
                :class="['sidebar-item', { active: dockerTab === r.id }]" :data-test="`docker-nav-${r.id}`"
-               @click="closeGlobalView(); dockerTab = r.id" :aria-current="(dockerTab === r.id) ? 'page' : undefined">{{ t(r.labelKey) }}</button>
+               @click="closeGlobalView(); dockerTab = r.id" :aria-current="(dockerTab === r.id) ? 'page' : undefined">{{ t(r.labelKey) }}<span v-if="r.id === 'requests' && dockerActions.state.pending.length" class="badge-count" data-test="docker-requests-badge">{{ dockerActions.state.pending.length }}</span></button>
           </div>
         </nav>
 
@@ -646,6 +646,7 @@ import { useI18n } from './composables/useI18n'
 import { applicationContextFromView, useArchitectureContext } from './composables/useArchitectureContext'
 import { useAdvisorAlerts } from './composables/useAdvisorAlerts'
 import { useMysqlChanges } from './composables/useMysqlChanges'
+import { useDockerActions } from './composables/useDockerActions'
 import { databaseEngineOf, isDynamoEngine, isFirestoreEngine, isMongoEngine, isRedisEngine, isSqliteEngine, refreshDatabaseEngines } from './composables/useDatabaseEngines'
 import { usePlan } from './composables/usePlan'
 import { parseScope } from './lib/advisorAlerts'
@@ -811,6 +812,7 @@ const DOCKER_SIDEBAR = [
   { id: 'volumes', labelKey: 'docker.section.volumes' },
   { id: 'networks', labelKey: 'docker.section.networks' },
   { id: 'advisor', labelKey: 'docker.section.advisor' },
+  { id: 'requests', labelKey: 'docker.section.requests' },
 ]
 
 const MYSQL_SIDEBAR = [
@@ -1407,6 +1409,17 @@ async function openMysqlChange(plan) {
   mysqlTab.value = 'changes'
   await setProvider('mysql')
 }
+// Docker actions agents request (#198): a badge and a system notification wait for a person.
+const dockerActions = useDockerActions()
+async function openDockerRequest(plan) {
+  if (dockerProfiles.value.some(profile => profile.id === plan.profileId)) dockerProfileId.value = plan.profileId
+  dockerTab.value = 'requests'
+  await setProvider('docker')
+}
+watch(() => isProviderOn('docker'), on => {
+  if (on) dockerActions.start({ t, onOpen: openDockerRequest })
+  else dockerActions.stop()
+}, { immediate: true })
 watch(() => isProviderOn('mysql'), on => {
   if (on) mysqlChanges.start({ t, onOpen: openMysqlChange })
   else mysqlChanges.stop()

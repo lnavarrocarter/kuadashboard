@@ -1,7 +1,7 @@
 'use strict';
 /**
  * routes/docker.js
- * /api/cloud/docker: Docker hosts (#197), read-only. Mounted behind the Docker plugin guard
+ * /api/cloud/docker: Docker hosts (#197) and their actions (#198). Mounted behind the Docker plugin guard
  * (server.js), so while the plugin is off every route answers PLUGIN_DISABLED.
  *
  *   GET  /detect                    the Docker sockets of this computer and whether they answer
@@ -16,9 +16,22 @@
  *   GET  /connection                X-Profile-Id → the host's settings without secrets, to edit it (person-only)
  *   GET  /hosts                     the Docker hosts by id, name, transport and what AI agents may read
  *
+ * Actions (#198, lib/docker/actions.js): start, stop, restart, remove a container; cleanup of stopped
+ * containers, untagged images and unused volumes.
+ *   GET  /actions/preview           ?action=&container=&kinds= what it would do now (person)
+ *   POST /actions/run               { action, container?, items?, confirm? } runs it now: the person,
+ *                                   in the desktop app only (its token)
+ *   POST /actions                   { action, container?, kinds?, reason } an AI agent's request, kept
+ *                                   pending; needs the host's DOCKER_AI_ACCESS "actions"
+ *   GET  /actions                   ?status= the requests (an agent: those of its host)
+ *   GET  /actions/:id               one request and its outcome
+ *   POST /actions/:id/approve       runs a pending request: the person, in the desktop app only
+ *   POST /actions/:id/reject        closes it without running it (person)
+ *
  * AI agents (X-KUA-Actor: mcp) read a host within its DOCKER_AI_ACCESS, set by the person in the
  * connect dialog: "off", "inventory" (default: host, lists, configuration masked, Advisor) or
- * "logs" (also container logs and stats, which may carry data the masking by name does not catch).
+ * "logs" (also container logs and stats, which may carry data the masking by name does not catch)
+ * or "actions" (also request actions, which the person approves). Each level includes the ones before.
  *
  * Profile keys: lib/docker/client.js. Passwords, keys and certificates never leave this module.
  */
@@ -30,14 +43,17 @@ const { detectSockets } = require('../lib/docker/detect');
 const { readContainer, readDockerInventory, readLogs, readStats } = require('../lib/docker/inventory');
 const { adviseDocker, collectDocker } = require('../lib/advisor/docker');
 const { finalizeAdvisor, getPostureStore, scopeKeys } = require('../lib/advisor/posture');
+const { createDockerActions } = require('../lib/docker/actions');
+const { desktopGate: defaultGate } = require('../lib/desktopGate');
 
 const CACHE_MS = 15 * 1000;
 const ADVISOR_CACHE_MS = 5 * 60 * 1000;
-const AI_ACCESS = ['off', 'inventory', 'logs'];
+const AI_ACCESS = ['off', 'inventory', 'logs', 'actions'];
+const accessRank = access => AI_ACCESS.indexOf(access);
 const aiAccessOf = keys => (AI_ACCESS.includes(keys?.DOCKER_AI_ACCESS) ? keys.DOCKER_AI_ACCESS : 'inventory');
 const SECRETS = ['DOCKER_SSH_PASSWORD', 'DOCKER_SSH_PRIVATE_KEY', 'DOCKER_SSH_PASSPHRASE', 'DOCKER_TLS_KEY'];
 const STATUS_BY_KIND = {
-  invalid_profile: 400, invalid_request: 400, policy: 403, forbidden: 403, not_found: 404, ssh_auth: 401,
+  invalid_profile: 400, invalid_request: 400, confirm_required: 400, nothing_to_do: 400, conflict: 409, changed: 409, too_many: 429, policy: 403, forbidden: 403, not_found: 404, ssh_auth: 401,
   host_key_unknown: 409, host_key_changed: 409, unreachable: 502, tls: 502, ssh_failed: 502, failed: 502, timeout: 504,
 };
 const isAgent = req => String(req.get('X-KUA-Actor') || '').toLowerCase() === 'mcp';
@@ -67,6 +83,9 @@ function createDockerRouter({
   posture = postureStore,
   createClient = createDockerClient,
   detect = detectSockets,
+  gate = defaultGate,
+  actionStore,
+  audit = null,
   now = () => Date.now(),
 } = {}) {
   const router = express.Router();
@@ -97,14 +116,31 @@ function createDockerRouter({
     const keys = await readKeys(req.get('X-Profile-Id') || '');
     if (isAgent(req)) {
       const access = aiAccessOf(keys);
-      if (access === 'off' || (need === 'logs' && access !== 'logs')) {
-        throw Object.assign(new Error(access === 'off'
-          ? 'The user has not allowed AI agents to read this Docker host. They can allow it in KUA → Docker → edit the host.'
-          : 'The user allows AI agents to read this host\'s inventory, but not container logs or stats. They can allow it in KUA → Docker → edit the host.'), { kind: 'policy' });
+      if (accessRank(access) < accessRank(need)) {
+        const what = { inventory: 'read this Docker host', logs: 'read container logs or stats on this host', actions: 'request actions on this host' }[need];
+        throw Object.assign(new Error(`The user has not allowed AI agents to ${what} (they allow: ${access}). They can change it in KUA → Docker → edit the host; raising it needs the KUA desktop app.`), { kind: 'policy' });
       }
     }
     return keys;
   }
+
+  const actions = createDockerActions({
+    open: async profileId => {
+      const keys = await readKeys(profileId);
+      const hostName = (await listHosts().catch(() => [])).find(host => host.id === profileId)?.name || profileId;
+      return { client: createClient(await hostOf(keys)), hostName };
+    },
+    ...(actionStore ? { store: actionStore } : {}),
+    audit,
+    now,
+  });
+  const personOnly = (req, res, what) => {
+    if (!isAgent(req)) return true;
+    res.status(403).json({ error: `Only the user can ${what}, in KUA → Docker`, code: 'policy' });
+    return false;
+  };
+  const touched = profileId => { cache.delete(profileId); advisorCache.delete(profileId); };
+  const kindsOf = value => String(value || '').split(',').map(kind => kind.trim()).filter(Boolean);
 
   async function withHost(req, fn, need = 'inventory') {
     const client = createClient(await hostOf(await allowed(req, need)));
@@ -184,7 +220,76 @@ function createDockerRouter({
     try { res.json(await withHost(req, read => readStats(read, req.params.id), 'logs')); } catch (error) { fail(res, error); }
   });
 
-  router.forget = profileId => { cache.delete(profileId); advisorCache.delete(profileId); };
+  router.get('/actions/preview', async (req, res) => {
+    if (!personOnly(req, res, 'preview an action; agents request one with POST /actions')) return;
+    try {
+      res.json(await actions.preview({ profileId: req.get('X-Profile-Id') || '', action: String(req.query.action || ''), container: req.query.container, kinds: kindsOf(req.query.kinds) }));
+    } catch (error) { fail(res, error); }
+  });
+
+  router.post('/actions/run', async (req, res) => {
+    if (!personOnly(req, res, 'run an action')) return;
+    if (!gate.require(req, res, 'run an action on a Docker host')) return;
+    const profileId = req.get('X-Profile-Id') || '';
+    try {
+      const body = req.body || {};
+      const plan = await actions.run({ profileId, action: String(body.action || ''), container: body.container, items: body.items, confirm: body.confirm });
+      touched(profileId);
+      res.json(plan);
+    } catch (error) { fail(res, error); }
+  });
+
+  router.post('/actions', async (req, res) => {
+    if (!isAgent(req)) return res.status(400).json({ error: 'Requests are how AI agents ask for an action; in KUA, run it from the Docker view', code: 'invalid_request' });
+    const profileId = req.get('X-Profile-Id') || '';
+    try {
+      await allowed(req, 'actions');
+      const body = req.body || {};
+      res.status(201).json(await actions.propose({ profileId, action: String(body.action || ''), container: body.container, kinds: Array.isArray(body.kinds) ? body.kinds.map(String) : kindsOf(body.kinds), reason: body.reason }));
+    } catch (error) { fail(res, error); }
+  });
+
+  router.get('/actions', async (req, res) => {
+    try {
+      const status = req.query.status ? String(req.query.status) : undefined;
+      if (isAgent(req)) {
+        await allowed(req, 'actions');
+        return res.json({ actions: actions.list({ status, profileId: req.get('X-Profile-Id') || '' }) });
+      }
+      // Requests of hosts that were deleted while the server was off are cancelled here.
+      const hosts = new Set((await listHosts().catch(() => null))?.map(host => host.id) || []);
+      if (hosts.size) for (const plan of actions.list({ status: 'pending' })) if (!hosts.has(plan.profileId)) actions.forgetHost(plan.profileId);
+      res.json({ actions: actions.list({ status, profileId: req.query.host ? String(req.query.host) : undefined }) });
+    } catch (error) { fail(res, error); }
+  });
+
+  router.get('/actions/:id', async (req, res) => {
+    try {
+      const plan = actions.get(req.params.id);
+      if (isAgent(req)) {
+        if (plan.profileId !== (req.get('X-Profile-Id') || '')) throw Object.assign(new Error('There is no Docker request with that id on this host'), { kind: 'not_found' });
+        await allowed(req, 'actions');
+      }
+      res.json(plan);
+    } catch (error) { fail(res, error); }
+  });
+
+  router.post('/actions/:id/approve', async (req, res) => {
+    if (!personOnly(req, res, 'approve a request')) return;
+    if (!gate.require(req, res, 'approve an AI agent\'s action on a Docker host')) return;
+    try {
+      const plan = await actions.approve(req.params.id, { by: 'desktop' });
+      touched(plan.profileId);
+      res.json(plan);
+    } catch (error) { fail(res, error); }
+  });
+
+  router.post('/actions/:id/reject', async (req, res) => {
+    if (!personOnly(req, res, 'reject a request')) return;
+    try { res.json(actions.reject(req.params.id, { by: 'ui' })); } catch (error) { fail(res, error); }
+  });
+
+  router.forget = profileId => { touched(profileId); actions.forgetHost(profileId); };
   return router;
 }
 
