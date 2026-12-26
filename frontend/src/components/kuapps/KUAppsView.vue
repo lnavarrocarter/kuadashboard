@@ -324,6 +324,8 @@
                 workspace-section="resources"
                 @request-resource-picker="openPickerFromMap"
                 @open-aws-resource="openAwsResource"
+                @open-database="$emit('open-database', $event)"
+                @open-docker="$emit('open-docker', $event)"
                 @open-kubernetes-detail="$emit('open-kubernetes-detail', $event)"
                 @open-kubernetes-pods="$emit('open-kubernetes-pods', $event)"
                 @open-kubernetes-logs="$emit('open-kubernetes-logs', $event)"
@@ -449,6 +451,8 @@
                 @open-kubernetes-detail="$emit('open-kubernetes-detail', $event)"
                 @open-kubernetes-pods="$emit('open-kubernetes-pods', $event)"
                 @open-aws-resource="openAwsResource"
+                @open-database="$emit('open-database', $event)"
+                @open-docker="$emit('open-docker', $event)"
                 @open-aws-logs="$emit('open-aws-logs', $event)"
               />
             </section>
@@ -575,6 +579,8 @@ import PlanNote from '../PlanNote.vue'
 import CloudBackupsModal from '../architecture/CloudBackupsModal.vue'
 import TeamSpaceModal from '../architecture/TeamSpaceModal.vue'
 import { providerIds } from '../../lib/providers'
+import { useProviders } from '../../composables/useProviders'
+import providerCatalog from '../../shared/providers.json'
 
 const props = defineProps({
   activeView: { type: String, default: 'architecture' },
@@ -589,7 +595,7 @@ const props = defineProps({
 const emit = defineEmits([
   'update-view', 'open-observability', 'open-architecture', 'application-context',
   'open-kubernetes-logs', 'open-kubernetes-detail', 'open-kubernetes-pods',
-  'open-aws-resource', 'open-aws-logs', 'open-database',
+  'open-aws-resource', 'open-aws-logs', 'open-database', 'open-docker',
 ])
 
 const { t } = useI18n()
@@ -1173,11 +1179,13 @@ const addResourcesMode = ref('recommended')
 watch(addResourcesMode, mode => { if (mode === 'map' && addResourcesOpen.value) nextTick(openConnectionProvider) })
 const pickerRef = ref(null)
 const canAddResources = computed(() => !!selectedApplication.value?.profileId || verifiedResourceScopes.value.length > 0)
+const { isProviderOn } = useProviders()
 const addResourcesProviders = computed(() => {
   const scopeProvider = activeResourceScope.value?.provider
   const own = scopeProvider || selectedApplication.value?.provider
-  const providers = [own, selectedApplication.value?.profileId ? 'kubernetes' : null, 'manual']
-  return [...new Set(providers.filter(provider => ['aws', 'kubernetes', 'gcp', 'vercel', 'manual'].includes(provider)))]
+  // The connections of the Databases tab belong to any application: they need no account (#197).
+  const providers = [own, selectedApplication.value?.profileId ? 'kubernetes' : null, isProviderOn('mysql') ? 'mysql' : null, 'manual']
+  return [...new Set(providers.filter(provider => ['aws', 'kubernetes', 'gcp', 'vercel', 'proxmox', 'docker', 'mysql', 'manual'].includes(provider)))]
 })
 const addResourcesAccountLabel = computed(() => {
   const scope = activeResourceScope.value
@@ -1253,8 +1261,9 @@ function openDestination(destination) {
   else emit(destination.event, destination.payload)
 }
 
+const CATALOG_LABELS = Object.fromEntries(providerCatalog.providers.map(provider => [provider.id, provider.label]))
 function providerName(provider) {
-  return { aws: 'AWS', gcp: 'GCP', kubernetes: 'Kubernetes', vercel: 'Vercel', generic: 'Generic' }[provider] || provider || ''
+  return { aws: 'AWS', gcp: 'GCP', kubernetes: 'Kubernetes', vercel: 'Vercel', generic: 'Generic', proxmox: 'Proxmox VE' }[provider] || CATALOG_LABELS[provider] || provider || ''
 }
 
 // From the Map the panel opens on the map discovery; elsewhere on the recommendations (#284).

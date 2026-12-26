@@ -265,6 +265,13 @@ export const RESOURCE_METRIC_CATALOG = Object.freeze({
   'proxmox-qemu': TOPOLOGY_ONLY,
   'proxmox-lxc': TOPOLOGY_ONLY,
   'proxmox-storage': TOPOLOGY_ONLY,
+  // Docker hosts and Databases connections (#197): in the topology, no metrics collected.
+  'docker-host': TOPOLOGY_ONLY,
+  'docker-container': TOPOLOGY_ONLY,
+  'docker-compose': TOPOLOGY_ONLY,
+  'docker-volume': TOPOLOGY_ONLY,
+  'docker-network': TOPOLOGY_ONLY,
+  'database-connection': TOPOLOGY_ONLY,
 })
 
 // Which catalog applies to each Kubernetes kind. Anything absent is topology-only, which is the

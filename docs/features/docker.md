@@ -63,6 +63,25 @@ KUA reads what the engine keeps: lines rotated out by the json-file or local dri
 
 AI agents read cached containers with `list_docker_log_containers`, `docker_log_intelligence` and `search_logs` with `provider: "docker"`, on hosts that allow at least **Also container logs and stats**.
 
+## Architecture and KUApps
+
+In a KUA Application, **Add resources → Map → Docker** previews a host and adds what you pick:
+- the engine;
+- its containers, each running on the engine, with the address its published ports answer on (`127.0.0.1:<port>` for this computer, the SSH or TCP host for a remote one);
+- Compose projects, which own their containers;
+- volumes in use (an anonymous volume is named after where it is mounted, such as `shop-db-1:/var/lib/mysql`);
+- user networks.
+
+Any host can be added to any application; the panel lets you choose it. One inventory read through the Docker Engine API, with no cloud cost. The resources belong to the scope `docker:<host>`, where the host is the engine's hostname; KUApps binds it to a Docker host and verifies it by reading that name. They are topology only: KUA collects no metrics for them.
+
+**Databases** in the same picker adds the connections of the Databases tab, read from KUA's credential store without contacting any server. A connection is linked to what serves it when the map already has it:
+- the cloud resource it was imported from (RDS, Aurora, Cloud SQL), as a declared relationship;
+- for a direct connection, the container or VM that answers on its address, as a suggested relationship you review.
+
+A connection through an SSH tunnel, a proxy or SSM is only linked through its cloud resource: its address is the far side's.
+
+On the map, a Docker resource offers **Open in Docker** (a container opens with its detail), and a database connection, or a cloud database a connection was imported from, offers **Open in Databases**.
+
 ## Terminal
 
 **Terminal**, in a running container's detail, opens a shell (`/bin/sh`) in that container at KUA's terminal, over the host's Docker Engine API (also through SSH or TCP with TLS). It is line based, without a TTY: type a command and press Enter; stdout and stderr are shown apart, and the end of the session shows the shell's exit code. It runs as the container's user. The session is opened only from the KUA window (a console ticket, like a pod's shell), is written to the audit log, and is refused while read-only mode is on. AI agents have no tool to open it. A container without `/bin/sh` (distroless images) has no shell to open.

@@ -10,6 +10,8 @@ const { ArchitectureCloudDiscoveryService } = require('../lib/architecture/cloud
 const { createGcpDiscoveryReader } = require('../lib/architecture/gcpDiscoveryReader');
 const { createVercelDiscoveryReader } = require('../lib/architecture/vercelDiscoveryReader');
 const { createProxmoxDiscoveryReader } = require('../lib/architecture/proxmoxDiscoveryReader');
+const { createDockerDiscoveryReader } = require('../lib/architecture/dockerDiscoveryReader');
+const { createDatabaseDiscoveryReader } = require('../lib/architecture/databaseDiscoveryReader');
 const { evaluateThresholds } = require('../lib/apm/thresholds');
 const { adviseProduct, summarizeTechnicalFindings, crossRecommendations } = require('../lib/advisor/product');
 const { deliveryMetrics } = require('../lib/kua/githubCicd');
@@ -18,7 +20,7 @@ const { teamScopeOf } = require('../lib/advisor/teamAcceptances');
 const { checkKubernetesMap, publicDrift, refreshOperation } = require('../lib/architecture/kubernetesDrift');
 const { checkAwsMap } = require('../lib/architecture/awsDrift');
 
-function createArchitectureRouter({ database, apmDatabase, postureStore: sharedPosture = null, auditLog, graphService, discoveryService, kubernetesAdapter = new KubernetesAdapter(), awsDriftReader = null, deploymentReader, inventoryReader, relationshipReader, gcpDiscoveryService, vercelDiscoveryService, proxmoxDiscoveryService, githubCicd = null, logCache = () => require('../lib/awsLogCache').getLogCache(), providerActive = () => true }) {
+function createArchitectureRouter({ database, apmDatabase, postureStore: sharedPosture = null, auditLog, graphService, discoveryService, kubernetesAdapter = new KubernetesAdapter(), awsDriftReader = null, deploymentReader, inventoryReader, relationshipReader, gcpDiscoveryService, vercelDiscoveryService, proxmoxDiscoveryService, dockerDiscoveryService, databaseDiscoveryService, githubCicd = null, logCache = () => require('../lib/awsLogCache').getLogCache(), providerActive = () => true }) {
   if (!database) throw new Error('database is required');
   const router = express.Router();
   // A provider of a plugin that is off (#194) is not read: its discovery answers PLUGIN_DISABLED.
@@ -46,6 +48,14 @@ function createArchitectureRouter({ database, apmDatabase, postureStore: sharedP
   // Proxmox VE (#195): nodes, VMs, containers and storage of a cluster, read on the local network.
   const proxmoxDiscovery = proxmoxDiscoveryService || new ArchitectureCloudDiscoveryService({
     provider: 'proxmox', reader: createProxmoxDiscoveryReader(), graphService: service,
+  });
+  // Docker hosts (#197): the engine, containers, Compose projects, volumes and networks of a host.
+  const dockerDiscovery = dockerDiscoveryService || new ArchitectureCloudDiscoveryService({
+    provider: 'docker', reader: createDockerDiscoveryReader(), graphService: service,
+  });
+  // The connections of the Databases tab (#197), read from the credential store only.
+  const databaseDiscovery = databaseDiscoveryService || new ArchitectureCloudDiscoveryService({
+    provider: 'mysql', reader: createDatabaseDiscoveryReader(), graphService: service,
   });
   const registry = apmDatabase ? new ApplicationRegistryService({ database: apmDatabase, architectureDatabase: database }) : null;
 
@@ -561,9 +571,9 @@ function createArchitectureRouter({ database, apmDatabase, postureStore: sharedP
           ...(req.body?.maxResources !== undefined ? { maxResources: req.body.maxResources } : {}),
         }));
       }
-      const cloudDiscovery = { gcp: gcpDiscovery, vercel: vercelDiscovery, proxmox: proxmoxDiscovery }[provider];
+      const cloudDiscovery = { gcp: gcpDiscovery, vercel: vercelDiscovery, proxmox: proxmoxDiscovery, docker: dockerDiscovery, mysql: databaseDiscovery }[provider];
       if (cloudDiscovery && !providerActive(provider)) return pluginDisabled(res, provider);
-      if (!cloudDiscovery) return res.status(400).json({ code: 'UNSUPPORTED_CLOUD_PROVIDER', error: 'Supported providers: aws, gcp, vercel, proxmox' });
+      if (!cloudDiscovery) return res.status(400).json({ code: 'UNSUPPORTED_CLOUD_PROVIDER', error: 'Supported providers: aws, gcp, vercel, proxmox, docker, mysql' });
       return res.json(await cloudDiscovery.preview({ profileId: profile }));
     } catch (error) {
       // A token gcloud handed out and Google refused is not reused (routes/gcp.js).
@@ -747,7 +757,10 @@ function createArchitectureRouter({ database, apmDatabase, postureStore: sharedP
     } catch (error) { handleError(res, error); }
   });
 
-  for (const [provider, cloudDiscovery] of [['gcp', gcpDiscovery], ['vercel', vercelDiscovery], ['proxmox', proxmoxDiscovery]]) {
+  // A project belongs to one profile; Docker hosts and database connections are added to any map,
+  // so their preview and import may name the host (body.profileId, a Docker profile) to read.
+  const sourceProfile = (provider, project, req) => (provider === 'docker' && typeof req.body?.profileId === 'string' && req.body.profileId ? req.body.profileId : project.profileId);
+  for (const [provider, cloudDiscovery] of [['gcp', gcpDiscovery], ['vercel', vercelDiscovery], ['proxmox', proxmoxDiscovery], ['docker', dockerDiscovery], ['mysql', databaseDiscovery]]) {
     router.post(`/projects/:projectId/discovery/${provider}/preview`, async (req, res) => {
       if (!providerActive(provider)) return pluginDisabled(res, provider);
       const project = scopedProject(req, res);
@@ -755,7 +768,7 @@ function createArchitectureRouter({ database, apmDatabase, postureStore: sharedP
       try {
         // GCP can be limited to Infrastructure Manager deployments and labels, like AWS stacks.
         const filters = provider === 'gcp' ? { deployments: req.body?.deployments, labels: req.body?.labels } : {};
-        res.json(await cloudDiscovery.preview({ profileId: project.profileId, projectId: project.id, filters }));
+        res.json(await cloudDiscovery.preview({ profileId: sourceProfile(provider, project, req), projectId: project.id, filters }));
       } catch (error) { handleError(res, error); }
     });
 
@@ -775,7 +788,7 @@ function createArchitectureRouter({ database, apmDatabase, postureStore: sharedP
       if (!project) return;
       try {
         let graph = await cloudDiscovery.importSelection(project.id, {
-          profileId: project.profileId,
+          profileId: sourceProfile(provider, project, req),
           selectedNodeIds: req.body?.selectedNodeIds,
           expectedRevision: req.body?.expectedRevision,
           author: project.profileId,

@@ -23,6 +23,12 @@ const RESOURCE_ICONS = Object.freeze({
   'proxmox-qemu': 'monitor',
   'proxmox-lxc': 'box',
   'proxmox-storage': 'hard-drive',
+  'docker-host': 'server',
+  'docker-container': 'box',
+  'docker-compose': 'layers',
+  'docker-volume': 'hard-drive',
+  'docker-network': 'network',
+  'database-connection': 'database',
 })
 
 const RESOURCE_LABELS = Object.freeze({
@@ -50,6 +56,12 @@ const RESOURCE_LABELS = Object.freeze({
   'proxmox-qemu': 'Proxmox VE VM',
   'proxmox-lxc': 'Proxmox VE container',
   'proxmox-storage': 'Proxmox VE storage',
+  'docker-host': 'Docker host',
+  'docker-container': 'Docker container',
+  'docker-compose': 'Compose project',
+  'docker-volume': 'Docker volume',
+  'docker-network': 'Docker network',
+  'database-connection': 'Database connection',
 })
 
 // apm_resources stores every Kubernetes object under the single generic type "kubernetes" (Deployment,

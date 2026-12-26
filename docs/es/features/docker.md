@@ -63,6 +63,25 @@ KUA lee lo que guarda el motor: las líneas que rotó el driver json-file o loca
 
 Los agentes de IA leen los contenedores en caché con `list_docker_log_containers`, `docker_log_intelligence` y `search_logs` con `provider: "docker"`, en hosts que permiten al menos **También logs y estadísticas de contenedores**.
 
+## Architecture y KUApps
+
+En una aplicación de KUA, **Agregar recursos → Mapa → Docker** previsualiza un host y agrega lo que elijas:
+- el motor;
+- sus contenedores, cada uno corriendo en el motor, con la dirección en la que responden sus puertos publicados (`127.0.0.1:<puerto>` en este computador, el host SSH o TCP en uno remoto);
+- los proyectos Compose, dueños de sus contenedores;
+- los volúmenes en uso (un volumen anónimo se nombra según dónde está montado, por ejemplo `shop-db-1:/var/lib/mysql`);
+- las redes de usuario.
+
+Cualquier host se puede agregar a cualquier aplicación; el panel permite elegirlo. Es una lectura del inventario por la API de Docker Engine, sin costo de nube. Los recursos pertenecen al scope `docker:<host>`, donde el host es el hostname del motor; KUApps lo asocia a un host Docker y lo verifica leyendo ese nombre. Son solo topología: KUA no recolecta métricas de ellos.
+
+**Databases**, en el mismo selector, agrega las conexiones de la pestaña Databases, leídas de la bóveda de KUA sin contactar ningún servidor. Una conexión queda enlazada a lo que la sirve cuando el mapa ya lo tiene:
+- el recurso cloud desde el que se importó (RDS, Aurora, Cloud SQL), como relación declarada;
+- en una conexión directa, el contenedor o la VM que responde en su dirección, como relación sugerida que revisas.
+
+Una conexión por túnel SSH, proxy o SSM solo se enlaza por su recurso cloud: su dirección es la del otro lado.
+
+En el mapa, un recurso Docker ofrece **Abrir en Docker** (un contenedor se abre con su detalle), y una conexión de base de datos, o una base de datos cloud desde la que se importó una conexión, ofrece **Abrir en Databases**.
+
 ## Terminal
 
 **Terminal**, en el detalle de un contenedor en ejecución, abre un shell (`/bin/sh`) en ese contenedor en la terminal de KUA, por la API de Docker Engine del host (también por SSH o TCP con TLS). Funciona por líneas, sin TTY: escribe un comando y presiona Enter; stdout y stderr se muestran por separado, y al terminar la sesión se ve el código de salida del shell. Corre con el usuario del contenedor. La sesión solo se abre desde la ventana de KUA (un ticket de consola, como el shell de un pod), queda en el registro de auditoría y se rechaza con el modo solo lectura activo. Los agentes de IA no tienen herramienta para abrirla. Un contenedor sin `/bin/sh` (imágenes distroless) no tiene shell que abrir.

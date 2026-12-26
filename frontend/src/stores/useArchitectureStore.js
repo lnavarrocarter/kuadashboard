@@ -38,8 +38,11 @@ export const useArchitectureStore = defineStore('architecture', () => {
   const gcpGroups = ref(null)
   const vercelPreview = ref(null)
   const proxmoxPreview = ref(null)
+  // Docker hosts and Databases connections (#197).
+  const dockerPreview = ref(null)
+  const databasePreview = ref(null)
   // The previews of the providers discovered through the generic cloud discovery routes.
-  const CLOUD_PREVIEWS = { gcp: gcpPreview, vercel: vercelPreview, proxmox: proxmoxPreview }
+  const CLOUD_PREVIEWS = { gcp: gcpPreview, vercel: vercelPreview, proxmox: proxmoxPreview, docker: dockerPreview, mysql: databasePreview }
   const discovering = ref(false)
   const discoveryPhase = ref(null)
   const loading = ref(false)
@@ -116,6 +119,8 @@ export const useArchitectureStore = defineStore('architecture', () => {
     gcpPreview.value = null
     vercelPreview.value = null
     proxmoxPreview.value = null
+    dockerPreview.value = null
+    databasePreview.value = null
     discoveryPhase.value = null
   }
 
@@ -215,6 +220,8 @@ export const useArchitectureStore = defineStore('architecture', () => {
     gcpPreview.value = null
     vercelPreview.value = null
     proxmoxPreview.value = null
+    dockerPreview.value = null
+    databasePreview.value = null
     if (!selectedProjectId.value) return null
     if (manageLoading) loading.value = true
     error.value = null
@@ -800,7 +807,7 @@ export const useArchitectureStore = defineStore('architecture', () => {
     try {
       target.value = await apiFetch(
         `/api/architecture/projects/${selectedProjectId.value}/discovery/${provider}/preview`,
-        { method: 'POST', headers: headers(true), body: JSON.stringify(provider === 'gcp' ? filters : {}) },
+        { method: 'POST', headers: headers(true), body: JSON.stringify(provider === 'gcp' || provider === 'docker' ? filters : {}) },
       )
       return target.value
     } catch (requestError) {
@@ -812,7 +819,7 @@ export const useArchitectureStore = defineStore('architecture', () => {
     }
   }
 
-  async function importCloudResources({ provider, selectedNodeIds }) {
+  async function importCloudResources({ provider, selectedNodeIds, profileId }) {
     if (!selectedProjectId.value || !graph.value || !CLOUD_PREVIEWS[provider]) return null
     const target = CLOUD_PREVIEWS[provider]
     if (!target.value || !(selectedNodeIds || []).length) return null
@@ -827,6 +834,7 @@ export const useArchitectureStore = defineStore('architecture', () => {
           headers: headers(true),
           body: JSON.stringify({
             selectedNodeIds,
+            ...(profileId ? { profileId } : {}),
             expectedRevision: graph.value.revision,
             reason: `Import ${selectedNodeIds.length} ${provider} resources`,
           }),
@@ -1015,6 +1023,8 @@ export const useArchitectureStore = defineStore('architecture', () => {
     gcpGroups,
     vercelPreview,
     proxmoxPreview,
+    dockerPreview,
+    databasePreview,
     error,
     graph,
     importAwsResources,

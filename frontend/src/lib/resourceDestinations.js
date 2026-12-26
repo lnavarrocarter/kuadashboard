@@ -39,6 +39,10 @@ export function resourceDestinations(resource = {}) {
     const url = awsConsoleUrl(resource)
     if (url) destinations.push({ key: 'aws-console', label: 'archCanvas.action.openAwsConsole', icon: 'square-arrow-out-up-right', url })
   }
+  // Docker resources open in the Docker view, database connections in the Databases viewer (#197).
+  const type = String(resource.resourceType || resource.type || '')
+  if (type.startsWith('docker-') && resource.dockerHostId) destinations.push({ key: 'docker-view', event: 'open-docker', label: 'archCanvas.action.openDocker', icon: 'container', payload: { hostId: resource.dockerHostId, container: type === 'docker-container' ? resource.name || resource.displayName : '' } })
+  if (type === 'database-connection' && resource.connectionId) destinations.push({ key: `database-${resource.connectionId}`, event: 'open-database', label: 'archCanvas.action.openDatabase', icon: 'database', payload: resource.connectionId })
   const object = kubernetesObject(resource)
   if (object) {
     destinations.push({ key: 'kubernetes-detail', event: 'open-kubernetes-detail', label: 'kuapps.destination.kubernetesDetail', icon: 'ship-wheel', payload: object })
