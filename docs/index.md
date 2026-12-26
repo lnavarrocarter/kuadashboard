@@ -76,11 +76,13 @@ KUA puts your **Kubernetes clusters**, **AWS** and **GCP** accounts and **Vercel
 - **Kubernetes:** multi-cluster kubeconfig, workloads, ConfigMaps and Secrets, logs, exec, port forwarding, events, metrics, Helm.
 - **AWS:** EC2, ECS, EKS, Lambda, S3, DynamoDB, RDS, Secrets Manager, CloudWatch Logs and Logs Insights, IAM-aware least privilege.
 - **GCP:** Cloud Run, GKE, Cloud SQL, Cloud Storage.
+- **Databases:** MySQL, MariaDB, PostgreSQL, Redis, MongoDB, SQLite, DynamoDB and Firestore in one workspace, with a data viewer, a SQL editor, an advisor and changes you review.
+- **Docker and Proxmox VE:** local and remote Docker or Podman hosts, and Proxmox VE clusters.
 - **Advisor and KUA Applications:** good-practice findings per provider, and one workspace per application with its resources, map and signals.
 - **AI agents:** a local MCP server for Claude Code, Codex CLI and other agents, with changes only after your approval.
 - **Local and private:** credentials stay encrypted on your computer; the app is open source.
 
-**Coming in the next release:** Plugins/Connections (Vercel and Proxmox VE as plugins), a KUA extension for VS Code, a Claude Code plugin, a Claude Desktop extension and one-click setup for Cursor, Windsurf, Gemini CLI and Kiro. See [Unreleased in the changelog](/changelog#unreleased).
+**New in 2.2:** the [Databases](/features/databases) tab for nine engines and [Docker hosts](/features/docker). See the [changelog](/changelog).
 
 Use KUA as a [Kubernetes dashboard](/kubernetes-dashboard), a [multi-cloud dashboard](/multi-cloud-dashboard), an [AWS dashboard](/aws-dashboard), a [desktop alternative to the Google Cloud console](/google-cloud-console-alternative), a [Vercel dashboard](/vercel-dashboard) or a [Lens and k9s alternative](/lens-alternative).
 

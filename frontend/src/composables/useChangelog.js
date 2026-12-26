@@ -11,9 +11,24 @@ export function localized(value, lang = 'en') {
   return value[lang] || value.en || ''
 }
 
-export const CHANGELOG_VERSION = '2.1.2'
+export const CHANGELOG_VERSION = '2.2.0'
 
 export const CHANGELOG = [
+  {
+    version: '2.2.0',
+    date: { en: 'December 2026', es: 'Diciembre 2026' },
+    items: [
+      { type: 'new', text: { en: 'Databases tab — MySQL, MariaDB, PostgreSQL, Redis and Valkey (also Sentinel and Cluster), MongoDB, SQLite, DynamoDB and Firestore, with structure, health and an ER diagram, through SSH tunnels, proxies, SSM or the Cloud SQL Auth Proxy, imported from AWS or GCP and with IAM sign-in', es: 'Pestaña Databases — MySQL, MariaDB, PostgreSQL, Redis y Valkey (también Sentinel y Cluster), MongoDB, SQLite, DynamoDB y Firestore, con estructura, salud y diagrama ER, por túneles SSH, proxies, SSM o el Cloud SQL Auth Proxy, importados desde AWS o GCP y con inicio de sesión IAM' } },
+      { type: 'new', text: { en: 'Databases workspace — every connection in one tree with tabs, a data viewer that edits rows and a SQL editor; every change is reviewed before it runs and can be undone', es: 'Espacio de trabajo de Databases — todas las conexiones en un árbol con pestañas, un visor de datos que edita filas y un editor SQL; cada cambio se revisa antes de ejecutarse y se puede deshacer' } },
+      { type: 'new', text: { en: 'Database advisor and workload — deterministic checks for each engine with the statement that would fix them, and 30 days of workload recorded on this computer', es: 'Advisor y carga de bases de datos — chequeos deterministas por motor con la sentencia que los corregiría, y 30 días de carga registrada en este equipo' } },
+      { type: 'new', text: { en: 'AI agents and databases — a level per connection: structure (every plan), reads and changes you approve in the desktop app (Pro and Team), with sensitive values masked', es: 'Agentes IA y bases de datos — un nivel por conexión: estructura (todos los planes), lecturas y cambios que apruebas en la app de escritorio (Pro y Team), con valores sensibles enmascarados' } },
+      { type: 'new', text: { en: "Docker hosts — this computer's Docker or Podman, or remote hosts over SSH or TCP with TLS: containers, Compose, images, volumes and networks, logs and stats, actions, a shell in a container and log intelligence", es: 'Hosts Docker — el Docker o Podman de este equipo, u hosts remotos por SSH o TCP con TLS: contenedores, Compose, imágenes, volúmenes y redes, logs y estadísticas, acciones, una shell en un contenedor e inteligencia de logs' } },
+      { type: 'new', text: { en: 'Docker for AI agents — inventory, logs and the Docker Advisor through MCP, and actions an agent requests for you to approve', es: 'Docker para agentes IA — inventario, logs y el Advisor de Docker por MCP, y acciones que un agente solicita para que las apruebes' } },
+      { type: 'new', text: { en: "Docker and databases in Architecture — containers, Compose projects and database connections join an application's map, linked to what serves them, and open in Docker or Databases", es: 'Docker y bases de datos en Architecture — contenedores, proyectos Compose y conexiones de bases de datos entran al mapa de una aplicación, enlazados a lo que los sirve, y se abren en Docker o Databases' } },
+      { type: 'better', text: { en: 'Checksum for the Arch Linux package — each release publishes a .pacman.sha256 file to check the download before installing', es: 'Checksum del paquete de Arch Linux — cada release publica un archivo .pacman.sha256 para verificar la descarga antes de instalar' } },
+      { type: 'fix', text: { en: 'MySQL TLS checks the host name again with Verify certificate, and deleting a database connection cancels its pending requests', es: 'El TLS de MySQL vuelve a verificar el nombre del host con Verificar certificado, y eliminar una conexión de base de datos cancela sus solicitudes pendientes' } },
+    ],
+  },
   {
     version: '2.1.2',
     date: { en: 'December 2026', es: 'Diciembre 2026' },

@@ -1,0 +1,69 @@
+---
+title: Databases
+description: MySQL, MariaDB, PostgreSQL, Redis, Valkey, MongoDB, SQLite, DynamoDB and Firestore in one KUA tab, with a workspace, a data viewer, a SQL editor, an advisor, reviewed changes and AI agent access you control per connection.
+---
+
+# Databases
+
+The **Databases** tab connects KUA to your database servers and files. You see the structure and health of each one, browse and edit rows, run SQL, get an advisor's findings, and decide connection by connection what AI agents may do. Every change, yours or an agent's, is reviewed before it runs and can be undone.
+
+| Engine | What KUA reads | Agents up to |
+|---|---|---|
+| MySQL 8, MariaDB 10.6+ | Schemas, tables, columns, indexes, foreign keys, health, workload | Level 3, DDL included |
+| PostgreSQL | Schemas, tables, materialized views, indexes, dead rows, health, `pg_stat_statements` | Level 3 |
+| Redis, Valkey (one server, Sentinel or Cluster) | Memory, clients, keyspace, slow log, key names by `SCAN` | Level 3 |
+| MongoDB, Atlas, DocumentDB | Databases, collections, indexes and their use, sampled field types, operations | Level 3 |
+| SQLite (a file on this computer) | Tables, keys, indexes, pages, WAL | Level 3 |
+| DynamoDB (and DynamoDB Local) | Tables, keys, capacity, indexes, PITR, TTL, limits | Level 3 |
+| Firestore (and its emulator) | Database settings, root collections, indexes, TTL policies | Level 3 |
+
+## Turn on the plugin
+
+Databases is a first-party plugin, off by default. Open **Plugins/Connections** (plug icon in the toolbar) and turn **Databases** on; the **Databases** tab appears in the top bar. Its internal id is `mysql`, so old links with `?view=mysql` still work.
+
+## Connect
+
+**Connect to a server** opens the connect dialog. Fill in the fields or paste a connection string (`mysql://`, `mariadb://`, `postgres://`, `redis://`, `rediss://`, `mongodb://`, `mongodb+srv://`), give the connection a name, a group and an environment, and click **Test**. **Connect** saves only when the test passes. Passwords go to KUA's encrypted credential store.
+
+- **Read user and write user.** KUA reads with a user that only needs to see structure and health; the grants for each engine are in the [credentials guide](../guide/credentials.md#mysql). Your edits and the changes you approve run as a second, write user that you add to the connection.
+- **TLS.** Certificates are verified by default (`verify`); **Verify CA only** accepts a certificate that does not carry the host name, such as MySQL's auto-generated one.
+- **Reaching a private server.** The **SSH tunnel** (password or key, host key pinned on the first test), **SOCKS proxy** and **HTTP proxy** tabs, an **SSM tunnel** through an instance with the AWS Systems Manager agent, or the **Cloud SQL Auth Proxy**. Each runs on `127.0.0.1` only while the connection is in use and closes after a minute idle.
+- **Import from AWS or GCP.** The dialog lists RDS instances, Aurora and DocumentDB clusters, ElastiCache and MemoryDB caches, Cloud SQL instances and Memorystore for Redis of a profile you already have, with free list calls, and fills the connection. MySQL, MariaDB and PostgreSQL can sign in with AWS or GCP IAM, and Redis on ElastiCache or MemoryDB with AWS IAM, instead of a stored password.
+- **SQLite** takes a file chosen with the desktop file picker. KUA opens it read-only in a separate process; changes to the file are off until you allow them, and KUA copies the file before each change.
+- **DynamoDB and Firestore** use an AWS or GCP profile KUA already has, with no new credentials. DynamoDB Local and the Firestore emulator on this computer are accepted for local work.
+
+## Workspace
+
+**Databases → Workspace** shows every connection in one tree (group → connection → schema or database → tables, collections or keys) with its engine, a production badge and whether it answered. Items open in tabs: data, structure, ER diagram, health, queries, or the engine's own view. The tabs and the expanded tree come back when KUA opens again. Ctrl+P finds a table in any loaded connection, Ctrl+W closes a tab and Ctrl+Tab moves to the next.
+
+Each connection also has its own sections: **Overview**, **Schemas** (or collections, keys, tables), **ER diagram** from the foreign keys, **Health**, **Advisor** and **Requests**.
+
+## Data viewer and SQL editor
+
+These are for you, in the desktop app; agents never use them, and the audit log records counts, never values.
+
+- **Data** shows the rows of a table in pages of 50 to 500, with sorting, per-column filters, a cell detail with JSON laid out, and CSV or JSON export. With a write user, tables with a primary or unique key can be edited in place: cells, new rows, deleted rows and NULLs stay pending until **Review and apply** (Ctrl+S) shows the exact statements. Each change checks that the row still holds what you saw, production connections ask for the table name, and **Undo** puts the rows back.
+- **SQL** runs your own statements with completion from the catalog, snippets and formatting. Reads run in a read-only transaction, up to 500 rows. One `INSERT`, `UPDATE` or `DELETE` on one keyed table opens a review instead: KUA runs it as the write user, rolls it back and shows the rows before and after, and applies it only if it touches the same rows.
+
+Quitting KUA with unsaved data-viewer changes asks first.
+
+## Advisor and workload
+
+**Advisor** reviews a connection with deterministic checks, each with its evidence and, where it fits, the statement that would fix it; KUA never runs those statements. With **Record workload** on, KUA samples the connection every 5 minutes while it is open and keeps counters and normalized statements for 30 days, never a row, key value or document. See [Advisor](./advisor.md#mysql-advisor) for the checks of each engine.
+
+## AI agents
+
+Each connection has a level for agents, off (0) by default, set in the dialog's **AI agents** tab or in **Overview**. Only you raise it, and only from the desktop app.
+
+| Level | Agents may | Plans |
+|---|---|---|
+| 0 · Off | Nothing; the connection is not listed for them | — |
+| 1 · Structure | Structure, health, advisor and recorded workload; never values | Every plan |
+| 2 · Read | Also rows, documents, keys or items, limited and with sensitive names masked | Pro and Team |
+| 3 · Request changes | Also propose one change, which you approve in **Requests** in the desktop app | Pro and Team |
+
+A proposed change is rehearsed where the engine allows it, shows what it touches before and after, aborts if the data changed since, and can be undone. Reads and changes on DynamoDB and Firestore are billed by the cloud provider, and each answer and request shows the cost. The tools and their limits are in [AI agents](./ai-agents.md#reading-mysql-from-an-agent).
+
+## Architecture and KUApps
+
+Connections can be added to the map of a KUA Application, linked to the cloud database they were imported from or to the container or VM that answers on their address; on the map, **Open in Databases** opens them here. See [Docker hosts → Architecture and KUApps](./docker.md#architecture-and-kuapps).

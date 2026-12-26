@@ -62,7 +62,7 @@ Download the latest installer for your platform from the [Downloads](/download) 
 
 ### Windows and macOS trust model
 
-Desktop builds support code-signing (Windows and macOS) and notarization (macOS), but releases built without the required signing credentials are unsigned. The macOS 2.1.2 release is unsigned and not notarized, so Gatekeeper may block its first launch.
+Desktop builds support code-signing (Windows and macOS) and notarization (macOS), but releases built without the required signing credentials are unsigned. The macOS 2.2.0 release is unsigned and not notarized, so Gatekeeper may block its first launch.
 
 For complete setup, certificate export, and CI secret configuration, see [Code Signing and Notarization](/guide/code-signing).
 
@@ -77,7 +77,7 @@ Download only from the [official releases](https://github.com/lnavarrocarter/kua
 1. Download the DMG for your Mac: `KuaDashboard-<version>-arm64.dmg` for Apple Silicon, or `KuaDashboard-<version>.dmg` for Intel. Verify its checksum in Terminal, replacing the example filename with the one you downloaded:
 
    ```bash
-   shasum -a 256 "$HOME/Downloads/KuaDashboard-2.1.2-arm64.dmg"
+   shasum -a 256 "$HOME/Downloads/KuaDashboard-2.2.0-arm64.dmg"
    ```
 
    Compare the hash with the entry for that filename in `SHA256SUMS.txt`.
