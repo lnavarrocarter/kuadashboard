@@ -1,6 +1,6 @@
 ---
 title: Docker Hosts
-description: Docker and Podman hosts in KUA, local or remote over SSH or TCP with mutual TLS, with confirmed actions that AI agents can request.
+description: Docker and Podman hosts in KUA, local or remote over SSH or TCP with mutual TLS, with container log intelligence and confirmed actions that AI agents can request.
 ---
 
 # Docker hosts
@@ -48,6 +48,21 @@ Actions run only in the KUA desktop app, after you confirm them; the browser bui
 
 On a host set to **Also request actions**, an agent calls `request_docker_action` with the action and a reason. Nothing runs: KUA checks the action against the host and keeps it in **Requests** with the exact container (by id, so a container recreated with the same name is not touched) or the exact items of a cleanup and the space they free. A badge on the Docker tab and a system notification tell you a request is waiting. **Review** shows it; **Approve and run** runs it from the desktop app and **Reject** closes it. Requests expire after 24 hours, and deleting the host cancels its pending ones. The agent reads the outcome with `get_docker_action`.
 
+## Log intelligence
+
+**Log intelligence** lists the host's containers. **Cache logs** keeps a container's logs in KUA's local log cache, the same one CloudWatch log groups and Kubernetes workloads use, so a container gets the same panels:
+- error rates and anomalies against the previous 7 days;
+- recurring error signatures, without terminal colours or Docker's stream framing;
+- sensitive data reaching the logs;
+- search by meaning (Local ML), Logs Insights queries and background scans of up to 5 days;
+- automatic refresh while KUA is open.
+
+A container is kept by its name, so a Compose service recreated by a deploy continues its history; stdout and stderr are separate streams.
+
+KUA reads what the engine keeps: lines rotated out by the json-file or local driver, and logs of removed containers, are gone, so cache a container early. A logging driver that keeps nothing locally (syslog, fluentd without dual logging) has nothing to read. Reads go to the host's Docker Engine API, with no cloud cost. Deleting the host removes its cached container logs.
+
+AI agents read cached containers with `list_docker_log_containers`, `docker_log_intelligence` and `search_logs` with `provider: "docker"`, on hosts that allow at least **Also container logs and stats**.
+
 ## Not yet
 
-Exec into a container and logs in log intelligence come in later stages.
+Exec into a container comes in a later stage.

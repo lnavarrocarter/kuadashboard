@@ -168,3 +168,36 @@ test('actions: an agent only requests them, within the host\'s access; the perso
     assert.equal(ran.body.outcome.state, 'removed');
   } finally { await app.close(); }
 });
+
+test('container log intelligence: on the shared cache under docker:<host>, agents only where logs are allowed', async () => {
+  const groups = [];
+  const logCache = () => ({
+    ready: async () => {},
+    summary: ({ profileId }) => ({ groups: groups.filter(group => group.profileId === profileId) }),
+    isCached: (profileId, region, logGroup) => groups.some(group => group.profileId === profileId && group.logGroup === logGroup),
+    enable: scope => groups.push(scope),
+    syncGroup: async scope => ({ status: 'ok', inserted: 0, group: scope.logGroup }),
+    disable: scope => { const index = groups.findIndex(group => group.logGroup === scope.logGroup); if (index >= 0) groups.splice(index, 1); },
+    intelligenceFor: async scope => ({ group: scope.logGroup, provider: 'docker', totals: { events: 3 } }),
+  });
+  const access = { h1: 'logs', h2: 'inventory' };
+  const app = await serve({
+    readKeys: async id => ({ DOCKER_TRANSPORT: 'tcp', DOCKER_HOST_URL: 'http://127.0.0.1:2375', DOCKER_AI_ACCESS: access[id] }),
+    createClient: fakeClient([]),
+    logCache,
+  });
+  try {
+    const listed = await app.request('/logs/containers', { headers: { 'X-Profile-Id': 'h1' } });
+    assert.deepEqual(listed.body.containers.map(container => [container.name, container.cached]), [['web', false]]);
+    const added = await app.request('/logs/log-cache', { method: 'POST', headers: { 'X-Profile-Id': 'docker:h1' }, body: { group: 'web' } });
+    assert.equal(added.status, 200);
+    assert.deepEqual(groups[0], { profileId: 'docker:h1', region: 'containers', logGroup: 'web', storedBytes: null, retentionInDays: null, creationTime: null });
+    assert.equal((await app.request('/logs/log-cache', { method: 'POST', headers: { 'X-Profile-Id': 'h1' }, body: { group: '../x' } })).status, 400);
+    const intel = await app.request('/logs/log-intelligence?group=web', { headers: { 'X-Profile-Id': 'docker:h1', 'X-KUA-Actor': 'mcp' } });
+    assert.equal(intel.body.provider, 'docker');
+    const refused = await app.request('/logs/log-intelligence?group=web', { headers: { 'X-Profile-Id': 'docker:h2', 'X-KUA-Actor': 'mcp' } });
+    assert.equal(refused.status, 403);
+    assert.match(refused.body.error, /container logs/);
+    assert.equal((await app.request('/logs/log-cache', { headers: {} })).status, 400);
+  } finally { await app.close(); }
+});

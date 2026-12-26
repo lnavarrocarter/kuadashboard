@@ -57,7 +57,7 @@ const effective = computed(() => (props.minutes ? Math.max(props.minutes, plan.v
 const requestsPerDay = computed(() => (effective.value ? Math.ceil((24 * 60) / effective.value) * Math.max(1, props.pagesPerSync) : 0))
 const nextAt = computed(() => (effective.value && props.lastSyncAt && plan.value?.features.logAutoRefresh ? props.lastSyncAt + effective.value * 60000 : null))
 const hint = computed(() => {
-  const suffix = ({ aws: 'Aws', kubernetes: 'Kube', gcp: 'Gcp', vercel: 'Vercel' })[props.provider || logApi.provider] || 'Aws'
+  const suffix = ({ aws: 'Aws', kubernetes: 'Kube', docker: 'Docker', gcp: 'Gcp', vercel: 'Vercel' })[props.provider || logApi.provider] || 'Aws'
   return t(`logRefresh.hint${suffix}`)
 })
 

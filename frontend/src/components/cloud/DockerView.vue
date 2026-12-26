@@ -12,7 +12,7 @@
           {{ inventory?.server?.name || t('docker.title') }}
           <small v-if="inventory?.server">{{ inventory.server.engine === 'podman' ? 'Podman' : 'Docker' }} {{ inventory.server.version }}<template v-if="inventory.server.rootless"> · {{ t('docker.rootless') }}</template></small>
         </h2>
-        <input v-if="['containers', 'images', 'volumes', 'networks'].includes(activeService)" v-model="filter" class="ctrl-input dk-filter" :placeholder="t('docker.filter')" data-test="docker-filter" />
+        <input v-if="['containers', 'images', 'volumes', 'networks', 'logs'].includes(activeService)" v-model="filter" class="ctrl-input dk-filter" :placeholder="t('docker.filter')" data-test="docker-filter" />
         <span v-if="inventory?.readAt" class="text-dim mono-xs" data-test="docker-read-at">{{ t('docker.readAt', { when: new Date(inventory.readAt).toLocaleTimeString() }) }}</span>
         <button class="btn sm" type="button" :disabled="loading" data-test="docker-refresh" @click="load(true)">
           <i data-lucide="refresh-cw"></i> {{ loading ? t('common.loading') : t('docker.refresh') }}
@@ -129,6 +129,11 @@
           </table>
         </div>
       </template>
+
+      <!-- Container logs in log intelligence (#197) -->
+      <div v-if="activeService === 'logs'" class="tab-panel">
+        <DockerLogsView :profile-id="profileId" :filter="filter" />
+      </div>
 
       <!-- Advisor (#198) -->
       <div v-if="activeService === 'advisor'" class="tab-panel" data-test="docker-advisor">
@@ -247,6 +252,7 @@ import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
 import AdvisorPanel from '../advisor/AdvisorPanel.vue'
 import DockerActionDialog from '../modals/DockerActionDialog.vue'
+import DockerLogsView from './logs/DockerLogsView.vue'
 import { requestLabel, useDockerActions } from '../../composables/useDockerActions'
 
 // Docker hosts (#197): the inventory of the selected host, read-only, and one container's
