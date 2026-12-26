@@ -28,7 +28,7 @@
               <option value="aws">Amazon Web Services (AWS)</option>
               <option value="vercel">Vercel</option>
               <option value="proxmox">Proxmox VE</option>
-              <option value="mysql">MySQL / MariaDB</option>
+              <option value="mysql">Databases</option>
               <option value="generic">{{ t('profm.generic') }}</option>
             </select>
           </label>
