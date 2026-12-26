@@ -274,10 +274,11 @@ const wssAwsSsm   = new WebSocket.Server({ noServer: true });
 const wssGcpLogs    = new WebSocket.Server({ noServer: true });
 const wssGcpSsh     = new WebSocket.Server({ noServer: true });
 const wssVercelLogs = new WebSocket.Server({ noServer: true });
+const wssDockerExec = new WebSocket.Server({ noServer: true });
 const { createConsoleSessions, mountConsoleRoutes, admitConsoleUpgrade } = require('./lib/consoleSessions');
 const readOnlyMode = require('./lib/readOnlyMode').createReadOnlyMode({ audit: auditLog });
 const consoleSessions = createConsoleSessions({
-  audit: auditLog, getKubeConfig: () => currentKc,
+  audit: auditLog, getKubeConfig: () => currentKc, providerActive,
 });
 
 server.on('upgrade', (request, socket, head) => {
@@ -301,6 +302,10 @@ server.on('upgrade', (request, socket, head) => {
     wssGcpSsh.handleUpgrade(request, socket, head, ws => wssGcpSsh.emit('connection', ws, request));
   } else if (pathname === '/ws/gcp-logs') {
     wssGcpLogs.handleUpgrade(request, socket, head, ws => wssGcpLogs.emit('connection', ws, request));
+  } else if (pathname === '/ws/docker-exec') {
+    // A shell in a container of a Docker host (#197): part of its plugin, refused while it is off.
+    if (!providerActive('docker')) { socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); socket.destroy(); return; }
+    wssDockerExec.handleUpgrade(request, socket, head, ws => wssDockerExec.emit('connection', ws, request));
   } else if (pathname === '/ws/vercel-logs') {
     // Vercel logs are part of its plugin (#194): refused while it is off.
     if (!providerActive('vercel')) { socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); socket.destroy(); return; }
@@ -339,7 +344,7 @@ app.use('/api', require('./lib/logRedaction').logRedactionMiddleware);
 app.use(['/api/observability', '/api/kua-apps'], kuappsTaskJournal.middleware);
 mountConsoleRoutes(app, consoleSessions);
 
-for (const transport of [wss, wssExec, wssShell, wssEc2Shell, wssEc2Rdp, wssAwsSsm, wssGcpLogs, wssGcpSsh, wssVercelLogs]) {
+for (const transport of [wss, wssExec, wssShell, wssEc2Shell, wssEc2Rdp, wssAwsSsm, wssGcpLogs, wssGcpSsh, wssVercelLogs, wssDockerExec]) {
   transport.on('connection', (ws, req) => consoleSessions.attach(ws, req.consoleSession));
 }
 
@@ -3013,6 +3018,19 @@ wssExec.on('connection', (ws, request) => {
   });
 
   ws.on('close', stopExec);
+});
+
+// ─── WebSocket – Docker exec (#197) ──────────────────────────────────────────
+// A shell in a running container of the ticket's Docker host: lib/docker/exec.js.
+wssDockerExec.on('connection', (ws, request) => {
+  const { session, authority } = request.consoleSession;
+  const shell = require('./lib/docker/exec').createDockerShell({
+    open: () => require('./routes/docker').openDockerHost(authority.docker.hostId),
+    container: session.target.name,
+    send: message => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); },
+  });
+  ws.on('message', raw => shell.message(raw));
+  ws.on('close', () => shell.close());
 });
 
 // ─── WebSocket – Local Shell ──────────────────────────────────────────────────

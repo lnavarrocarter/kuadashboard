@@ -241,7 +241,7 @@ import { providerIds } from '../lib/providers'
 const { t } = useI18n()
 const store = useTerminalStore()
 const kubeStore = useKubeStore()
-const { startLogStream, startExecStream, startLocalStream, startSshStream, startSsmStream, startGcpLogsStream, startVercelLogsStream } = useTerminalStreams()
+const { startLogStream, startExecStream, startLocalStream, startSshStream, startSsmStream, startGcpLogsStream, startVercelLogsStream, startDockerExecStream } = useTerminalStreams()
 
 const kubeForm = reactive({ context: '', namespace: '', name: '', resourceType: 'pods' })
 const ec2Form = reactive({ host: '', user: 'ec2-user', port: 22, profileId: '' })
@@ -304,6 +304,7 @@ function reconnect(tab) {
   else if (tab.type === 'ec2') startSshStream(tab, { reconnect: true })
   else if (tab.type === 'gcp-ssh') startSshStream(tab, { reconnect: true })
   else if (tab.type === 'ssm') startSsmStream(tab, { reconnect: true })
+  else if (tab.type === 'docker-exec') startDockerExecStream(tab, { reconnect: true })
   else if (tab.type === 'gcp-logs') startGcpLogsStream(tab, { reconnect: true })
   else if (tab.type === 'vercel') startVercelLogsStream(tab, { reconnect: true })
   else startLogStream(tab, false, { reconnect: true })

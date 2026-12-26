@@ -9,6 +9,7 @@ export const capabilityRegistry = Object.freeze([
   { id: 'gcp-shell', provider: 'gcp', transport: 'cloud-shell', status: 'unavailable', reason: 'Cloud Shell requires interactive per-user OAuth in a browser; not obtainable from a stored service-account or gcloud CLI profile.', required: ['profileId', 'project'] },
   { id: 'gcp-logs', provider: 'gcp', transport: 'logs', path: '/ws/gcp-logs', status: 'available', required: ['profileId', 'region', 'target.name'] },
   { id: 'gcp-ssh', provider: 'gcp', transport: 'ssh', path: '/ws/gcp-ssh', status: 'available', required: ['profileId', 'target.name', 'target.zone'] },
+  { id: 'docker-exec', provider: 'docker', transport: 'exec', path: '/ws/docker-exec', status: 'available', required: ['profileId', 'target.name'] },
   { id: 'vercel-logs', provider: 'vercel', transport: 'deployment-logs', path: '/ws/vercel-logs', status: 'available', required: ['profileId', 'target.name'] },
 ].map(item => Object.freeze({ ...item, required: Object.freeze(item.required) })))
 
@@ -46,6 +47,7 @@ export function validateSession(input) {
     if (!/^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(session.target.name)) throw new Error('Invalid GCP instance name')
     if (session.target.addressType && !['external', 'internal'].includes(session.target.addressType)) throw new Error('Invalid address type')
   }
+  if (session.provider === 'docker' && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(session.target.name)) throw new Error('Invalid container')
   if (session.provider === 'kubernetes') {
     const resourceType = session.target.resourceType || 'pods'
     if (!(session.transport === 'exec' ? ['pods'] : ['pods', 'deployments', 'statefulsets', 'daemonsets']).includes(resourceType)) {

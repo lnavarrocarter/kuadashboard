@@ -326,6 +326,27 @@ export function useTerminalStreams() {
     })
   }
 
+  /** A shell in a Docker container (/ws/docker-exec, #197): line based, without a TTY. */
+  async function startDockerExecStream(tab, { reconnect = false } = {}) {
+    const ws = await connect(tab, { reconnect })
+    if (!ws) return
+    ws.addEventListener('open', () => ws.send(JSON.stringify({ action: 'start' })))
+    ws.addEventListener('message', e => {
+      let msg
+      try { msg = JSON.parse(e.data) } catch (_) { return }
+      if (msg.type === 'connected') store.pushLine(tab, `▶ Shell ${msg.container}${tab.target?.host ? ' · ' + tab.target.host : ''}`, 'sys')
+      else if (msg.type === 'out') _appendRaw(tab, msg.data, '')
+      else if (msg.type === 'err') _appendRaw(tab, msg.data, 'err')
+      else if (msg.type === 'error') { store.pushLine(tab, '✖ ' + msg.data, 'err'); tab.streaming = false }
+      else if (msg.type === 'done') { tab.streaming = false; store.pushLine(tab, `■ Session ended${msg.code === null || msg.code === undefined ? '' : ` (exit ${msg.code})`}`, 'sys') }
+    })
+    ws.addEventListener('close', () => {
+      if (tab.ws !== ws) return
+      tab.ws = null
+      tab.streaming = false
+    })
+  }
+
   /** Connect a GCP Cloud Logging tail (Cloud Run, /ws/gcp-logs) */
   async function startGcpLogsStream(tab, { reconnect = false } = {}) {
     const ws = await connect(tab, { reconnect })
@@ -392,5 +413,5 @@ export function useTerminalStreams() {
     })
   }
 
-  return { startLogStream, startExecStream, startLocalStream, startSshStream, startSsmStream, startGcpLogsStream, startVercelLogsStream }
+  return { startLogStream, startExecStream, startLocalStream, startSshStream, startSsmStream, startGcpLogsStream, startVercelLogsStream, startDockerExecStream }
 }
