@@ -258,11 +258,24 @@
                     <input v-model="form.awsRegion" class="ctrl-input" placeholder="eu-west-1" autocomplete="off" data-test="db-iam-region" />
                   </label>
                 </div>
-                <small class="text-dim" data-test="db-iam-hint">{{ t(form.engine === 'postgres' ? 'databases.import.iamHintPostgres' : 'databases.import.iamHintMysql') }}</small>
+                <!-- ElastiCache and MemoryDB (#551): the token names the cache, not its host. -->
+                <div v-if="isRedis" class="db-row">
+                  <label class="field-label db-grow">
+                    <span class="db-label">{{ t('databases.redis.cacheName') }} <span class="db-required">*</span></span>
+                    <input v-model="form.cacheName" class="ctrl-input" placeholder="orders-cache" autocomplete="off" data-test="db-cache-name" />
+                  </label>
+                  <label class="field-label db-grow">
+                    <span class="db-label">{{ t('databases.redis.cacheKind') }}</span>
+                    <select v-model="form.cacheKind" class="ctrl-select" data-test="db-cache-kind">
+                      <option v-for="kind in ['elasticache', 'serverless', 'memorydb']" :key="kind" :value="kind">{{ t(`databases.import.kind.${kind}`) }}</option>
+                    </select>
+                  </label>
+                </div>
+                <small class="text-dim" data-test="db-iam-hint">{{ t(isRedis ? 'databases.import.iamHintRedis' : form.engine === 'postgres' ? 'databases.import.iamHintPostgres' : 'databases.import.iamHintMysql') }}</small>
               </template>
               <div class="db-row">
                 <label class="field-label db-grow">
-                  <span class="db-label">{{ t('databases.connect.user') }} <span v-if="!isRedis && !isMongo" class="db-required">*</span><small v-else class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+                  <span class="db-label">{{ t('databases.connect.user') }} <span v-if="(!isRedis && !isMongo) || isAwsIam" class="db-required">*</span><small v-else class="text-dim">{{ t('databases.connect.optional') }}</small></span>
                   <input v-model="form.user" class="ctrl-input" placeholder="kua_ro" autocomplete="off" data-test="db-user" />
                 </label>
                 <label v-if="!isIam" class="field-label db-grow">
@@ -598,7 +611,7 @@ const blank = () => ({
   transport: 'direct', sshHost: '', sshPort: '', sshUser: '', sshAuth: 'password', sshPassword: '', sshPrivateKey: '', sshPassphrase: '', sshHostKey: '',
   proxyHost: '', proxyPort: '', proxyUser: '', proxyPassword: '',
   // Redis behind Sentinel (#547): the host and port are the first sentinel's.
-  redisMode: 'standalone', redisMaster: '', redisSentinels: '', sentinelUser: '', sentinelPassword: '', redisNodes: '',
+  redisMode: 'standalone', redisMaster: '', redisSentinels: '', sentinelUser: '', sentinelPassword: '', redisNodes: '', cacheName: '', cacheKind: 'elasticache',
   // MongoDB (#548): one server, a replica set with more hosts, or a mongodb+srv name.
   mongoMode: 'standalone', mongoHosts: '', replicaSet: '', authSource: '',
   // SQLite (#549): the file's absolute path on this computer, and whether the person may change it.
@@ -658,14 +671,15 @@ const awsProfiles = computed(() => [
   ...(form.awsProfile && !envStore.profiles.some(profile => profile.id === form.awsProfile) && !localAwsProfiles.value.some(profile => `local:${profile.name}` === form.awsProfile) ? [{ id: form.awsProfile, label: form.awsProfile }] : []),
 ])
 // IAM sign-in and Import from AWS (#551).
-const supportsIam = computed(() => ['mysql', 'mariadb', 'postgres'].includes(form.engine))
+// Redis and Valkey: AWS IAM on ElastiCache and MemoryDB, which have no Sentinel.
+const supportsIam = computed(() => ['mysql', 'mariadb', 'postgres'].includes(form.engine) || (form.engine === 'redis' && form.redisMode !== 'sentinel'))
 const isAwsIam = computed(() => supportsIam.value && form.auth === 'aws-iam')
-const isGcpIam = computed(() => supportsIam.value && form.engine !== 'mariadb' && form.auth === 'gcp-iam')
+const isGcpIam = computed(() => supportsIam.value && !['mariadb', 'redis'].includes(form.engine) && form.auth === 'gcp-iam')
 const isIam = computed(() => isAwsIam.value || isGcpIam.value)
 const importProvider = ref('aws')
 const viaProxy = computed(() => form.transport === 'cloudsql-proxy')
 // Cloud SQL has no MariaDB: GCP IAM is for MySQL and PostgreSQL.
-const authModes = computed(() => (form.engine === 'mariadb' ? ['password', 'aws-iam'] : ['password', 'aws-iam', 'gcp-iam']))
+const authModes = computed(() => (['mariadb', 'redis'].includes(form.engine) ? ['password', 'aws-iam'] : ['password', 'aws-iam', 'gcp-iam']))
 // GCP profiles KUA has: stored ones and local gcloud configurations.
 const localGcpConfigs = ref([])
 const gcpProfiles = computed(() => [
@@ -753,6 +767,13 @@ function applyCacheImport(item) {
   if (item.ca) form.ca = item.ca
   form.tls = item.tls ? (item.ca ? 'verify-ca' : 'verify') : 'off'
   form.transport = 'direct'
+  // An ElastiCache or MemoryDB cache: ready for IAM sign-in if the person chooses it.
+  if (importProvider.value === 'aws' && ['elasticache', 'serverless', 'memorydb'].includes(item.kind)) {
+    form.cacheName = item.id
+    form.cacheKind = item.kind
+    form.awsProfile = importProfile.value
+    form.awsRegion = importResult.value?.region || ''
+  }
   imported.value = item
   importOpen.value = false
 }
@@ -790,7 +811,7 @@ async function browseFile() {
   if (chosen) form.sqlitePath = chosen
 }
 // A Redis server may have no user: the default one (#547); a MongoDB server may run without authentication (#548).
-const canTest = computed(() => (isSqlite.value ? Boolean(form.sqlitePath.trim()) : isDynamo.value ? Boolean(form.awsProfile) : isFirestore.value ? Boolean(form.firestoreEmulator.trim() ? form.gcpProject.trim() : form.gcpProfile) : Boolean((form.host.trim() || form.socket.trim() || viaProxy.value) && (form.user.trim() || isRedis.value || isMongo.value) && (!isSentinel.value || form.redisMaster.trim()) && (!isAwsIam.value || Boolean(form.awsProfile)) && (!isGcpIam.value || Boolean(form.gcpProfile)) && (form.transport !== 'ssm' || Boolean(form.awsProfile && form.ssmTarget.trim())) && (!viaProxy.value || Boolean(form.gcpProfile && form.cloudsqlInstance.trim())) && !stringError.value)))
+const canTest = computed(() => (isSqlite.value ? Boolean(form.sqlitePath.trim()) : isDynamo.value ? Boolean(form.awsProfile) : isFirestore.value ? Boolean(form.firestoreEmulator.trim() ? form.gcpProject.trim() : form.gcpProfile) : Boolean((form.host.trim() || form.socket.trim() || viaProxy.value) && (form.user.trim() || isRedis.value || isMongo.value) && (!isSentinel.value || form.redisMaster.trim()) && (!isAwsIam.value || Boolean(form.awsProfile && (!isRedis.value || (form.cacheName.trim() && form.user.trim())))) && (!isGcpIam.value || Boolean(form.gcpProfile)) && (form.transport !== 'ssm' || Boolean(form.awsProfile && form.ssmTarget.trim())) && (!viaProxy.value || Boolean(form.gcpProfile && form.cloudsqlInstance.trim())) && !stringError.value)))
 const canSave = computed(() => Boolean(form.name.trim() && canTest.value))
 
 function chooseEngine(id) {
@@ -853,6 +874,8 @@ function keysOf() {
     // One AWS profile signs IAM tokens and starts the SSM session (#551).
     DB_AWS_PROFILE: isAwsIam.value || form.transport === 'ssm' ? form.awsProfile : '',
     DB_AWS_REGION: isAwsIam.value || form.transport === 'ssm' ? form.awsRegion.trim() : '',
+    DB_CACHE_NAME: isAwsIam.value && isRedis.value ? form.cacheName.trim() : '',
+    DB_CACHE_KIND: isAwsIam.value && isRedis.value ? form.cacheKind : '',
     DB_SSM_TARGET: form.transport === 'ssm' ? form.ssmTarget.trim() : '',
     ...(isRedis.value ? {
       DB_REDIS_MODE: form.redisMode,
@@ -969,6 +992,7 @@ async function load() {
       sshHost: settings.DB_SSH_HOST || '', sshPort: settings.DB_SSH_PORT || '', sshUser: settings.DB_SSH_USER || '', sshHostKey: settings.DB_SSH_HOST_KEY || '',
       sshAuth: data.stored?.DB_SSH_PRIVATE_KEY ? 'key' : 'password',
       proxyHost: settings.DB_PROXY_HOST || '', proxyPort: settings.DB_PROXY_PORT || '', proxyUser: settings.DB_PROXY_USER || '',
+      cacheName: settings.DB_CACHE_NAME || '', cacheKind: ['serverless', 'memorydb'].includes(settings.DB_CACHE_KIND) ? settings.DB_CACHE_KIND : 'elasticache',
       redisMode: ['sentinel', 'cluster'].includes(String(settings.DB_REDIS_MODE || '').toLowerCase()) ? String(settings.DB_REDIS_MODE).toLowerCase() : 'standalone',
       redisNodes: settings.DB_REDIS_NODES || '',
       redisMaster: settings.DB_REDIS_MASTER || '', redisSentinels: settings.DB_REDIS_SENTINELS || '', sentinelUser: settings.DB_REDIS_SENTINEL_USER || '',

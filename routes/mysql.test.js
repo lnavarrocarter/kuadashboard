@@ -662,6 +662,18 @@ test('SQLite changes (#549): allowed per connection, reviewed, applied with a co
   }
 });
 
+test('ElastiCache and MemoryDB IAM sign-in (#551): the cache name and kind, an IAM user, TLS, no Sentinel', async () => {
+  const resolve = keys => resolveMysqlProfile('e', { getRawKeys: async () => keys });
+  const base = { DB_ENGINE: 'redis', MYSQL_HOST: 'master.orders.abc.use1.cache.amazonaws.com', MYSQL_USER: 'kua-reader', DB_AUTH: 'aws-iam', DB_AWS_PROFILE: 'aws-1', DB_AWS_REGION: 'us-east-1', DB_CACHE_NAME: 'orders' };
+  assert.deepEqual((await resolve(base)).iam, { provider: 'aws', profile: 'aws-1', region: 'us-east-1', cacheName: 'orders', cacheKind: 'elasticache' });
+  assert.equal((await resolve({ ...base, DB_CACHE_KIND: 'serverless', DB_REDIS_MODE: 'cluster' })).iam.cacheKind, 'serverless');
+  assert.equal((await resolve({ ...base, DB_CACHE_KIND: 'memorydb', DB_REDIS_MODE: 'cluster' })).cluster.seeds.length, 1);
+  for (const bad of [{ DB_CACHE_NAME: '' }, { DB_CACHE_NAME: 'bad name' }, { DB_CACHE_KIND: 'redis' }, { MYSQL_USER: '' }, { MYSQL_TLS: 'off' }, { DB_AUTH: 'gcp-iam', DB_GCP_PROFILE: 'g' }, { DB_REDIS_MODE: 'sentinel', DB_REDIS_MASTER: 'm' }, { DB_AWS_PROFILE: '' }]) {
+    await assert.rejects(resolve({ ...base, ...bad }), { kind: 'invalid_profile' }, JSON.stringify(bad));
+  }
+  await assert.rejects(resolve({ ...base, DB_ENGINE: 'mongo' }), { kind: 'invalid_profile' }, 'MongoDB has no IAM sign-in in KUA');
+});
+
 test('RDS IAM sign-in and import from AWS (#551): a token instead of a password, TLS required, the dialog lists databases', async () => {
   const resolve = keys => resolveMysqlProfile('r', { getRawKeys: async () => keys });
   const base = { DB_ENGINE: 'postgres', MYSQL_HOST: 'shop.cluster-x.eu-west-1.rds.amazonaws.com', MYSQL_USER: 'kua_ro', DB_AUTH: 'aws-iam', DB_AWS_PROFILE: 'aws-1' };
