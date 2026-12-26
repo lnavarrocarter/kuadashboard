@@ -811,6 +811,7 @@ const DOCKER_SIDEBAR = [
   { id: 'images', labelKey: 'docker.section.images' },
   { id: 'volumes', labelKey: 'docker.section.volumes' },
   { id: 'networks', labelKey: 'docker.section.networks' },
+  { id: 'logs', labelKey: 'docker.section.logs' },
   { id: 'advisor', labelKey: 'docker.section.advisor' },
   { id: 'requests', labelKey: 'docker.section.requests' },
 ]

@@ -28,6 +28,13 @@
  *   POST /actions/:id/approve       runs a pending request: the person, in the desktop app only
  *   POST /actions/:id/reject        closes it without running it (person)
  *
+ * Log intelligence (lib/docker/logClient.js on the shared log cache): X-Profile-Id "docker:<host>"
+ * or the host id; a group is a container's name.
+ *   GET  /logs/containers           the host's containers, and which are cached
+ *   /logs/log-cache, /logs/log-scans, /logs/log-intelligence…, /logs/log-groups/query
+ *                                   the same routes as every log source (lib/logSources/cachedLogRouter.js)
+ * AI agents reach them only when the host allows "logs" or "actions".
+ *
  * AI agents (X-KUA-Actor: mcp) read a host within its DOCKER_AI_ACCESS, set by the person in the
  * connect dialog: "off", "inventory" (default: host, lists, configuration masked, Advisor) or
  * "logs" (also container logs and stats, which may carry data the masking by name does not catch)
@@ -45,6 +52,10 @@ const { adviseDocker, collectDocker } = require('../lib/advisor/docker');
 const { finalizeAdvisor, getPostureStore, scopeKeys } = require('../lib/advisor/posture');
 const { createDockerActions } = require('../lib/docker/actions');
 const { desktopGate: defaultGate } = require('../lib/desktopGate');
+const { createDockerLogClient, isContainerGroup, PROFILE_PREFIX: LOG_PREFIX, REGION: LOG_REGION } = require('../lib/docker/logClient');
+const { createCachedLogRouter } = require('../lib/logSources/cachedLogRouter');
+const { registerLogSource } = require('../lib/logScanRunner');
+const { getLogCache } = require('../lib/awsLogCache');
 
 const CACHE_MS = 15 * 1000;
 const ADVISOR_CACHE_MS = 5 * 60 * 1000;
@@ -57,6 +68,8 @@ const STATUS_BY_KIND = {
   host_key_unknown: 409, host_key_changed: 409, unreachable: 502, tls: 502, ssh_failed: 502, failed: 502, timeout: 504,
 };
 const isAgent = req => String(req.get('X-KUA-Actor') || '').toLowerCase() === 'mcp';
+// The log routes take the cache profile ("docker:<host>"); the others the host id. Both work everywhere.
+const hostIdOf = req => String(req.get('X-Profile-Id') || '').replace(/^docker:/, '');
 
 async function listDockerHosts(store = getStore()) {
   const profiles = (await store.listProfiles()).filter(profile => profile.provider === 'docker');
@@ -86,6 +99,7 @@ function createDockerRouter({
   gate = defaultGate,
   actionStore,
   audit = null,
+  logCache = getLogCache,
   now = () => Date.now(),
 } = {}) {
   const router = express.Router();
@@ -113,7 +127,7 @@ function createDockerRouter({
 
   /** The host of the request's profile; an AI agent only within the host's DOCKER_AI_ACCESS. */
   async function allowed(req, need = 'inventory') {
-    const keys = await readKeys(req.get('X-Profile-Id') || '');
+    const keys = await readKeys(hostIdOf(req));
     if (isAgent(req)) {
       const access = aiAccessOf(keys);
       if (accessRank(access) < accessRank(need)) {
@@ -289,7 +303,51 @@ function createDockerRouter({
     try { res.json(actions.reject(req.params.id, { by: 'ui' })); } catch (error) { fail(res, error); }
   });
 
-  router.forget = profileId => { touched(profileId); actions.forgetHost(profileId); };
+  // ── Log intelligence ──
+
+  const openHost = async hostId => createClient(await hostOf(await readKeys(hostId)));
+  const logClientFor = profileId => createDockerLogClient(() => openHost(String(profileId).slice(LOG_PREFIX.length)));
+  // Background scans and auto-refresh of Docker containers run on the shared runner with this client.
+  registerLogSource(LOG_PREFIX, async profileId => logClientFor(profileId));
+
+  router.get('/logs/containers', async (req, res) => {
+    try {
+      const hostId = hostIdOf(req);
+      const inventory = await withHost(req, read => readDockerInventory(read), 'logs');
+      await logCache().ready();
+      const cached = new Set(logCache().summary({ profileId: `${LOG_PREFIX}${hostId}` }).groups.map(group => group.logGroup));
+      const containers = (inventory.containers.items || []).map(container => ({
+        name: container.name, image: container.image, state: container.state, status: container.status, compose: container.compose, cached: cached.has(container.name),
+      }));
+      res.json({ profileId: `${LOG_PREFIX}${hostId}`, host: inventory.server?.name || null, containers });
+    } catch (error) { fail(res, error); }
+  });
+
+  router.use('/logs', async (req, res, next) => {
+    if (!hostIdOf(req)) return res.status(400).json({ error: 'X-Profile-Id header is required', code: 'invalid_profile' });
+    if (!isAgent(req)) return next();
+    try { await allowed(req, 'logs'); next(); } catch (error) { fail(res, error); }
+  }, createCachedLogRouter({
+    label: 'Container',
+    profileOf: req => `${LOG_PREFIX}${hostIdOf(req)}`,
+    parseGroup: value => (isContainerGroup(value) ? { region: LOG_REGION, logGroup: String(value) } : null),
+    groupHint: 'group is a container name',
+    clientFor: logClientFor,
+    syncPages: 30,
+    livePages: 30,
+    tag: 'docker-logs',
+    cache: logCache,
+  }));
+
+  router.forget = profileId => {
+    touched(profileId);
+    actions.forgetHost(profileId);
+    // A deleted host takes its cached container logs with it.
+    try {
+      const scope = { profileId: `${LOG_PREFIX}${profileId}` };
+      for (const group of logCache().summary(scope).groups) logCache().disable({ ...scope, region: group.region, logGroup: group.logGroup });
+    } catch { /* the cache may not be open */ }
+  };
   return router;
 }
 

@@ -1,0 +1,9 @@
+---
+type: added
+---
+
+- **Docker container logs in log intelligence (#197):** a Docker host has a **Log intelligence** section. **Cache logs** keeps a container's logs in the same local cache as CloudWatch log groups and Kubernetes workloads, with the same panels: error rates and anomalies, recurring signatures without terminal colours or Docker framing, sensitive data, search by meaning, Logs Insights queries, background scans of up to 5 days and automatic refresh. A container is kept by name, so a Compose service recreated by a deploy continues its history. AI agents read it with `list_docker_log_containers`, `docker_log_intelligence` and `search_logs` with `provider: "docker"`, on hosts that allow logs. Reads go to the host's Docker Engine API, with no cloud cost. The anomaly note no longer says "no AWS calls" for Kubernetes and Docker logs.
+
+<!-- es -->
+
+- **Logs de contenedores Docker en log intelligence (#197):** un host Docker tiene una sección **Log intelligence**. **Cachear logs** guarda los logs de un contenedor en la misma caché local que los log groups de CloudWatch y los workloads de Kubernetes, con los mismos paneles: tasas de error y anomalías, firmas recurrentes sin colores de terminal ni envoltorio de Docker, datos sensibles, búsqueda por significado, consultas con sintaxis de Logs Insights, escaneos en segundo plano de hasta 5 días y refresco automático. Un contenedor se guarda por nombre, así que un servicio de Compose recreado por un deploy continúa su historial. Los agentes de IA lo leen con `list_docker_log_containers`, `docker_log_intelligence` y `search_logs` con `provider: "docker"`, en hosts que permiten logs. Las lecturas van a la API de Docker Engine del host, sin costo de nube. La nota de anomalías ya no dice "sin llamadas a AWS" en los logs de Kubernetes y Docker.

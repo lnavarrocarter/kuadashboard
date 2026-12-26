@@ -45,9 +45,11 @@ All tools read, except `apply_application_change`, which applies a KUApps change
 | `kubernetes_advisor` (Pro) | Kubernetes Advisor findings for the current context (optional `namespace`) |
 | `list_log_groups` | CloudWatch log groups cached by KUA for a profile |
 | `log_intelligence` | Brief of a cached log group: error rates, anomalies, similar errors, signatures, recommendations, queries |
-| `search_logs` | Recurring errors of the cached log groups found by meaning, in any language (needs Local ML enabled in KUA); `provider: "kubernetes"` searches cached Kubernetes workloads |
+| `search_logs` | Recurring errors of the cached log groups found by meaning, in any language (needs Local ML enabled in KUA); `provider: "kubernetes"` searches cached Kubernetes workloads, `provider: "docker"` with `host` cached Docker containers |
 | `list_kube_log_workloads` | Kubernetes workloads whose pod logs KUA caches for the current context |
 | `kube_log_intelligence` | Brief of a cached Kubernetes workload: error rates, anomalies, similar errors, recommendations, queries |
+| `list_docker_log_containers` (logs) | Containers of a Docker host whose logs KUA caches |
+| `docker_log_intelligence` (logs) | Brief of a cached Docker container: error rates, anomalies, similar errors, recommendations, queries |
 | `list_kubernetes_contexts` | Local Kubernetes contexts (context and cluster names; no API-server addresses or credentials) |
 | `kubernetes_architecture` | Read-only live inventory of workloads, Pods, Services, Ingresses, PVCs/PVs and Nodes, with health and relationships. Filter by context, namespace, resource type and limit; Secret values and event messages are omitted |
 | `cloud_resource_inventory` | Read-only live inventory for AWS, GCP or Vercel using a selected profile. Search by text, filter by resource type, and use `nextCursor` to page through the same five-minute snapshot without rescanning. AWS supports region and CloudFormation stack filters, verifies the account through STS, and accepts `scan_limit` (500 by default, up to 5,000); the estimate reports the cap and source truncation. AWS regional queries skip slow IAM role-policy expansion (architecture-map previews retain it). Never changes resources or downloads Lambda code |

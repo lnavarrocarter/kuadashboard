@@ -48,6 +48,21 @@ Las acciones corren solo en la app de escritorio de KUA, después de que las con
 
 En un host con **También solicitar acciones**, un agente llama a `request_docker_action` con la acción y un motivo. Nada corre: KUA revisa la acción contra el host y la guarda en **Solicitudes** con el contenedor exacto (por id, así que un contenedor recreado con el mismo nombre no se toca) o los elementos exactos de una limpieza y el espacio que liberan. Una insignia en la pestaña Docker y una notificación del sistema avisan que hay una solicitud esperando. **Revisar** la muestra; **Aprobar y ejecutar** la ejecuta desde la app de escritorio y **Rechazar** la cierra. Las solicitudes vencen a las 24 horas, y eliminar el host cancela las pendientes. El agente lee el resultado con `get_docker_action`.
 
+## Log intelligence
+
+**Log intelligence** lista los contenedores del host. **Cachear logs** guarda los logs de un contenedor en la caché local de logs de KUA, la misma que usan los log groups de CloudWatch y los workloads de Kubernetes, así que un contenedor tiene los mismos paneles:
+- tasas de error y anomalías contra los 7 días anteriores;
+- firmas de errores recurrentes, sin colores de terminal ni el envoltorio de streams de Docker;
+- datos sensibles que llegan a los logs;
+- búsqueda por significado (ML local), consultas con sintaxis de Logs Insights y escaneos en segundo plano de hasta 5 días;
+- refresco automático mientras KUA está abierto.
+
+Un contenedor se guarda por su nombre, así que un servicio de Compose recreado por un deploy continúa su historial; stdout y stderr son streams separados.
+
+KUA lee lo que guarda el motor: las líneas que rotó el driver json-file o local, y los logs de contenedores eliminados, ya no están, así que agrega un contenedor temprano. Un driver de logging que no guarda nada localmente (syslog, fluentd sin dual logging) no tiene nada que leer. Las lecturas van a la API de Docker Engine del host, sin costo de nube. Eliminar el host borra sus logs de contenedores en caché.
+
+Los agentes de IA leen los contenedores en caché con `list_docker_log_containers`, `docker_log_intelligence` y `search_logs` con `provider: "docker"`, en hosts que permiten al menos **También logs y estadísticas de contenedores**.
+
 ## Todavía no
 
-Exec en un contenedor y los logs en log intelligence llegan en etapas siguientes.
+Exec en un contenedor llega en una etapa siguiente.
