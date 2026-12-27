@@ -15,7 +15,7 @@ Docker es un plugin first-party, apagado por defecto. Abre **Plugins/Conexiones*
 
 Haz clic en **+** en la pestaña Docker y elige cómo llega KUA al host:
 
-- **Este computador.** KUA busca los sockets de Docker Desktop, Docker Engine, Docker rootless, Podman, Colima, OrbStack y Rancher Desktop (y `DOCKER_HOST` cuando nombra un socket), y dice cuáles responden y cuáles no puede abrir. Déjalo automático para usar el primero que responda, o da la ruta de un socket o de un named pipe de Windows (`//./pipe/docker_engine`). En Linux, `/var/run/docker.sock` pertenece a root y al grupo `docker`, así que un usuario fuera de ese grupo es rechazado. KUA nombra entonces el socket y su grupo y muestra los comandos para copiar: `sudo usermod -aG docker $USER` y luego cerrar sesión y volver a entrar (los miembros de `docker` pueden actuar como root a través del socket), o, si Podman está instalado, `systemctl --user enable --now podman.socket` para el socket de Podman sin root, que KUA encuentra solo. KUA nunca los ejecuta. En macOS el socket de Docker Desktop es tuyo, así que no hay nada que hacer.
+- **Este computador.** KUA busca los sockets de Docker Desktop, Docker Engine, Docker rootless, Podman, Colima, OrbStack y Rancher Desktop (y `DOCKER_HOST` cuando nombra un socket), y dice cuáles responden y cuáles no puede abrir. Déjalo automático para usar el primero que responda, o da la ruta de un socket o de un named pipe de Windows (`//./pipe/docker_engine`). En Linux el socket del motor suele necesitar permisos primero: ver [Dar acceso a Docker](#dar-acceso-a-docker).
 - **SSH.** KUA entra con una llave privada o una contraseña y abre el socket de Docker remoto a través de la conexión SSH (`direct-streamlocal`), así que no se abre ningún puerto en el host. El usuario SSH necesita acceso al socket, y `sshd` debe permitir el reenvío de streams (`AllowStreamLocalForwarding`, activo por defecto). La primera **Prueba** muestra la host key del servidor: compárala con `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` en el servidor y fíjala. Una llave que cambie después se rechaza.
 - **TCP + TLS.** La API de Docker de un daemon iniciado con `--tlsverify` (puerto 2376), con la CA, el certificado del cliente y su llave. TCP sin TLS solo se acepta hacia este equipo.
 
@@ -24,6 +24,52 @@ Haz clic en **+** en la pestaña Docker y elige cómo llega KUA al host:
 ::: warning El acceso al socket de Docker equivale a root
 Quien puede usar un socket de Docker puede correr un contenedor privilegiado en ese host. KUA solo envía lecturas, pero agrega solo los hosts que quieras ver y, donde puedas, prefiere un socket rootless o de Podman.
 :::
+
+## Dar acceso a Docker
+
+KUA habla con la API de Docker Engine a través de un socket, con el usuario que ejecuta KUA. Si ese usuario no puede abrir el socket, el diálogo de conexión muestra **sin permiso** a su lado, y **Probar** responde que KUA no puede abrirlo. En las versiones posteriores a 2.2.0 el diálogo también muestra los comandos de abajo para copiarlos. KUA nunca los ejecuta por ti.
+
+::: warning Acceso a Docker es acceso a root
+Quien puede usar el socket de Docker puede iniciar un contenedor que monte todo el disco, así que poder abrirlo equivale a ser root en esa máquina. Da acceso solo a los usuarios que lo necesitan, y prefiere Podman o Docker rootless cuando alcanzan.
+:::
+
+### Linux
+
+`/var/run/docker.sock`, el socket del Docker Engine de sistema, pertenece a root y al grupo `docker` (`srw-rw---- root docker`). Un usuario fuera de ese grupo es rechazado. Elige una de estas opciones:
+
+**1. Unirte al grupo `docker`.** KUA ve los contenedores del Docker Engine de sistema.
+
+```bash
+sudo groupadd -f docker          # solo si el grupo todavía no existe
+sudo usermod -aG docker $USER
+```
+
+Después **cierra sesión y vuelve a entrar**, o reinicia el computador, y abre KUA otra vez. Ciérralo antes desde la bandeja si queda ahí. Un grupo nuevo solo aplica a los programas iniciados después de un nuevo inicio de sesión. `newgrp docker` cambia solo la terminal donde lo escribes, no KUA. Para comprobarlo:
+
+```bash
+id -nG                     # la lista incluye docker
+docker ps                  # funciona sin sudo
+```
+
+**2. Usar Podman sin root.** Sin sudo y sin cerrar sesión. KUA ve los contenedores de Podman, no los del Docker Engine de sistema.
+
+```bash
+systemctl --user enable --now podman.socket
+ls $XDG_RUNTIME_DIR/podman/podman.sock      # el socket que KUA encuentra solo
+```
+
+**3. Usar Docker rootless.** El demonio de Docker corre con tu usuario, con sus propios contenedores. Instálalo con `dockerd-rootless-setuptool.sh install`, siguiendo la guía de Docker para tu distribución. KUA encuentra solo su socket en `$XDG_RUNTIME_DIR/docker.sock`.
+
+De vuelta en KUA, presiona **Detectar de nuevo** en el diálogo de conexión: el socket debería decir **responde**.
+
+### Un host remoto por SSH
+
+La regla es la misma en la otra máquina: el usuario SSH debe poder abrir el socket de Docker allí. En ese host, ejecuta `sudo usermod -aG docker <usuario-ssh>` (o usa su socket de Podman o Docker rootless y da su ruta en el diálogo). La siguiente conexión SSH ya toma el grupo, así que no necesitas cerrar sesión en tu propio computador.
+
+### macOS y Windows
+
+- **macOS:** los sockets de Docker Desktop, Colima, OrbStack y Rancher Desktop te pertenecen, así que no hay nada que hacer. Si ninguno responde, abre primero la aplicación.
+- **Windows:** el named pipe de Docker Desktop está abierto a los miembros del grupo local `docker-users`, y el usuario que instaló Docker Desktop ya es uno. Para otro usuario, un administrador lo agrega en **Administración de equipos → Usuarios y grupos locales → Grupos → docker-users** (o ejecuta `net localgroup docker-users <usuario> /add`), y ese usuario cierra sesión y vuelve a entrar.
 
 ## Qué ves
 
