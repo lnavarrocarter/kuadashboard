@@ -47,6 +47,7 @@ const express = require('express');
 const { getStore } = require('../lib/credentialStore');
 const { createDockerClient, hostFromKeys } = require('../lib/docker/client');
 const { detectSockets } = require('../lib/docker/detect');
+const { deniedMessage } = require('../lib/docker/access');
 const { readContainer, readDockerInventory, readLogs, readStats } = require('../lib/docker/inventory');
 const { adviseDocker, collectDocker } = require('../lib/advisor/docker');
 const { finalizeAdvisor, getPostureStore, scopeKeys } = require('../lib/advisor/posture');
@@ -99,8 +100,8 @@ async function resolveHost(keys, detect = detectSockets) {
   if (found) return { ...host, socket: found.socket };
   const denied = sockets.find(socket => socket.state === 'denied');
   throw Object.assign(new Error(denied
-    ? `KUA may not open ${denied.socket}: this user needs access to it (on Linux, the docker group), or point the host at a rootless or Podman socket`
-    : 'No Docker socket answers on this computer: start Docker Desktop, Docker Engine, Colima or Podman (podman system service), or give the socket\'s path'), { kind: denied ? 'forbidden' : 'unreachable' });
+    ? deniedMessage(denied.socket, denied.access)
+    : 'No Docker socket answers on this computer: start Docker Desktop, Docker Engine, Colima or Podman (podman system service), or give the socket\'s path'), { kind: denied ? 'forbidden' : 'unreachable', ...(denied?.access ? { access: denied.access } : {}) });
 }
 
 /** A client of a stored host, for the terminal (lib/docker/exec.js). */
@@ -128,6 +129,7 @@ function createDockerRouter({
     error: error.message || 'The Docker request failed',
     ...(error.kind ? { code: error.kind } : {}),
     ...(error.fingerprint ? { fingerprint: error.fingerprint } : {}),
+    ...(error.access ? { access: error.access } : {}),
   });
 
   const hostOf = keys => resolveHost(keys, detect);

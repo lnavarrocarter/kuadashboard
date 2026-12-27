@@ -156,6 +156,38 @@ describe('DockerConnectModal (#197)', () => {
     wrapper.unmount()
   })
 
+  it('a refused socket shows its group and the commands to copy, during detection and after a test (#619)', async () => {
+    const access = { socket: '/var/run/docker.sock', group: 'docker', fixes: [
+      { kind: 'group', command: 'sudo usermod -aG docker $USER' },
+      { kind: 'podman', command: 'systemctl --user enable --now podman.socket' },
+    ] }
+    respond((url) => url.endsWith('/detect')
+      ? [200, { sockets: [{ socket: '/var/run/docker.sock', state: 'denied', access }] }]
+      : [403, { error: 'KUA may not open /var/run/docker.sock (group docker)', code: 'forbidden', access }])
+    const writeText = vi.fn(() => Promise.resolve())
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const wrapper = mount(DockerConnectModal, { props: { show: true }, attachTo: document.body })
+    await flushPromises()
+    const modal = document.body.querySelector('[data-test="docker-connect"]')
+    const help = () => [...modal.querySelectorAll('[data-test="docker-access"]')]
+    expect(help()).toHaveLength(1)
+    expect(help()[0].textContent).toContain('/var/run/docker.sock')
+    expect(help()[0].textContent).toContain('docker group')
+    expect(help()[0].textContent).toContain('sudo usermod -aG docker $USER')
+    expect(help()[0].textContent).toContain('systemctl --user enable --now podman.socket')
+    expect(help()[0].textContent).toContain('KUA never runs these commands')
+    modal.querySelector('[data-test="docker-access-copy-group"]').click()
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith('sudo usermod -aG docker $USER')
+    expect(modal.querySelector('[data-test="docker-access-copy-group"]').textContent).toContain('Copied')
+    modal.querySelector('[data-test="docker-test"]').click()
+    await flushPromises()
+    // The test's error carries the help; it is not shown twice.
+    expect(help()).toHaveLength(1)
+    expect(modal.querySelector('[data-test="docker-test-error"] [data-test="docker-access"]')).not.toBeNull()
+    wrapper.unmount()
+  })
+
   it('edits a stored host: loads its settings without secrets, tests with the stored ones, saves the agent access', async () => {
     const calls = respond((url) => {
       if (url.endsWith('/connection')) return [200, { settings: { DOCKER_TRANSPORT: 'ssh', DOCKER_SSH_HOST: 'pve', DOCKER_SSH_USER: 'kua', DOCKER_SSH_HOST_KEY: 'SHA256:abc', DOCKER_AI_ACCESS: 'inventory' }, secrets: ['DOCKER_SSH_PASSWORD'] }]

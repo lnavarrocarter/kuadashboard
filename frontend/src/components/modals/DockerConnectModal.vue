@@ -30,6 +30,15 @@
               </label>
               <button type="button" class="btn sm" :disabled="detecting" @click="detect">{{ detecting ? t('common.loading') : t('docker.connect.detect') }}</button>
             </div>
+            <div v-if="deniedAccess?.fixes?.length" class="dk-access" data-test="docker-access">
+              <p>{{ deniedAccess.group ? t('docker.access.introGroup', { socket: deniedAccess.socket, group: deniedAccess.group }) : t('docker.access.intro', { socket: deniedAccess.socket }) }}</p>
+              <div v-for="fix in deniedAccess.fixes" :key="fix.kind" class="dk-fix">
+                <span>{{ t(`docker.access.${fix.kind}`) }}</span>
+                <div class="dk-fix-cmd"><code>{{ fix.command }}</code><button type="button" class="btn sm" :data-test="`docker-access-copy-${fix.kind}`" @click="copyCommand(fix.command)">{{ copied === fix.command ? t('docker.access.copied') : t('docker.access.copy') }}</button></div>
+                <small class="text-dim">{{ t(`docker.access.${fix.kind}Note`, { group: deniedAccess.group }) }}</small>
+              </div>
+              <small class="text-dim">{{ t('docker.access.never') }}</small>
+            </div>
             <label class="field-label">
               <span>{{ t('docker.connect.socketPath') }}</span>
               <input v-model="keys.DOCKER_SOCKET" class="ctrl-input mono-xs" placeholder="/var/run/docker.sock · //./pipe/docker_engine" data-test="docker-socket" />
@@ -80,6 +89,15 @@
               <span class="text-dim">{{ t('docker.connect.compareKey') }}</span>
               <button type="button" class="btn sm primary" data-test="docker-pin" @click="pinHostKey">{{ t('docker.connect.pin') }}</button>
             </template>
+            <div v-if="testError.access?.fixes?.length" class="dk-access" data-test="docker-access">
+              <p>{{ testError.access.group ? t('docker.access.introGroup', { socket: testError.access.socket, group: testError.access.group }) : t('docker.access.intro', { socket: testError.access.socket }) }}</p>
+              <div v-for="fix in testError.access.fixes" :key="fix.kind" class="dk-fix">
+                <span>{{ t(`docker.access.${fix.kind}`) }}</span>
+                <div class="dk-fix-cmd"><code>{{ fix.command }}</code><button type="button" class="btn sm" :data-test="`docker-access-copy-${fix.kind}`" @click="copyCommand(fix.command)">{{ copied === fix.command ? t('docker.access.copied') : t('docker.access.copy') }}</button></div>
+                <small class="text-dim">{{ t(`docker.access.${fix.kind}Note`, { group: testError.access.group }) }}</small>
+              </div>
+              <small class="text-dim">{{ t('docker.access.never') }}</small>
+            </div>
           </div>
         </div>
 
@@ -128,6 +146,12 @@ const testError = ref(null)
 
 // Missing sockets are noise: only those that exist (answering or not) are listed.
 const shownSockets = computed(() => sockets.value.filter(s => s.state !== 'missing'))
+// A refused socket says how to get access (#619), unless another one answers (or the test already said it).
+const deniedAccess = computed(() => sockets.value.some(s => s.state === 'ok') || testError.value?.access ? null : sockets.value.find(s => s.state === 'denied' && s.access?.fixes?.length)?.access || null)
+const copied = ref('')
+async function copyCommand(command) {
+  try { await navigator.clipboard.writeText(command); copied.value = command } catch { copied.value = '' }
+}
 
 /** Only the keys of the chosen transport, without empty ones; the other auth's secret is dropped. */
 function chosenKeys() {
@@ -159,7 +183,7 @@ async function test() {
   try {
     result.value = await apiFetch('/api/cloud/docker/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keys: chosenKeys(), ...(props.profileId ? { profileId: props.profileId } : {}) }) })
   } catch (e) {
-    testError.value = { message: e.message, fingerprint: e.details?.code === 'host_key_unknown' || e.details?.code === 'host_key_changed' ? e.details.fingerprint : null }
+    testError.value = { message: e.message, fingerprint: e.details?.code === 'host_key_unknown' || e.details?.code === 'host_key_changed' ? e.details.fingerprint : null, access: e.details?.access || null }
   } finally { testing.value = false }
 }
 
@@ -200,6 +224,12 @@ watch(() => props.show, async open => {
 .dk-grow { flex: 1; }
 .dk-port { width: 90px; }
 .dk-sockets { display: grid; gap: 4px; }
+.dk-access { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; }
+.dk-access p { margin: 0; }
+.alert-error .dk-access { color: var(--text); background: var(--bg-2, transparent); }
+.dk-fix { display: grid; gap: 4px; }
+.dk-fix-cmd { display: flex; gap: 8px; align-items: center; }
+.dk-fix-cmd code { flex: 1; padding: 4px 6px; background: var(--bg-3, rgba(127,127,127,.12)); border-radius: 4px; user-select: all; }
 .dk-socket { display: flex; gap: 8px; align-items: center; font-size: 13px; }
 .dk-sstate { font-size: 12px; color: var(--text-dim); }
 .dk-sstate.ok { color: var(--green); }
