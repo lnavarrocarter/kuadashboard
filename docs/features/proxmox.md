@@ -56,3 +56,5 @@ A section the token cannot read says so ("not available") instead of showing zer
 With a Proxmox profile active, **Add resources → Proxmox VE** in an Architecture project previews the nodes, VMs, containers and storage of the cluster and adds the ones you pick, each VM and container running on its node. One inventory read on your network, no cloud cost; templates are left out.
 
 Resources added to the map of a KUA Application, or attached in KUApps, belong to the scope `proxmox:<cluster>` (the node name on a single-node install), which KUApps binds to a Proxmox profile and verifies by reading the cluster's name. They are part of the application's topology; KUA does not collect metrics for them yet, so they show **No KUA metrics** instead of "no data".
+
+A Docker host on the map that runs in one of these guests is linked to it; see [Docker hosts → Architecture and KUApps](./docker.md#architecture-and-kuapps). A database connection whose host is a guest's address is linked to that guest when no container answers on its port.
