@@ -44,10 +44,12 @@ test('a local host left to detection uses the first socket that answers; none sa
     assert.equal(seen[0].socket, '/run/user/1000/podman/podman.sock');
     assert.equal((await app.request('/inventory', { headers: { 'X-Profile-Id': 'local' } })).body.cached, true);
     clock = 20000;
-    sockets = [{ socket: '/var/run/docker.sock', state: 'denied' }];
+    const access = { socket: '/var/run/docker.sock', group: 'docker', fixes: [{ kind: 'group', command: 'sudo usermod -aG docker $USER', note: 'then sign out' }] };
+    sockets = [{ socket: '/var/run/docker.sock', state: 'denied', access }];
     const denied = await app.request('/inventory', { headers: { 'X-Profile-Id': 'local' } });
     assert.deepEqual([denied.status, denied.body.code], [403, 'forbidden']);
-    assert.match(denied.body.error, /docker group/);
+    assert.match(denied.body.error, /\/var\/run\/docker\.sock \(group docker\).*join the docker group/);
+    assert.deepEqual(denied.body.access, access);
     const detail = await app.request('/containers/web', { headers: { 'X-Profile-Id': 'local' } }).catch(error => error);
     assert.equal(detail.status, 403);
     sockets = [{ socket: '/var/run/docker.sock', state: 'ok' }];
