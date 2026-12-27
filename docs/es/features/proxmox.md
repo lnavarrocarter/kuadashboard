@@ -56,3 +56,5 @@ Una sección que el token no puede leer lo dice ("no disponible") en vez de most
 Con un perfil de Proxmox activo, **Agregar recursos → Proxmox VE** en un proyecto de Architecture muestra una vista previa de los nodos, VMs, contenedores y storage del clúster y agrega los que elijas, cada VM y contenedor corriendo en su nodo. Una sola lectura del inventario en tu red, sin costo cloud; las plantillas quedan fuera.
 
 Los recursos agregados al mapa de una KUA Application, o asociados en KUApps, pertenecen al scope `proxmox:<clúster>` (el nombre del nodo si es uno solo), que KUApps vincula a un perfil de Proxmox y verifica leyendo el nombre del clúster. Forman parte de la topología de la aplicación; KUA todavía no recolecta métricas de ellos, así que se muestran como **Sin métricas de KUA** en lugar de "sin datos".
+
+Un host Docker del mapa que corre en uno de estos guests queda enlazado a él; ver [Hosts Docker → Architecture y KUApps](./docker.md#architecture-y-kuapps). Una conexión de base de datos cuyo host es la dirección de un guest queda enlazada a ese guest cuando ningún contenedor responde en su puerto.

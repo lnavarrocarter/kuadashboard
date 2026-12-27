@@ -74,6 +74,8 @@ En una aplicación de KUA, **Agregar recursos → Mapa → Docker** previsualiza
 
 Cualquier host se puede agregar a cualquier aplicación; el panel permite elegirlo. Es una lectura del inventario por la API de Docker Engine, sin costo de nube. Los recursos pertenecen al scope `docker:<host>`, donde el host es el hostname del motor; KUApps lo asocia a un host Docker y lo verifica leyendo ese nombre. Son solo topología: KUA no recolecta métricas de ellos.
 
+**Hosts Docker en Proxmox VE.** Cuando el mapa también tiene la VM o el contenedor LXC de Proxmox VE en que corre un host Docker, el motor queda enlazado a él (`runs_on`) como relación sugerida para revisar. KUA compara la dirección por la que llega al motor (el host SSH o TCP) con las direcciones del guest, y el hostname del motor con el nombre del guest (la primera etiqueta DNS). No importa cuál de los dos agregues primero al mapa. Si una dirección está en varios guests (un bridge de Docker como `172.17.0.1`) y ningún nombre lo resuelve, o si un nombre se repite, KUA no enlaza nada antes que adivinar. Las direcciones de un guest necesitan el agente QEMU o un contenedor LXC (ver [Proxmox VE](./proxmox.md)); sin ellas solo se compara el nombre.
+
 **Databases**, en el mismo selector, agrega las conexiones de la pestaña Databases, leídas de la bóveda de KUA sin contactar ningún servidor. Una conexión queda enlazada a lo que la sirve cuando el mapa ya lo tiene:
 - el recurso cloud desde el que se importó (RDS, Aurora, Cloud SQL), como relación declarada;
 - en una conexión directa, el contenedor o la VM que responde en su dirección, como relación sugerida que revisas.

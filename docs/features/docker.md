@@ -74,6 +74,8 @@ In a KUA Application, **Add resources → Map → Docker** previews a host and a
 
 Any host can be added to any application; the panel lets you choose it. One inventory read through the Docker Engine API, with no cloud cost. The resources belong to the scope `docker:<host>`, where the host is the engine's hostname; KUApps binds it to a Docker host and verifies it by reading that name. They are topology only: KUA collects no metrics for them.
 
+**Docker hosts on Proxmox VE.** When the map also has the Proxmox VE VM or LXC container a Docker host runs in, the engine is linked to it (`runs_on`) as a suggested relationship to review. KUA matches by the address it reaches the engine on (the SSH or TCP host) among the guest's addresses, and by the engine's hostname against the guest's name (first DNS label). It does not matter which of the two you add to the map first. When an address is on several guests (a Docker bridge such as `172.17.0.1`) and no name settles it, or a name repeats, KUA links nothing rather than guess. A guest's addresses need the QEMU guest agent or an LXC container (see [Proxmox VE](./proxmox.md)); without them only the name is compared.
+
 **Databases** in the same picker adds the connections of the Databases tab, read from KUA's credential store without contacting any server. A connection is linked to what serves it when the map already has it:
 - the cloud resource it was imported from (RDS, Aurora, Cloud SQL), as a declared relationship;
 - for a direct connection, the container or VM that answers on its address, as a suggested relationship you review.
