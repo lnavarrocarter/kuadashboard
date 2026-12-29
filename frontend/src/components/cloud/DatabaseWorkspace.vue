@@ -159,6 +159,7 @@
 </template>
 
 <script setup>
+import { collectionQuery } from '../../utils/firestoreText'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { createIcons, icons } from 'lucide'
 import { useApi } from '../../composables/useApi'
@@ -223,12 +224,12 @@ const engineOf = id => overviewOf(id).server?.engine || databaseEngineOf(id) || 
 const notSql = id => Boolean(ENGINE_VIEWS[engineOf(id)])
 // Connections with a query editor (#560; MongoDB #623; Redis and Valkey #624).
 const isRedisEngine = id => ['redis', 'valkey'].includes(engineOf(id))
-const hasEditor = id => !notSql(id) || ['mongo', 'dynamodb'].includes(engineOf(id)) || isRedisEngine(id)
+const hasEditor = id => !notSql(id) || ['mongo', 'dynamodb', 'firestore'].includes(engineOf(id)) || isRedisEngine(id)
 // What the editor completes from: SQL schemas and tables; MongoDB databases and the collections read
 // so far; Redis its numbered databases (db0, db1…), with no tables.
 const editorSchemas = id => (engineOf(id) === 'mongo' ? schemasOf(id).map(item => ({ name: item.name }))
   : isRedisEngine(id) ? tablesOf(id, 'keyspace').map(item => ({ name: item.name }))
-    : engineOf(id) === 'dynamodb' ? schemasOf(id).map(item => ({ name: item.name }))
+    : ['dynamodb', 'firestore'].includes(engineOf(id)) ? schemasOf(id).map(item => ({ name: item.name }))
       : overviewOf(id).schemas?.items || [])
 // DynamoDB (#625): each table of the region with its key and indexes, for completion and the scan check.
 const dynamoEditorTables = id => {
@@ -236,7 +237,16 @@ const dynamoEditorTables = id => {
   return (overviewOf(id).tables?.items || []).filter(item => item.available !== false)
     .map(item => ({ schema: region, name: item.name, type: 'dynamodb', partition: item.partition || null, sort: item.sort || null, globalIndexes: item.globalIndexes || [], localIndexes: item.localIndexes || [] }))
 }
-const editorTables = id => (engineOf(id) === 'mongo' ? schemasOf(id).flatMap(item => item.tables) : isRedisEngine(id) ? [] : engineOf(id) === 'dynamodb' ? dynamoEditorTables(id) : overviewOf(id).tables?.items || [])
+// Firestore (#626): each root collection with the fields its composite indexes and TTL policies name.
+const firestoreEditorTables = id => {
+  const overview = overviewOf(id)
+  const database = schemasOf(id)[0]?.name || '(default)'
+  return (overview.collections?.items || []).map(item => ({
+    schema: database, name: item.name, type: 'collection',
+    fields: [...new Set([...(overview.indexes?.items || []).filter(index => index.group === item.name).flatMap(index => (index.fields || []).map(field => field.field)), ...(item.ttl || [])])].filter(field => field && field !== '__name__'),
+  }))
+}
+const editorTables = id => (engineOf(id) === 'mongo' ? schemasOf(id).flatMap(item => item.tables) : isRedisEngine(id) ? [] : engineOf(id) === 'dynamodb' ? dynamoEditorTables(id) : engineOf(id) === 'firestore' ? firestoreEditorTables(id) : overviewOf(id).tables?.items || [])
 /** The first query of a DynamoDB table: by its partition key, so it runs as a Query. */
 function dynamoQueryText(id, table) {
   const key = (overviewOf(id).tables?.items || []).find(item => item.name === table)?.partition?.name
@@ -419,7 +429,6 @@ function activate(id) {
   if ((tab.kind === 'structure' || tab.kind === 'diagram') && !notSql(tab.profileId)) loadDetail(tab)
 }
 function newQuery(profileId, schema = '', text = '') {
-  // Firestore has no editor yet (epic #628): its own sections read it.
   if (!profileId || !hasEditor(profileId)) return
   const count = tabs.value.filter(tab => tab.kind === 'sql' && tab.profileId === profileId).length
   openTab({ kind: 'sql', profileId, schema, text, number: count + 1 })
@@ -486,6 +495,8 @@ function tableMenu(event, id, schema, table) {
       ...(isRedisEngine(id) ? [{ id: 'query', icon: 'file-code', label: t('databases.workspace.queryKeyspace'), run: () => newQuery(id, table, 'SCAN 0 MATCH * COUNT 100') }] : []),
       // DynamoDB (#625): a PartiQL SELECT on the table, by its partition key.
       ...(engineOf(id) === 'dynamodb' ? [{ id: 'query', icon: 'file-code', label: t('databases.workspace.queryTable'), run: () => newQuery(id, schema, dynamoQueryText(id, table)) }] : []),
+      // Firestore (#626): a chained read of the collection.
+      ...(engineOf(id) === 'firestore' ? [{ id: 'query', icon: 'file-code', label: t('databases.workspace.queryCollection'), run: () => newQuery(id, schema, collectionQuery(table)) }] : []),
       { id: 'copy', icon: 'copy', label: t('databases.workspace.copyName'), run: () => copy(engineOf(id) === 'mongo' ? `${schema}.${table}` : table) },
     ])
   }

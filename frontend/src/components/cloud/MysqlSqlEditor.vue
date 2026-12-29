@@ -2,7 +2,7 @@
   <div class="sq" data-test="sql-editor">
     <div class="sq-bar">
       <label class="sq-field">
-        <span>{{ isDynamo ? t('databases.sql.region') : isMongo || isRedis ? t('databases.sql.database') : t('databases.data.schema') }}</span>
+        <span>{{ isDynamo ? t('databases.sql.region') : isMongo || isRedis || isFirestore ? t('databases.sql.database') : t('databases.data.schema') }}</span>
         <select v-model="schema" class="ctrl-select" data-test="sql-schema" @change="saveDraft">
           <option v-for="name in schemaNames" :key="name" :value="name">{{ name }}</option>
         </select>
@@ -59,7 +59,9 @@
           <span v-if="statements.length > 1">{{ t('databases.sql.statementOf', { n: currentIndex + 1, total: statements.length }) }} ·</span>
           <span>{{ t('databases.sql.keys') }}</span>
           <span class="sq-spacer"></span>
-          <span class="text-dim">{{ isDynamo ? t('databases.sql.dynamoReadOnly') : isRedis ? t('databases.sql.redisReadOnly') : isMongo ? t('databases.sql.mongoReadOnly') : t('databases.sql.readOnly') }}</span>
+          <!-- Firestore (#626): the most the read at the cursor can cost, before it runs -->
+          <span v-if="isFirestore && firestoreEstimate" class="text-dim" data-test="sql-estimate">{{ firestoreEstimate }} ·</span>
+          <span class="text-dim">{{ isFirestore ? t('databases.sql.firestoreReadOnly') : isDynamo ? t('databases.sql.dynamoReadOnly') : isRedis ? t('databases.sql.redisReadOnly') : isMongo ? t('databases.sql.mongoReadOnly') : t('databases.sql.readOnly') }}</span>
         </div>
 
         <!-- Results: one tab per statement run -->
@@ -77,7 +79,7 @@
               <template v-if="!result.error && result.answer">
                 <span v-if="switches(result.answer)" data-test="sql-use">{{ t('databases.sql.switched', { name: result.answer.database }) }}</span>
                 <span v-else-if="result.answer.plan" data-test="sql-plan">{{ t('databases.sql.plan') }}</span>
-                <span v-else-if="!result.answer.confirm" data-test="sql-rowcount">{{ t(isMongo ? 'databases.sql.documents' : isRedis || isDynamo ? 'databases.sql.items' : 'databases.sql.rows', { n: result.answer.rowCount }) }}</span>
+                <span v-else-if="!result.answer.confirm" data-test="sql-rowcount">{{ t(isMongo || isFirestore ? 'databases.sql.documents' : isRedis || isDynamo ? 'databases.sql.items' : 'databases.sql.rows', { n: result.answer.rowCount }) }}</span>
                 <!-- DynamoDB (#625): whether DynamoDB ran it as a Query or a Scan, and what it cost -->
                 <span v-if="isDynamo && result.answer.operation" :class="['badge', `sq-op-${result.answer.operation}`]" data-test="sql-operation">{{ result.answer.operation === 'query' ? 'Query' : 'Scan' }}</span>
                 <span v-if="result.answer.cost" class="text-dim" data-test="sql-cost">· {{ costText(result.answer.cost) }}</span>
@@ -88,7 +90,7 @@
                   <span class="text-dim" data-test="sql-cursor">· {{ result.answer.cursor === '0' ? t('databases.sql.scanDone') : t('databases.sql.cursor', { cursor: result.answer.cursor }) }}</span>
                   <button v-if="result.answer.cursor !== '0' && nextPage(result)" class="btn sm" type="button" :disabled="running" data-test="sql-next-page" @click="runNext(result)"><i data-lucide="chevron-right"></i> {{ t('databases.sql.nextPage') }}</button>
                 </template>
-                <button v-if="isDynamo && result.answer.cursor" class="btn sm" type="button" :disabled="running" data-test="sql-next-page" @click="runNext(result)"><i data-lucide="chevron-right"></i> {{ t('databases.sql.nextPage') }}</button>
+                <button v-if="(isDynamo || isFirestore) && result.answer.cursor" class="btn sm" type="button" :disabled="running" data-test="sql-next-page" @click="runNext(result)"><i data-lucide="chevron-right"></i> {{ t('databases.sql.nextPage') }}</button>
                 <div v-if="result.answer.documents" class="sq-view" role="group" :aria-label="t('databases.sql.view')">
                   <button class="btn sm" type="button" :class="{ active: view === 'table' }" data-test="sql-view-table" @click="view = 'table'"><i data-lucide="table"></i> {{ t('databases.sql.viewTable') }}</button>
                   <button class="btn sm" type="button" :class="{ active: view === 'json' }" data-test="sql-view-json" @click="view = 'json'"><i data-lucide="braces"></i> JSON</button>
@@ -99,6 +101,12 @@
             </div>
             <p v-if="result.error" class="alert-error sq-error" role="alert" data-test="sql-error">{{ result.error }}</p>
             <!-- DynamoDB (#625): a statement that scans the table runs only once the person says so -->
+            <!-- Firestore (#626): a query that needs a composite index; Firestore's link creates it, KUA does not -->
+            <div v-else-if="result.answer && result.answer.needsIndex" class="gcloud-info-box sq-scan" data-test="sql-needs-index">
+              <p><strong>{{ t('databases.sql.index.title') }}</strong></p>
+              <p>{{ t('databases.sql.index.body') }}</p>
+              <a class="btn sm" :href="result.answer.needsIndex" target="_blank" rel="noopener noreferrer" data-test="sql-index-link"><i data-lucide="external-link"></i> {{ t('databases.sql.index.open') }}</a>
+            </div>
             <div v-else-if="result.answer && result.answer.confirm === 'scan'" class="gcloud-info-box sq-scan" data-test="sql-scan-confirm">
               <p><strong>{{ t('databases.sql.scan.title', { table: result.answer.index ? `${result.answer.table}.${result.answer.index}` : result.answer.table }) }}</strong></p>
               <p>{{ t(`databases.sql.scan.reason.${result.answer.reason}`, { key: result.answer.partitionKey || '' }) }}</p>
@@ -221,6 +229,7 @@ import { prettyValue } from '../../utils/dataEdits'
 import { KEYWORDS, MSSQL_SNIPPETS, SNIPPETS, completionContext, expandSnippet, formatSql, highlight, splitStatements, statementAt, writeKind } from '../../utils/sqlText'
 import * as mongoText from '../../utils/mongoText'
 import * as redisText from '../../utils/redisText'
+import * as firestoreText from '../../utils/firestoreText'
 
 const props = defineProps({
   profileId: { type: String, required: true },
@@ -277,6 +286,8 @@ const isMongo = computed(() => props.engine === 'mongo')
 const isRedis = computed(() => ['redis', 'valkey'].includes(props.engine))
 // DynamoDB (#625): PartiQL SELECT, with its cost, and a scan only once confirmed.
 const isDynamo = computed(() => props.engine === 'dynamodb')
+// Firestore (#626): chained reads, billed per document, with the estimate before and the cost after.
+const isFirestore = computed(() => props.engine === 'firestore')
 // A database a SELECT moved to that the tree does not list (it holds no keys yet).
 const extraSchemas = ref([])
 /**
@@ -288,6 +299,8 @@ const lang = computed(() => (isRedis.value
   : isDynamo.value
   // PartiQL quotes names like PostgreSQL ("table"."index"); its writes go to the server, which refuses them.
   ? { split: value => splitStatements(value, engineLexer.value), at: (value, position) => statementAt(value, position, engineLexer.value), highlight: value => highlight(value, engineLexer.value), format: value => formatSql(value, engineLexer.value), writeKind: () => null, comment: '--' }
+  : isFirestore.value
+  ? { split: value => firestoreText.splitStatements(value), at: (value, position) => firestoreText.statementAt(value, position), highlight: value => firestoreText.highlight(value), format: value => firestoreText.formatFirestore(value), writeKind: () => null, comment: '//' }
   : isMongo.value
   ? { split: value => mongoText.splitStatements(value), at: (value, position) => mongoText.statementAt(value, position), highlight: value => mongoText.highlight(value), format: value => mongoText.formatMongo(value), writeKind: () => null, comment: '//' }
   : { split: value => splitStatements(value, engineLexer.value), at: (value, position) => statementAt(value, position, engineLexer.value), highlight: value => highlight(value, engineLexer.value), format: value => formatSql(value, engineLexer.value), writeKind, comment: '--' }))
@@ -298,15 +311,34 @@ const switches = answer => answer?.statement === 'use' || (isRedis.value && answ
 const nextPage = item => (isRedis.value ? redisText.withCursor(item.sql, item.answer.cursor) : null)
 // The next page: Redis asks again from the cursor in the command; DynamoDB sends its NextToken.
 function runNext(item) {
-  if (isDynamo.value) return run([item.sql], { extra: { cursor: item.answer.cursor } })
+  if (isDynamo.value || isFirestore.value) return run([item.sql], { extra: { cursor: item.answer.cursor } })
   const sql = nextPage(item)
   return sql ? run([sql]) : undefined
 }
 const usd = value => `$${Number(value).toFixed(10).replace(/\.?0+$/, '') || '0'}`
 function costText(cost) {
+  if (cost.reads !== undefined) return t(cost.billing === 'emulator' ? 'databases.sql.cost.emulatorReads' : 'databases.sql.cost.reads', { n: cost.reads, usd: usd(cost.usd) })
   if (cost.billing === 'local') return t('databases.sql.cost.local', { units: cost.readUnits })
   if (cost.billing === 'on-demand') return t('databases.sql.cost.onDemand', { units: cost.readUnits, usd: usd(cost.usd) })
   return t('databases.sql.cost.provisioned', { units: cost.readUnits })
+}
+// Firestore's list price per document read (lib/firestore/client.js READ_USD_PER_100K, us-central1).
+const FIRESTORE_USD_PER_READ = 0.03 / 100000
+const firestoreEstimate = computed(() => {
+  const current = statements.value[currentIndex.value]
+  if (!current) return ''
+  const estimate = firestoreText.estimateOf(current.text, limit.value)
+  if (estimate.kind === 'count') return t('databases.sql.estimate.count')
+  return t('databases.sql.estimate.reads', { n: estimate.reads, usd: usd(estimate.reads * FIRESTORE_USD_PER_READ) })
+})
+// Fields Firestore returned in this tab, for completion: level 1 never reads a document.
+const seenFields = reactive({})
+function learnFields(answer) {
+  if (!isFirestore.value || !answer?.documents?.length || !answer.collection) return
+  const collection = String(answer.collection).split('/').pop()
+  const known = new Set(seenFields[collection] || [])
+  for (const doc of answer.documents) for (const name of Object.keys(doc)) if (name !== '__path__' && known.size < 300) known.add(name)
+  seenFields[collection] = [...known]
 }
 function scanEstimate(answer) {
   const size = answer.tableBytes === null || answer.tableBytes === undefined ? '—' : answer.tableBytes >= 1048576 ? `${(answer.tableBytes / 1048576).toFixed(1)} MiB` : `${Math.ceil(answer.tableBytes / 1024)} KiB`
@@ -378,6 +410,11 @@ function loadHistory(item) {
 async function loadColumns(name) {
   // Redis (#624): completion offers command names; the databases have no catalog to read.
   if (!name || columnsBySchema[name] || isRedis.value) return
+  // Firestore (#626): the fields of its composite indexes and TTL policies, from the overview.
+  if (isFirestore.value) {
+    columnsBySchema[name] = props.tables.filter(table => table.schema === name).flatMap(table => (table.fields || []).map(field => ({ table: table.name, name: field, type: '' })))
+    return
+  }
   // DynamoDB (#625): the key attributes of each table and index, from the overview already read.
   if (isDynamo.value) {
     columnsBySchema[name] = props.tables.filter(table => table.schema === name).flatMap(table => [table, ...(table.globalIndexes || []), ...(table.localIndexes || [])]
@@ -414,6 +451,7 @@ async function runOne(sql, { explain = false, extra = {} } = {}) {
       saveDraft()
     }
     remember({ sql, schema: schema.value, at: new Date().toISOString(), ok: true, rows: answer.rowCount, ms: answer.elapsedMs })
+    learnFields(answer)
     return { sql, answer }
   } catch (err) {
     if (err.details?.code === 'DESKTOP_REQUIRED') { needsDesktop.value = true; return { sql, error: t('databases.sql.desktopOnly'), stop: true } }
@@ -547,7 +585,8 @@ function onInput(event) {
   onCursor()
   saveDraft()
   const typed = event.data
-  if (typed && /[A-Za-z0-9_.]/.test(typed)) refreshSuggest(false)
+  // Firestore (#626): an opening quote offers the collections, fields or operators that go inside it.
+  if (typed && (/[A-Za-z0-9_.]/.test(typed) || (isFirestore.value && /["']/.test(typed)))) refreshSuggest(false)
   else closeSuggest()
 }
 function syncScroll() {
@@ -618,6 +657,25 @@ function mongoSuggestions(forced, position) {
   return { items, start: context.start }
 }
 
+// Firestore (#626): collections in collection("…"), fields in where/orderBy/select, operators, methods.
+function firestoreSuggestions(forced, position) {
+  const context = firestoreText.completionContext(text.value, position)
+  if (!context.where) return null
+  const prefix = context.prefix.toLowerCase()
+  if (!forced && !prefix && !['method', 'collection', 'field', 'operator'].includes(context.where)) return null
+  const match = label => !prefix || label.toLowerCase().startsWith(prefix)
+  const items = []
+  if (context.where === 'root') for (const name of firestoreText.ROOTS) { if (match(name)) items.push({ kind: 'keyword', label: name, insert: firestoreText.methodText(name) }) }
+  else if (context.where === 'method') for (const name of firestoreText.METHODS) { if (match(name)) items.push({ kind: 'keyword', label: name, insert: firestoreText.methodText(name) }) }
+  else if (context.where === 'operator') for (const op of firestoreText.OPERATORS) { if (match(op)) items.push({ kind: 'keyword', label: op }) }
+  else if (context.where === 'collection') for (const table of tablesInSchema.value) { if (match(table.name)) items.push({ kind: 'table', label: table.name }) }
+  else if (context.where === 'field') {
+    const names = [...(columnsBySchema[schema.value] || []).filter(column => column.table === context.collection).map(column => column.name), ...(seenFields[context.collection] || [])]
+    for (const name of names) if (match(name)) items.push({ kind: 'column', label: name })
+  }
+  return { items, start: context.start }
+}
+
 // Redis (#624): the commands the editor runs as the first word, their subcommands as the second.
 function redisSuggestions(forced, position) {
   const context = redisText.completionContext(text.value, position)
@@ -637,6 +695,16 @@ function redisSuggestions(forced, position) {
 
 function refreshSuggest(forced) {
   const position = input.value?.selectionStart ?? 0
+  if (isFirestore.value) {
+    const found = firestoreSuggestions(forced, position)
+    const unique = (found?.items || []).filter((item, index, all) => all.findIndex(other => other.kind === item.kind && other.label === item.label) === index).slice(0, 12)
+    if (!unique.length) { closeSuggest(); return }
+    suggest.items = unique
+    suggest.active = 0
+    suggest.start = found.start
+    placeSuggest(position)
+    return
+  }
   if (isRedis.value) {
     const found = redisSuggestions(forced, position)
     const items = (found?.items || []).slice(0, 12)
@@ -698,6 +766,12 @@ function accept(item) {
   if (!item) return
   const position = input.value?.selectionStart ?? cursor.value
   let value = item.label
+  // Firestore (#626): inside quotes a name goes as it is (its quotes escaped); a method opens its call.
+  if (isFirestore.value) {
+    replaceRange(suggest.start, position, item.insert || item.label.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/'/g, "\\'"))
+    closeSuggest()
+    return
+  }
   if (isRedis.value) {
     replaceRange(suggest.start, position, `${item.label} `)
     closeSuggest()
