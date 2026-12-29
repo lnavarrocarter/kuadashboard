@@ -1,7 +1,8 @@
 # Dependencies
-node_modules/
-frontend/node_modules/
-docs/node_modules/
+# Without a trailing slash, so a symlinked node_modules (a git worktree) is ignored too.
+node_modules
+frontend/node_modules
+docs/node_modules
 
 # Build output
 frontend/dist/
