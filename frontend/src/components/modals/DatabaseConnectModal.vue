@@ -273,9 +273,33 @@
                 </div>
                 <small class="text-dim" data-test="db-iam-hint">{{ t(isRedis ? 'databases.import.iamHintRedis' : form.engine === 'postgres' ? 'databases.import.iamHintPostgres' : 'databases.import.iamHintMysql') }}</small>
               </template>
+              <template v-if="isMssql">
+                <div class="field-label">
+                  {{ t('databases.import.auth') }}
+                  <div class="db-seg" data-test="db-mssql-auths">
+                    <button v-for="mode in MSSQL_AUTHS" :key="mode" type="button" :class="['db-seg-btn', { active: form.mssqlAuth === mode }]" :data-test="`db-mssql-auth-${mode}`" @click="form.mssqlAuth = mode">{{ t(`databases.mssql.auth.${mode}`) }}</button>
+                  </div>
+                  <small class="text-dim">{{ t(`databases.mssql.authHint.${form.mssqlAuth}`) }}</small>
+                </div>
+                <div class="db-row">
+                  <label class="field-label db-grow">
+                    <span class="db-label">{{ t('databases.mssql.instance') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+                    <input v-model="form.mssqlInstance" class="ctrl-input" placeholder="SQLEXPRESS" autocomplete="off" data-test="db-mssql-instance" />
+                  </label>
+                  <label v-if="form.mssqlAuth === 'ntlm'" class="field-label db-grow">
+                    <span class="db-label">{{ t('databases.mssql.domain') }} <span class="db-required">*</span></span>
+                    <input v-model="form.mssqlDomain" class="ctrl-input" placeholder="CORP" autocomplete="off" data-test="db-mssql-domain" />
+                  </label>
+                  <label v-if="form.mssqlAuth.startsWith('entra')" class="field-label db-grow">
+                    <span class="db-label">{{ t('databases.mssql.tenant') }} <span v-if="form.mssqlAuth === 'entra-service-principal'" class="db-required">*</span><small v-else class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+                    <input v-model="form.mssqlTenant" class="ctrl-input" placeholder="contoso.onmicrosoft.com" autocomplete="off" data-test="db-mssql-tenant" />
+                  </label>
+                </div>
+                <small v-if="form.mssqlInstance && !form.port" class="text-dim" data-test="db-mssql-instance-hint">{{ t('databases.mssql.instanceHint') }}</small>
+              </template>
               <div class="db-row">
                 <label class="field-label db-grow">
-                  <span class="db-label">{{ t('databases.connect.user') }} <span v-if="(!isRedis && !isMongo) || isAwsIam" class="db-required">*</span><small v-else class="text-dim">{{ t('databases.connect.optional') }}</small></span>
+                  <span class="db-label">{{ t(isMssql && form.mssqlAuth === 'entra-service-principal' ? 'databases.mssql.clientId' : 'databases.connect.user') }} <span v-if="(!isRedis && !isMongo) || isAwsIam" class="db-required">*</span><small v-else class="text-dim">{{ t('databases.connect.optional') }}</small></span>
                   <input v-model="form.user" class="ctrl-input" placeholder="kua_ro" autocomplete="off" data-test="db-user" />
                 </label>
                 <label v-if="!isIam" class="field-label db-grow">
@@ -287,7 +311,11 @@
                 <span class="db-label">{{ t('databases.mongo.authSource') }} <small class="text-dim">{{ t('databases.connect.optional') }}</small></span>
                 <input v-model="form.authSource" class="ctrl-input" placeholder="admin" autocomplete="off" data-test="db-mongo-auth-source" />
               </label>
-              <div v-if="!isCluster && !isMongo" class="db-row">
+              <label v-if="isMssql" class="field-label">
+                <span class="db-label">{{ t('databases.connect.database') }} <small class="text-dim">{{ t('databases.mssql.databaseHint') }}</small></span>
+                <input v-model="form.database" class="ctrl-input" placeholder="shop" data-test="db-database" />
+              </label>
+              <div v-if="!isCluster && !isMongo && !isMssql" class="db-row">
                 <label class="field-label db-grow">
                   <span class="db-label">{{ t('databases.connect.database') }} <small class="text-dim">{{ isRedis ? t('databases.redis.dbHint') : t('databases.connect.optional') }}</small></span>
                   <input v-model="form.database" class="ctrl-input" :placeholder="isRedis ? '0' : 'shop'" :inputmode="isRedis ? 'numeric' : undefined" data-test="db-database" />
@@ -297,7 +325,7 @@
                   <input v-model="form.socket" class="ctrl-input code-input" :placeholder="form.engine === 'postgres' ? '/var/run/postgresql' : isRedis ? '/var/run/redis/redis.sock' : '/var/run/mysqld/mysqld.sock'" data-test="db-socket" />
                 </label>
               </div>
-              <small class="text-dim">{{ t(form.engine === 'postgres' ? 'databases.postgres.userHint' : isRedis ? 'databases.redis.userHint' : isMongo ? 'databases.mongo.userHint' : 'databases.connect.userHint') }}</small>
+              <small class="text-dim">{{ t(form.engine === 'postgres' ? 'databases.postgres.userHint' : isMssql ? 'databases.mssql.userHint' : isRedis ? 'databases.redis.userHint' : isMongo ? 'databases.mongo.userHint' : 'databases.connect.userHint') }}</small>
             </template>
             <small v-if="viaProxy" class="text-dim" data-test="db-tls-proxy">{{ t('databases.cloudsqlProxy.tlsHint') }}</small>
             <div v-if="!viaProxy" class="field-label">
@@ -508,7 +536,7 @@
               </label>
             </div>
             <!-- PostgreSQL connections take no DDL from agents (#546). -->
-            <label v-if="form.engine !== 'postgres' && !isRedis && !isMongo" class="db-switch">
+            <label v-if="form.engine !== 'postgres' && !isMssql && !isRedis && !isMongo" class="db-switch">
               <input type="checkbox" v-model="form.allowDdl" data-test="db-allow-ddl" /> {{ t('mysql.form.allowDdl') }}
             </label>
             </template>
@@ -553,7 +581,7 @@
 <script setup>
 // The connect dialog of the Databases tab (#544, epic #552): name, group, server type and the
 // connection by fields or URL, tested before it is saved. MySQL and MariaDB today; the other
-// engines of the epic appear as coming soon. MongoDB (#548), SQLite files (#549) and DynamoDB (#550) at level 1. Raising what agents may do still needs the desktop
+// engines of the epic appear as coming soon. MongoDB (#548), SQLite files (#549) and DynamoDB (#550) at level 1. SQL Server (#627). Raising what agents may do still needs the desktop
 // app (#539): the server answers DESKTOP_REQUIRED and the dialog shows it.
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { createIcons, icons } from 'lucide'
@@ -578,6 +606,8 @@ const ENGINES = [
   { id: 'mysql', label: 'MySQL', icon: 'database', ready: true, port: 3306 },
   { id: 'mariadb', label: 'MariaDB', icon: 'database', ready: true, port: 3306 },
   { id: 'postgres', label: 'PostgreSQL', icon: 'database', ready: true, port: 5432 },
+  // SQL Server, Azure SQL and RDS for SQL Server (#627).
+  { id: 'mssql', label: 'SQL Server', icon: 'server', ready: true, port: 1433 },
   { id: 'redis', label: 'Redis / Valkey', icon: 'layers', ready: true, port: 6379 },
   { id: 'mongo', label: 'MongoDB', icon: 'leaf', ready: true, port: 27017 },
   { id: 'sqlite', label: 'SQLite', icon: 'file', ready: true },
@@ -614,6 +644,8 @@ const blank = () => ({
   redisMode: 'standalone', redisMaster: '', redisSentinels: '', sentinelUser: '', sentinelPassword: '', redisNodes: '', cacheName: '', cacheKind: 'elasticache',
   // MongoDB (#548): one server, a replica set with more hosts, or a mongodb+srv name.
   mongoMode: 'standalone', mongoHosts: '', replicaSet: '', authSource: '',
+  // SQL Server (#627): how the user signs in, and a named instance.
+  mssqlAuth: 'sql', mssqlInstance: '', mssqlDomain: '', mssqlTenant: '',
   // SQLite (#549): the file's absolute path on this computer, and whether the person may change it.
   sqlitePath: '', sqliteWrites: false,
   // DynamoDB (#550): an AWS profile id (or local:<name>), a region and an optional endpoint.
@@ -658,6 +690,8 @@ const isDynamo = computed(() => form.engine === 'dynamodb')
 // SQLite rows (#549) and DynamoDB items (#550) at level 2 for now; MongoDB (#548) takes level 3.
 // Firestore (#550): levels 1 to 3, approved writes with the write profile.
 const isFirestore = computed(() => form.engine === 'firestore')
+const isMssql = computed(() => form.engine === 'mssql')
+const MSSQL_AUTHS = ['sql', 'ntlm', 'entra-password', 'entra-service-principal']
 const maxLevel = computed(() => '')
 // A SQLite file and the DynamoDB API take no tunnel: their dialog has the main and agents tabs only.
 const noTransport = computed(() => isSqlite.value || isDynamo.value || isFirestore.value)
@@ -690,7 +724,7 @@ const gcpProfiles = computed(() => [
 async function loadGcpConfigs() {
   try { localGcpConfigs.value = await apiFetch('/api/cloud/gcp/gcloud-configs') || [] } catch { localGcpConfigs.value = [] }
 }
-const canImport = computed(() => ['mysql', 'mariadb', 'postgres', 'mongo', 'redis'].includes(form.engine))
+const canImport = computed(() => ['mysql', 'mariadb', 'postgres', 'mongo', 'redis', 'mssql'].includes(form.engine))
 const isAwsHost = computed(() => /\.(rds|docdb)\.amazonaws\.com$/i.test(form.host.trim()) && !/\.(us-gov|cn)-/i.test(form.host))
 const importOpen = ref(false)
 const importProfile = ref('')
@@ -830,6 +864,7 @@ function applyString() {
       ...(fields.password ? { password: fields.password } : {}),
       ...(fields.tls ? { tls: fields.tls } : {}),
       ...(fields.engine === 'mongo' ? { mongoMode: fields.mongoMode, mongoHosts: fields.mongoHosts, replicaSet: fields.replicaSet, authSource: fields.authSource } : {}),
+      ...(fields.engine === 'mssql' ? { mssqlInstance: fields.mssqlInstance || '', ...(fields.mssqlAuth ? { mssqlAuth: fields.mssqlAuth } : {}) } : {}),
     })
   } catch (error) {
     stringError.value = ['empty', 'scheme', 'host'].includes(error.message) ? error.message : 'invalid'
@@ -894,6 +929,14 @@ function keysOf() {
       // A MongoDB connection reads every database it may; an SRV name has no port.
       MYSQL_DATABASE: '', MYSQL_SOCKET: '',
       ...(isSrv.value ? { MYSQL_PORT: '' } : {}),
+    } : {}),
+    ...(isMssql.value ? {
+      DB_MSSQL_AUTH: form.mssqlAuth,
+      DB_MSSQL_INSTANCE: form.mssqlInstance.trim(),
+      DB_MSSQL_DOMAIN: form.mssqlAuth === 'ntlm' ? form.mssqlDomain.trim() : '',
+      DB_MSSQL_TENANT: form.mssqlAuth.startsWith('entra') ? form.mssqlTenant.trim() : '',
+      // SQL Server connects over TCP.
+      MYSQL_SOCKET: '',
     } : {}),
   }
   if (noTransport.value) return isEdit.value
@@ -998,6 +1041,8 @@ async function load() {
       redisMaster: settings.DB_REDIS_MASTER || '', redisSentinels: settings.DB_REDIS_SENTINELS || '', sentinelUser: settings.DB_REDIS_SENTINEL_USER || '',
       mongoMode: ['1', 'true', 'yes', 'on'].includes(String(settings.DB_MONGO_SRV || '').toLowerCase()) ? 'srv' : settings.DB_MONGO_HOSTS || settings.DB_MONGO_REPLICA_SET ? 'replicaset' : 'standalone',
       mongoHosts: settings.DB_MONGO_HOSTS || '', replicaSet: settings.DB_MONGO_REPLICA_SET || '', authSource: settings.DB_MONGO_AUTH_SOURCE || '',
+      mssqlAuth: MSSQL_AUTHS.includes(settings.DB_MSSQL_AUTH) ? settings.DB_MSSQL_AUTH : 'sql', mssqlInstance: settings.DB_MSSQL_INSTANCE || '',
+      mssqlDomain: settings.DB_MSSQL_DOMAIN || '', mssqlTenant: settings.DB_MSSQL_TENANT || '',
       sqlitePath: settings.DB_SQLITE_PATH || '',
       sqliteWrites: ['1', 'true', 'yes', 'on'].includes(String(settings.DB_SQLITE_WRITES || '').toLowerCase()),
       awsProfile: settings.DB_AWS_PROFILE || '', awsRegion: settings.DB_AWS_REGION || '', dynamoEndpoint: settings.DB_DYNAMODB_ENDPOINT || '', dynamoWriteProfile: settings.DB_DYNAMODB_WRITE_PROFILE || '',
@@ -1010,7 +1055,7 @@ async function load() {
     })
     savedLevel.value = form.level
     // What the form shows for a key that was never stored counts as unchanged.
-    for (const [key, value] of Object.entries({ MYSQL_TLS: form.tls, MYSQL_ENVIRONMENT: form.environment, MYSQL_AI_LEVEL: form.level, MYSQL_ALLOW_DDL: form.allowDdl ? 'true' : 'false', DB_ENGINE: form.engine, DB_TRANSPORT: form.transport, ...(form.engine === 'redis' ? { DB_REDIS_MODE: form.redisMode } : {}) })) {
+    for (const [key, value] of Object.entries({ MYSQL_TLS: form.tls, MYSQL_ENVIRONMENT: form.environment, MYSQL_AI_LEVEL: form.level, MYSQL_ALLOW_DDL: form.allowDdl ? 'true' : 'false', DB_ENGINE: form.engine, DB_TRANSPORT: form.transport, ...(form.engine === 'redis' ? { DB_REDIS_MODE: form.redisMode } : {}), ...(form.engine === 'mssql' ? { DB_MSSQL_AUTH: form.mssqlAuth } : {}) })) {
       if (original[key] === undefined) original[key] = value
     }
   } catch (error) {

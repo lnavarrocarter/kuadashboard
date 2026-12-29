@@ -31,8 +31,8 @@ describe('connection strings (#544)', () => {
   it('refuses what is not a MySQL URL', () => {
     expect(() => parseConnectionString('')).toThrow('empty')
     expect(() => parseConnectionString('db.example.lan:3306')).toThrow()
-    // MongoDB (#548) has its own scheme now; an engine KUA does not know is refused.
-    expect(() => parseConnectionString('sqlserver://u@h/db')).toThrow('scheme')
+    // MongoDB (#548) and SQL Server (#627) have their own schemes now; an engine KUA does not know is refused.
+    expect(() => parseConnectionString('oracle://u@h/db')).toThrow('scheme')
   })
 
   it('builds the URL back, without the password unless asked', () => {
@@ -40,5 +40,20 @@ describe('connection strings (#544)', () => {
     expect(buildConnectionString(fields)).toBe('mariadb://kua%20ro@db:3307/shop?ssl-mode=DISABLED')
     expect(buildConnectionString(fields, { withPassword: true })).toContain('kua%20ro:secret@')
     expect(parseConnectionString(buildConnectionString(fields, { withPassword: true }))).toMatchObject({ user: 'kua ro', password: 'secret', tls: 'off' })
+  })
+
+  it('SQL Server (#627): ADO.NET, JDBC and sqlserver:// strings, and ADO.NET back', () => {
+    expect(parseConnectionString('Server=tcp:kua.database.windows.net,1433;Initial Catalog=shop;Persist Security Info=False;User ID=kua;Password={p;w=d};Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;')).toEqual({
+      engine: 'mssql', host: 'kua.database.windows.net', port: '1433', user: 'kua', password: 'p;w=d', database: 'shop', socket: '', tls: 'verify', mssqlInstance: '',
+    })
+    expect(parseConnectionString('Data Source=srv\\SQLEXPRESS;Database=shop;User Id=sa;Password=x;Encrypt=false')).toMatchObject({ host: 'srv', port: '', mssqlInstance: 'SQLEXPRESS', tls: 'off' })
+    expect(parseConnectionString('jdbc:sqlserver://db.local:1433;databaseName=shop;user=kua;password=pw;encrypt=true;trustServerCertificate=true')).toMatchObject({ engine: 'mssql', host: 'db.local', port: '1433', database: 'shop', tls: 'verify-ca' })
+    expect(parseConnectionString('jdbc:sqlserver://db.local\\INST;databaseName=shop;authentication=ActiveDirectoryPassword')).toMatchObject({ mssqlInstance: 'INST', mssqlAuth: 'entra-password' })
+    expect(parseConnectionString('sqlserver://kua:pw@db.local:1433/shop?instance=SQLEXPRESS&encrypt=false')).toMatchObject({ engine: 'mssql', user: 'kua', password: 'pw', mssqlInstance: 'SQLEXPRESS', tls: 'off' })
+    // Windows integrated security signs in as this computer's user: KUA does not.
+    expect(() => parseConnectionString('Server=x;Integrated Security=SSPI')).toThrow('invalid')
+    const fields = { engine: 'mssql', host: 'db.local', port: '1433', user: 'kua', password: 'p;w', database: 'shop', tls: 'verify', mssqlInstance: 'INST' }
+    expect(buildConnectionString(fields)).toBe('Server=tcp:db.local\\INST,1433;Database=shop;User ID=kua;Encrypt=True;TrustServerCertificate=False')
+    expect(parseConnectionString(buildConnectionString(fields, { withPassword: true }))).toMatchObject({ ...fields, socket: '' })
   })
 })

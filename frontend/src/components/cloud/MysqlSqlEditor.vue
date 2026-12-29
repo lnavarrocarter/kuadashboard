@@ -202,7 +202,7 @@ import { createIcons, icons } from 'lucide'
 import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
 import { prettyValue } from '../../utils/dataEdits'
-import { KEYWORDS, SNIPPETS, completionContext, expandSnippet, formatSql, highlight, splitStatements, statementAt, writeKind } from '../../utils/sqlText'
+import { KEYWORDS, MSSQL_SNIPPETS, SNIPPETS, completionContext, expandSnippet, formatSql, highlight, splitStatements, statementAt, writeKind } from '../../utils/sqlText'
 import * as mongoText from '../../utils/mongoText'
 
 const props = defineProps({
@@ -220,7 +220,7 @@ const { t } = useI18n()
 const { apiFetch } = useApi()
 
 const HISTORY_MAX = 100
-const SYSTEM = new Set(['information_schema', 'performance_schema', 'mysql', 'sys', 'pg_catalog', 'admin', 'config', 'local'])
+const SYSTEM = new Set(['information_schema', 'performance_schema', 'mysql', 'sys', 'pg_catalog', 'admin', 'config', 'local', 'INFORMATION_SCHEMA', 'guest'])
 const draftKey = () => `kua.sqlEditor.draft.${props.profileId}${props.draftId ? `.${props.draftId}` : ''}`
 const historyKey = () => `kua.sqlEditor.history.${props.profileId}`
 const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback } catch { return fallback } }
@@ -252,8 +252,8 @@ const gutter = ref(null)
 const measure = ref(null)
 const editorBox = ref(null)
 
-// SQLite (#549) quotes names with double quotes, as PostgreSQL does.
-const engineLexer = computed(() => (['postgres', 'sqlite'].includes(props.engine) ? 'postgres' : 'mysql'))
+// SQLite (#549) quotes names with double quotes, as PostgreSQL does; SQL Server (#627) has its own.
+const engineLexer = computed(() => (props.engine === 'mssql' ? 'mssql' : ['postgres', 'sqlite'].includes(props.engine) ? 'postgres' : 'mysql'))
 const isMongo = computed(() => props.engine === 'mongo')
 /**
  * The language of the connection (#623): SQL for MySQL, MariaDB, PostgreSQL and SQLite; mongosh
@@ -288,6 +288,7 @@ function defaultSchema() {
   const names = schemaNames.value
   if (props.initialSchema && names.includes(props.initialSchema)) return props.initialSchema
   if (props.engine === 'postgres' && names.includes('public')) return 'public'
+  if (props.engine === 'mssql' && names.includes('dbo')) return 'dbo'
   return names.find(name => !SYSTEM.has(name)) || names[0] || ''
 }
 function loadDraft() {
@@ -572,7 +573,7 @@ function refreshSuggest(forced) {
     for (const column of columns.filter(item => item.table === table)) if (match(column.name)) items.push({ kind: 'column', label: column.name, detail: column.type })
   } else {
     const used = new Set(Object.values(context.tables))
-    if (prefix.length >= 2 || forced) for (const snippet of SNIPPETS) if (match(snippet.label)) items.push({ kind: 'snippet', label: snippet.label, detail: snippet.detail, snippet })
+    if (prefix.length >= 2 || forced) for (const snippet of (props.engine === 'mssql' ? MSSQL_SNIPPETS : SNIPPETS)) if (match(snippet.label)) items.push({ kind: 'snippet', label: snippet.label, detail: snippet.detail, snippet })
     for (const column of columns.filter(item => used.has(item.table))) if (match(column.name)) items.push({ kind: 'column', label: column.name, detail: `${column.table} · ${column.type}` })
     for (const table of tablesInSchema.value) if (match(table.name)) items.push({ kind: 'table', label: table.name, detail: table.type === 'view' ? t('databases.data.view') : '' })
     for (const keyword of KEYWORDS) if (prefix && match(keyword) && keyword.toLowerCase() !== prefix) items.push({ kind: 'keyword', label: keyword })
@@ -626,7 +627,7 @@ function accept(item) {
     const columns = (columnsBySchema[schema.value] || []).filter(column => column.table === firstTable)
     value = expandSnippet(item.snippet, { table: firstTable, other: tablesInSchema.value[1]?.name, column: columns[1]?.name || columns[0]?.name })
   } else if (item.kind === 'keyword') value = `${item.label} `
-  else if (/[^A-Za-z0-9_]/.test(item.label)) value = props.engine === 'postgres' ? `"${item.label.replace(/"/g, '""')}"` : `\`${item.label.replace(/`/g, '``')}\``
+  else if (/[^A-Za-z0-9_]/.test(item.label)) value = props.engine === 'mssql' ? `[${item.label.replace(/]/g, ']]')}]` : props.engine === 'postgres' ? `"${item.label.replace(/"/g, '""')}"` : `\`${item.label.replace(/`/g, '``')}\``
   replaceRange(suggest.start, position, value)
   closeSuggest()
 }

@@ -42,6 +42,8 @@ export const isSqliteEngine = engine => engine === 'sqlite'
 export const isDynamoEngine = engine => engine === 'dynamodb'
 // Firestore databases of a GCP profile (#550): collections and indexes, no SQL.
 export const isFirestoreEngine = engine => engine === 'firestore'
+// SQL Server, Azure SQL and RDS for SQL Server (#627): SQL, schemas and T-SQL.
+export const isMssqlEngine = engine => engine === 'mssql'
 
 /**
  * The database connections linked to a KUApps resource (#551): those imported from its ARN (RDS
