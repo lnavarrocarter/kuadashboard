@@ -9,10 +9,6 @@ description: "Qué cambió en cada versión de KUA: funcionalidades nuevas, corr
 
 <!-- @unreleased -->
 
-### Added
-
-- **Editor de consultas MongoDB (#623):** **New query** ahora se abre en conexiones MongoDB, Atlas y DocumentDB, en sus bases y colecciones ("Nueva consulta sobre esta colección" empieza con `db.<colección>.find({}).limit(100)`) y con doble clic en la conexión. Ejecuta una sentencia de mongosh a la vez: `find` con `sort`, `skip`, `limit`, proyección, `hint` y `collation`; `findOne`; `aggregate`, incluido `$lookup`, `$graphLookup` y `$unionWith` entre las colecciones que el usuario puede leer; `countDocuments`, `estimatedDocumentCount` y `distinct`; `show dbs`, `show collections` y `use <base>`, con `ObjectId()`, `ISODate()`, `NumberLong()`, `NumberDecimal()`, `UUID()` y expresiones regulares. KUA analiza el texto y nunca lo evalúa, ni en KUA ni en el servidor: todo método de escritura, `$out`, `$merge`, `$where`, `$function` y `$accumulator` se rechaza antes de enviar nada, y el cliente lo vuelve a revisar. Las lecturas se detienen en las filas pedidas (hasta 500) con un límite de 10 s, y se muestran como tabla (una columna por campo de primer nivel) o como Extended JSON relajado; **Explicar** muestra la elección del planificador y el mensaje del propio servidor explica una consulta que rechazó. El autocompletado ofrece colecciones después de `db.`, métodos, operadores y etapas `$`, y los campos que KUA muestreó de la colección; Formatear ordena los pipelines. El audit log registra el tipo de sentencia, la base, la colección y la cantidad de documentos, nunca la consulta ni un valor. Los agentes mantienen sus lecturas de nivel 2 enmascaradas. Sin costo cloud.
-
 ## v2.2.0 (2026-12-26)
 
 ### Agregado
