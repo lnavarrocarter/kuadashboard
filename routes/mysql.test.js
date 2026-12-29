@@ -480,7 +480,7 @@ test('Redis connections (#547): metrics, key names and the advisor at level 1; S
   const calls = [];
   const subject = await serve({
     resolveProfile: async id => profileOf({ id, engine: 'redis', db: 0, user: null, policy: { level: id === 'off' ? 0 : 3, id: 'x', production: false, writeApproval: 'kua-ui' } }),
-    createClient: profile => ({ engine: profile.engine, session: 'redis-session' }),
+    createClient: profile => ({ engine: profile.engine, session: 'redis-session', consoleSession: async fn => fn(async command => { calls.push(`console ${command}`); return 'PONG'; }, { engine: 'redis' }, async () => null) }),
     redis: {
       overview: async session => { calls.push(`overview ${session}`); return { server: { engine: 'valkey', version: '8.0.1' }, keyspace: [{ db: 0, keys: 3 }] }; },
       schema: async (_session, name) => { calls.push(`keyspace ${name}`); return { schema: name, keys: [], prefixes: [] }; },
@@ -511,13 +511,22 @@ test('Redis connections (#547): metrics, key names and the advisor at level 1; S
     const desktop = { 'X-Profile-Id': 'r', 'X-KUA-Desktop-Token': TOKEN };
     for (const [path, headers, body] of [
       ['/query', agent, { sql: 'GET user:1' }], ['/explain', agent, { sql: 'SELECT 1' }],
-      ['/data/rows', desktop, { schema: 'db0', table: 'user:1' }], ['/data/query', desktop, { sql: 'GET user:1' }], ['/data/sql/preview', desktop, { sql: 'DEL user:1' }],
+      ['/data/rows', desktop, { schema: 'db0', table: 'user:1' }], ['/data/sql/preview', desktop, { sql: 'DEL user:1' }],
     ]) {
       const refused = await subject.request(path, headers, body);
       assert.equal(refused.status, 400, path);
       assert.equal(refused.body.code, 'unsupported_engine', path);
       assert.match(refused.body.error, /not available for Redis connections yet/, path);
     }
+    // The person's command editor (#624): reads run in the desktop app, writes are refused before anything is sent.
+    const ping = await subject.request('/data/query', desktop, { sql: 'PING' });
+    assert.equal(ping.status, 200);
+    assert.deepEqual([ping.body.statement, ping.body.rows], ['PING', [['PONG']]]);
+    assert.equal(calls.at(-1), 'console PING');
+    const write = await subject.request('/data/query', desktop, { sql: 'SET user:1 x' });
+    assert.deepEqual([write.status, write.body.code], [400, 'invalid_query']);
+    assert.equal(calls.at(-1), 'console PING');
+    assert.equal((await subject.request('/data/query', { 'X-Profile-Id': 'r' }, { sql: 'PING' })).body.code, 'DESKTOP_REQUIRED');
     assert.equal((await subject.request('/changes', agent, { sql: 'DEL user:1' })).body.engine, 'redis');
     assert.equal(calls.at(-1), 'preview DEL user:1');
     const mysqlKeys = await serve({ resolveProfile: async id => profileOf({ id, engine: 'mysql' }), createClient: () => ({ engine: 'mysql' }) });

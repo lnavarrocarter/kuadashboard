@@ -190,7 +190,7 @@ jobs:
       - name: Run the Redis and Valkey integration tests
         env:
           KUA_REDIS_IT: redis7=127.0.0.1:36379,valkey8=127.0.0.1:36380
-        run: node --test lib/redis/reads.integration.test.js lib/redis/changes.integration.test.js lib/redis/workload.integration.test.js
+        run: node --test lib/redis/reads.integration.test.js lib/redis/changes.integration.test.js lib/redis/workload.integration.test.js lib/redis/console.integration.test.js
 
       # Sentinel needs a config file, so it runs here rather than as a service (#547).
       - name: Start a Redis master and a Sentinel

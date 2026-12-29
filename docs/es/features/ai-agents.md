@@ -240,6 +240,8 @@ ACL SETUSER kua_ro on >password ~* resetchannels -@all +info +ping +select +scan
 
 Para el nivel 2, agrega las lecturas de valores acotadas: `+strlen +getrange +llen +lrange +hlen +hscan +scard +sscan +zcard +zrange +xlen +xrange`.
 
+El editor de comandos del espacio de trabajo (tuyo, no de los agentes) lee con el mismo usuario de lectura. Necesita las lecturas del nivel 2 más `+exists +hget +hmget +hstrlen +hexists +sismember +zscore +zrank +zscan +xrevrange`.
+
 Para el nivel 3, dale a la conexión un usuario de escritura aparte, limitado a las claves que los agentes pueden cambiar (`~prefijo:*`). Necesita las lecturas del nivel 2 más `+set +del +expire +dump +restore +watch +unwatch +multi +exec +discard`.
 
 `explain_query` es nivel 2 y no 1 porque un plan puede revelar valores: una condición sobre una fila puede volverse "Impossible WHERE", un bit a la vez. El nivel se comprueba en cada llamada a `/api/cloud/mysql/query` y `/explain`, también sin la cabecera del servidor MCP.

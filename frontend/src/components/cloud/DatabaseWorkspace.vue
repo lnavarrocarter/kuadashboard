@@ -221,11 +221,15 @@ const overviewOf = id => conns[id]?.overview || {}
 // The engine is known from the list of connections before (or without) an overview.
 const engineOf = id => overviewOf(id).server?.engine || databaseEngineOf(id) || 'mysql'
 const notSql = id => Boolean(ENGINE_VIEWS[engineOf(id)])
-// Connections with a query editor (#560; MongoDB #623): SQL engines and MongoDB.
-const hasEditor = id => !notSql(id) || engineOf(id) === 'mongo'
-// What the editor completes from: SQL schemas and tables; MongoDB databases and the collections read so far.
-const editorSchemas = id => (engineOf(id) === 'mongo' ? schemasOf(id).map(item => ({ name: item.name })) : overviewOf(id).schemas?.items || [])
-const editorTables = id => (engineOf(id) === 'mongo' ? schemasOf(id).flatMap(item => item.tables) : overviewOf(id).tables?.items || [])
+// Connections with a query editor (#560; MongoDB #623; Redis and Valkey #624).
+const isRedisEngine = id => ['redis', 'valkey'].includes(engineOf(id))
+const hasEditor = id => !notSql(id) || engineOf(id) === 'mongo' || isRedisEngine(id)
+// What the editor completes from: SQL schemas and tables; MongoDB databases and the collections read
+// so far; Redis its numbered databases (db0, db1…), with no tables.
+const editorSchemas = id => (engineOf(id) === 'mongo' ? schemasOf(id).map(item => ({ name: item.name }))
+  : isRedisEngine(id) ? tablesOf(id, 'keyspace').map(item => ({ name: item.name }))
+    : overviewOf(id).schemas?.items || [])
+const editorTables = id => (engineOf(id) === 'mongo' ? schemasOf(id).flatMap(item => item.tables) : isRedisEngine(id) ? [] : overviewOf(id).tables?.items || [])
 
 /**
  * The tree of one connection, the same shape for every engine: schemas and their items. SQL
@@ -402,7 +406,7 @@ function activate(id) {
   if ((tab.kind === 'structure' || tab.kind === 'diagram') && !notSql(tab.profileId)) loadDetail(tab)
 }
 function newQuery(profileId, schema = '', text = '') {
-  // Redis, DynamoDB and Firestore have no editor yet (epic #628): their own sections read them.
+  // DynamoDB and Firestore have no editor yet (epic #628): their own sections read them.
   if (!profileId || !hasEditor(profileId)) return
   const count = tabs.value.filter(tab => tab.kind === 'sql' && tab.profileId === profileId).length
   openTab({ kind: 'sql', profileId, schema, text, number: count + 1 })
@@ -465,6 +469,8 @@ function tableMenu(event, id, schema, table) {
     return openMenu(event, [
       { id: 'open', icon: 'layout-list', label: t('databases.workspace.open'), run: () => openItem(id, schema, table) },
       ...(engineOf(id) === 'mongo' ? [{ id: 'query', icon: 'file-code', label: t('databases.workspace.queryCollection'), run: () => newQuery(id, schema, `${collectionRef(table)}.find({})\n  .limit(100)`) }] : []),
+      // Redis (#624): a database of the keyspace opens a query tab in that database.
+      ...(isRedisEngine(id) ? [{ id: 'query', icon: 'file-code', label: t('databases.workspace.queryKeyspace'), run: () => newQuery(id, table, 'SCAN 0 MATCH * COUNT 100') }] : []),
       { id: 'copy', icon: 'copy', label: t('databases.workspace.copyName'), run: () => copy(engineOf(id) === 'mongo' ? `${schema}.${table}` : table) },
     ])
   }
