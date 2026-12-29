@@ -94,6 +94,21 @@ For a PostgreSQL connection, **Databases → Advisor** runs its own checks on th
 
 **Record workload** works the same as for MySQL. It samples the database's counters (transactions, blocks, temporary files, deadlocks), its active sessions and, when `pg_stat_statements` is installed, the statements that extension normalizes (constants replaced by `$1`, `$2`…). Utility statements, which could carry values, are left out. Suggestions such as `DROP INDEX CONCURRENTLY`, `VACUUM (ANALYZE)` or `ALTER SYSTEM SET` are for you to review; KUA does not run them.
 
+## SQL Server advisor
+
+For a SQL Server connection, **Databases → Advisor** reads the catalogs and dynamic management views of the database. The read user needs `VIEW SERVER STATE` (or `VIEW DATABASE STATE` on Azure SQL Database) and `VIEW DEFINITION`; a check it cannot read is listed with the reason. Index use and the optimizer's missing-index requests are counted since the server started, so unused indexes wait for a week of uptime.
+
+| Category | Checks |
+| --- | --- |
+| Indexes | Missing indexes the optimizer asked for, with the `CREATE INDEX` to compare against the existing ones; redundant nonclustered indexes (never keys, filtered indexes or ones with `INCLUDE`); indexes not read in a week of uptime; disabled indexes; fragmented indexes of 1000 pages or more |
+| Tables | Tables without a primary key, statistics with a fifth of their rows changed, identity columns near the maximum of their type |
+| Configuration | `AUTO_SHRINK` or `AUTO_CLOSE` on, `PAGE_VERIFY` other than `CHECKSUM`, automatic statistics off, Query Store not recording, connections near the limit |
+| Security | The `sa` login enabled (not on Azure SQL Database) |
+| Availability | The transaction log 80% full or more, with what keeps it from being reused (`LOG_BACKUP` and others) |
+| Queries | Statements that take a fifth of the time, statements that spill to tempdb, deadlocks, many full scans against index searches |
+
+**Record workload** samples the counters of `sys.dm_os_performance_counters` (batch requests, compilations, full scans, index searches, page reads, lock waits, deadlocks, transactions), the sessions, and the plan cache grouped by query hash, with literals replaced by `?`. Statements on `sys` and `INFORMATION_SCHEMA` are left out. Suggestions such as `CREATE INDEX`, `ALTER INDEX … REBUILD` or `ALTER DATABASE … SET` are for you to review; KUA does not run them.
+
 ### Redis, Valkey and MongoDB workload
 
 **Record workload** is also offered for Redis, Valkey and MongoDB connections. Every 5 minutes KUA keeps their counters and nothing else: no key name, value, document or filter.

@@ -147,6 +147,17 @@ jobs:
       dynamodb:
         image: amazon/dynamodb-local:latest
         ports: ['38000:8000']
+      # SQL Server 2022 (#627): sa seeds the data and creates the least-privilege users of the test.
+      mssql2022:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: 'Y'
+          MSSQL_SA_PASSWORD: Kua-it-Root1!
+          MSSQL_PID: Developer
+        ports: ['31433:1433']
+        options: >-
+          --health-cmd="/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Kua-it-Root1!' -Q 'SELECT 1' -b"
+          --health-interval=10s --health-timeout=10s --health-retries=30 --health-start-period=30s
     steps:
       - uses: actions/checkout@v7
 
@@ -169,6 +180,12 @@ jobs:
           KUA_POSTGRES_IT: pg17=127.0.0.1:35417,pg16=127.0.0.1:35416
           KUA_POSTGRES_IT_PASSWORD: kua-it-root
         run: node --test lib/postgres/structure.integration.test.js lib/postgres/agentRead.integration.test.js lib/postgres/advisor.integration.test.js lib/postgres/changes.integration.test.js lib/mcp/kuaMcpEngines.integration.test.js
+
+      - name: Run the SQL Server integration tests
+        env:
+          KUA_MSSQL_IT: mssql2022=127.0.0.1:31433
+          KUA_MSSQL_IT_PASSWORD: Kua-it-Root1!
+        run: node --test lib/mssql/mssql.integration.test.js
 
       - name: Run the Redis and Valkey integration tests
         env:

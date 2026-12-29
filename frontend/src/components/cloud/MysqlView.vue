@@ -145,9 +145,9 @@
             <div class="my-card" data-test="mysql-card-uptime"><span>{{ t('mysql.health.uptime') }}</span><strong>{{ duration(health.status.uptimeSeconds) }}</strong></div>
             <div class="my-card" :class="{ warn: connectionsHigh }" data-test="mysql-card-connections"><span>{{ t('mysql.health.connections') }}</span><strong>{{ health.status.threadsConnected ?? '—' }}</strong><small v-if="health.status.maxConnections">{{ t('mysql.of', { total: health.status.maxConnections }) }}</small></div>
             <div class="my-card"><span>{{ t('mysql.health.running') }}</span><strong>{{ health.status.threadsRunning ?? '—' }}</strong></div>
-            <div v-if="isPostgres" class="my-card" :class="{ warn: health.status.deadlocks > 0 }" data-test="mysql-card-deadlocks"><span>{{ t('databases.postgres.deadlocks') }}</span><strong>{{ health.status.deadlocks ?? '—' }}</strong></div>
+            <div v-if="isPostgres || isMssql" class="my-card" :class="{ warn: health.status.deadlocks > 0 }" data-test="mysql-card-deadlocks"><span>{{ t('databases.postgres.deadlocks') }}</span><strong>{{ health.status.deadlocks ?? '—' }}</strong></div>
             <div v-else class="my-card" :class="{ warn: health.status.slowQueries > 0 }"><span>{{ t('mysql.health.slowQueries') }}</span><strong>{{ health.status.slowQueries ?? '—' }}</strong></div>
-            <div class="my-card"><span>{{ isPostgres ? t('databases.postgres.sharedBuffers') : t('mysql.health.bufferPool') }}</span><strong>{{ bytes(health.status.bufferPoolBytes) }}</strong></div>
+            <div class="my-card"><span>{{ isPostgres ? t('databases.postgres.sharedBuffers') : isMssql ? t('databases.mssql.memory') : t('mysql.health.bufferPool') }}</span><strong>{{ bytes(health.status.bufferPoolBytes) }}</strong></div>
             <div class="my-card" :class="{ warn: health.status.readOnly }"><span>{{ t('mysql.health.readOnly') }}</span><strong>{{ health.status.readOnly === null ? '—' : health.status.readOnly ? t('mysql.yes') : t('mysql.no') }}</strong></div>
           </div>
           <SectionState v-else :section="health.status" name="status" />
@@ -189,13 +189,13 @@
               </tr>
             </tbody>
           </table>
-          <p class="text-dim my-hint">{{ isPostgres ? t('databases.postgres.statementsHint') : t('mysql.health.digestHint') }}</p>
+          <p class="text-dim my-hint">{{ isPostgres ? t('databases.postgres.statementsHint') : isMssql ? t('databases.mssql.statementsHint') : t('mysql.health.digestHint') }}</p>
           </template>
         </template>
       </div>
 
       <div v-if="activeService === 'advisor'" class="tab-panel" data-test="mysql-advisor-panel">
-        <MysqlAdvisor :profile-id="profileId" :engine="isPostgres ? 'postgres' : isSqlite ? 'sqlite' : (overview?.server?.engine || 'mysql')" />
+        <MysqlAdvisor :profile-id="profileId" :engine="isPostgres ? 'postgres' : isMssql ? 'mssql' : isSqlite ? 'sqlite' : (overview?.server?.engine || 'mysql')" />
       </div>
 
       <div v-if="activeService === 'changes'" class="tab-panel" data-test="mysql-changes-panel">
@@ -265,7 +265,7 @@ let sequence = 0
 const headers = () => ({ headers: { 'X-Profile-Id': props.profileId } })
 const readAt = computed(() => (props.activeService === 'health' ? health.value?.readAt : overview.value?.readAt) || overview.value?.readAt || '')
 
-const ENGINE_LABELS = { mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite' }
+const ENGINE_LABELS = { mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', sqlite: 'SQLite', mssql: 'SQL Server' }
 // SQLite files (#549): one schema, the file's pages for health, agents at level 1 for now.
 const isSqlite = computed(() => overview.value?.server?.engine === 'sqlite' || databaseEngineOf(props.profileId) === 'sqlite')
 // Every level is offered on SQLite files since #549's level 3.
@@ -275,6 +275,8 @@ const freeShare = computed(() => {
   return status?.fileBytes ? Math.round(((status.freeBytes || 0) / status.fileBytes) * 100) : 0
 })
 const isPostgres = computed(() => overview.value?.server?.engine === 'postgres' || envStore.profiles.find(profile => profile.id === props.profileId)?.engine === 'postgres')
+// SQL Server (#627): deadlocks and memory in health, its statements from the plan cache.
+const isMssql = computed(() => overview.value?.server?.engine === 'mssql' || databaseEngineOf(props.profileId) === 'mssql')
 
 function sectionMessage(section, name) {
   if (section.reason === 'performance_schema_off') return t('mysql.performanceSchemaOff')

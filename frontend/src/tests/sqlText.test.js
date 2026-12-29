@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { completionContext, expandSnippet, formatSql, highlight, splitStatements, statementAt, SNIPPETS, writeKind } from '../utils/sqlText'
+import { completionContext, expandSnippet, formatSql, highlight, lex, splitStatements, statementAt, MSSQL_SNIPPETS, SNIPPETS, writeKind } from '../utils/sqlText'
 
 describe('SQL text (#560)', () => {
   it('splits statements at top-level semicolons only', () => {
@@ -55,5 +55,17 @@ describe('writeKind (#560)', () => {
     expect(writeKind('  insert into t values (1)')).toBe('insert')
     expect(writeKind('SELECT * FROM updates')).toBe(null)
     expect(writeKind('WITH x AS (SELECT 1) DELETE FROM t')).toBe(null)
+  })
+
+  it('T-SQL (#627): [names], double-quoted names, nested comments, no backslash escapes, @variables and #temp as words', () => {
+    const kinds = text => lex(text, 'mssql').filter(token => token.type !== 'space').map(token => [token.type, token.text])
+    expect(kinds("SELECT [a;b], \"c\" FROM #t WHERE x = @v AND y = 'it''s\\'")).toEqual([
+      ['word', 'SELECT'], ['ident', '[a;b]'], ['punct', ','], ['ident', '"c"'], ['word', 'FROM'], ['word', '#t'], ['word', 'WHERE'], ['word', 'x'], ['punct', '='], ['word', '@v'],
+      ['word', 'AND'], ['word', 'y'], ['punct', '='], ['string', "'it''s\\'"],
+    ])
+    expect(splitStatements('SELECT [x;y] FROM t /* a /* ; */ b */; SELECT 2', 'mssql').map(item => item.text)).toEqual(['SELECT [x;y] FROM t /* a /* ; */ b */', 'SELECT 2'])
+    expect(completionContext('SELECT o. FROM [sales].[orders] o', 9, 'mssql')).toMatchObject({ qualifier: 'o', tables: { o: 'orders', orders: 'orders' } })
+    expect(highlight('SELECT TOP 5 * FROM t', 'mssql')).toContain('<span class="sx-kw">TOP</span>')
+    expect(MSSQL_SNIPPETS.find(item => item.label === 'sel').body).toMatch(/^SELECT TOP 100/)
   })
 })

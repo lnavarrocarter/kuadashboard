@@ -152,6 +152,32 @@ describe('DatabaseConnectModal (#544)', () => {
     expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys).toMatchObject({ DB_ENGINE: 'postgres', MYSQL_HOST: 'db.example.lan', MYSQL_DATABASE: 'shop' })
   })
 
+  it('SQL Server (#627): an ADO.NET string fills the fields, the sign-in and instance go to their keys, no DDL', async () => {
+    const calls = respond(call => (call.url === '/api/cloud/mysql/test' ? [200, { ok: true, version: '16.0.4335.5', engine: 'mssql', flavor: 'azure-sql', latencyMs: 9, grants: ['database shop', 'VIEW DATABASE STATE (database)'], writer: null }] : [200, {}]))
+    const wrapper = mountModal()
+    await flushPromises()
+    await wrapper.get('[data-test="db-name"]').setValue('Shop SQL')
+    await wrapper.get('[data-test="db-use-string"]').setValue(true)
+    await wrapper.get('[data-test="db-string"]').setValue('Server=tcp:kua.database.windows.net,1433;Initial Catalog=shop;User ID=kua_ro;Password={p;w};Encrypt=True;TrustServerCertificate=False')
+    expect(wrapper.vm.form).toMatchObject({ engine: 'mssql', host: 'kua.database.windows.net', port: '1433', user: 'kua_ro', password: 'p;w', database: 'shop', tls: 'verify' })
+    await wrapper.get('[data-test="db-use-string"]').setValue(false)
+    expect(wrapper.find('[data-test="db-socket"]').exists()).toBe(false)
+
+    await wrapper.get('[data-test="db-mssql-auth-entra-service-principal"]').trigger('click')
+    await wrapper.get('[data-test="db-mssql-tenant"]').setValue('contoso.onmicrosoft.com')
+    await wrapper.get('[data-test="db-mssql-instance"]').setValue('INST1')
+    await wrapper.get('[data-test="db-tab-agents"]').trigger('click')
+    expect(wrapper.find('[data-test="db-allow-ddl"]').exists()).toBe(false)
+
+    await wrapper.get('[data-test="db-connect-button"]').trigger('click')
+    await flushPromises()
+    expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys).toMatchObject({
+      DB_ENGINE: 'mssql', MYSQL_HOST: 'kua.database.windows.net', MYSQL_PORT: '1433', MYSQL_DATABASE: 'shop', MYSQL_TLS: 'verify',
+      DB_MSSQL_AUTH: 'entra-service-principal', DB_MSSQL_TENANT: 'contoso.onmicrosoft.com', DB_MSSQL_INSTANCE: 'INST1',
+    })
+    expect(calls.find(call => call.url === '/api/cloud/mysql/test').body.keys.DB_MSSQL_DOMAIN).toBeUndefined()
+  })
+
   it('Redis (#547): no user needed, a database number, levels up to 3, masked names and a write user, no schemas or DDL', async () => {
     const calls = respond(call => (call.url === '/api/cloud/mysql/test' ? [200, { ok: true, version: '8.0.1', engine: 'valkey', latencyMs: 2, grants: ['user default', 'db 3'], writer: null }] : [200, {}]))
     const wrapper = mountModal()

@@ -94,6 +94,31 @@ PostgreSQL connections (PostgreSQL 13+, Amazon RDS and Aurora PostgreSQL, Cloud 
 
 Official references: [predefined roles](https://www.postgresql.org/docs/current/predefined-roles.html), [SSL support](https://www.postgresql.org/docs/current/libpq-ssl.html) and [pg_stat_statements](https://www.postgresql.org/docs/current/pgstatstatements.html).
 
+## SQL Server
+
+SQL Server connections (SQL Server 2016 and later, Azure SQL Database and Managed Instance, Amazon RDS for SQL Server, Cloud SQL for SQL Server) use the same **Databases** tab: choose **SQL Server** as the server type. KUA reads the structure, the health and the plan cache (statements grouped by query hash, their literals replaced by `?`), never the text of a running statement.
+
+1. Create a login and a user that read the catalogs and the dynamic management views:
+
+   ```sql
+   -- In master (on Azure SQL Database, create a contained user in the database instead).
+   CREATE LOGIN kua_ro WITH PASSWORD = '…';
+   GRANT VIEW SERVER STATE TO kua_ro;          -- health, workload, advisor (SQL Server 2022: VIEW SERVER PERFORMANCE STATE is enough)
+
+   -- In the database.
+   CREATE USER kua_ro FOR LOGIN kua_ro;
+   GRANT VIEW DEFINITION, VIEW DATABASE STATE TO kua_ro;
+   GRANT SHOWPLAN TO kua_ro;                   -- EXPLAIN in the editor and explain_query
+   GRANT SELECT ON SCHEMA::dbo TO kua_ro;      -- level 2 and the data viewer, only the schemas you choose
+   ```
+
+2. Fill in the host, the port (1433 by default) or a **named instance**, the user, the password and the **database** (the login's default database when left blank). A connection string fills the fields: `Server=tcp:shop.database.windows.net,1433;Database=shop;User ID=kua_ro;Encrypt=True`, `jdbc:sqlserver://db.example.lan\SQLEXPRESS;databaseName=shop` or `sqlserver://kua_ro@db.example.lan:1433/shop`. Windows integrated security (`Integrated Security=SSPI`) is not accepted: KUA signs in as the user you type.
+3. **Sign-in:** a SQL login; **Windows (NTLM)** with the user's domain; **Entra ID password** for an Azure SQL user without MFA; or **Entra ID app**, with the app's client id as the user, its secret as the password and the tenant.
+4. TLS is on and the certificate checked by default. `TrustServerCertificate=True` is read as **Verify CA only**: paste the server's CA. A named instance behind an SSH tunnel or a proxy needs its port, because the SQL Browser (UDP 1434) cannot be reached through it.
+5. For your edits and approved changes, a write user needs `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the tables. To undo the deletion of a row with an identity column, KUA writes its old id back with `SET IDENTITY_INSERT`, which needs `ALTER` on that table.
+
+Official references: [permissions of the dynamic management views](https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/system-dynamic-management-views), [connection encryption](https://learn.microsoft.com/sql/database-engine/configure-windows/configure-sql-server-encryption) and [Microsoft Entra authentication for Azure SQL](https://learn.microsoft.com/azure/azure-sql/database/authentication-aad-overview).
+
 ## Workspace
 
 **Databases → Workspace** is the first section of the tab: every database connection in one tree on the left, and what you open in tabs on the right.

@@ -1,7 +1,7 @@
 // SQL text for the person's SQL editor (#560): statements, highlighting, formatting and what to
 // complete. A light lexer that knows strings, quoted names, $tag$ quoting and comments of MySQL
-// and PostgreSQL; the server-side checkers (lib/mysql/readQuery.js, lib/postgres/readQuery.js)
-// decide what runs.
+// and PostgreSQL, and T-SQL's [bracketed] names and @variables (#627); the server-side checkers
+// (lib/mysql/readQuery.js, lib/postgres/readQuery.js, lib/mssql/readQuery.js) decide what runs.
 
 export const KEYWORDS = [
   'SELECT', 'FROM', 'WHERE', 'AND', 'OR', 'NOT', 'IN', 'IS', 'NULL', 'LIKE', 'ILIKE', 'BETWEEN', 'EXISTS',
@@ -11,11 +11,27 @@ export const KEYWORDS = [
   'COALESCE', 'NULLIF', 'NOW', 'INTERVAL', 'TRUE', 'FALSE', 'SHOW', 'DESCRIBE', 'EXPLAIN', 'ANALYZE',
   'TABLE', 'VALUES', 'OVER', 'PARTITION', 'WINDOW', 'FILTER', 'LATERAL', 'NULLS', 'FIRST', 'LAST',
   'INSERT', 'INTO', 'UPDATE', 'SET', 'DELETE',
+  // T-SQL (#627).
+  'TOP', 'FETCH', 'NEXT', 'ROWS', 'ONLY', 'EXEC', 'APPLY', 'PIVOT', 'UNPIVOT', 'NOLOCK',
 ]
 const KEYWORD_SET = new Set(KEYWORDS)
 
 // Clauses that start a new line when formatting.
 const CLAUSES = ['SELECT', 'FROM', 'WHERE', 'GROUP BY', 'HAVING', 'ORDER BY', 'LIMIT', 'OFFSET', 'UNION ALL', 'UNION', 'LEFT JOIN', 'RIGHT JOIN', 'INNER JOIN', 'FULL JOIN', 'CROSS JOIN', 'JOIN', 'WITH', 'WINDOW']
+
+// SQL Server (#627) has no LIMIT: its snippets read with TOP.
+export const MSSQL_SNIPPETS = [
+  { label: 'sel', detail: 'SELECT TOP 100 … FROM …', body: 'SELECT TOP 100 *\nFROM ${table}' },
+  { label: 'selw', detail: 'SELECT … WHERE …', body: 'SELECT TOP 100 *\nFROM ${table}\nWHERE ${column} = ' },
+  { label: 'cnt', detail: 'SELECT COUNT(*)', body: 'SELECT COUNT(*)\nFROM ${table}' },
+  { label: 'grp', detail: 'GROUP BY with count', body: 'SELECT TOP 50 ${column}, COUNT(*) AS n\nFROM ${table}\nGROUP BY ${column}\nORDER BY n DESC' },
+  { label: 'pag', detail: 'ORDER BY … OFFSET … FETCH', body: 'SELECT *\nFROM ${table}\nORDER BY ${column}\nOFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY' },
+  { label: 'exp', detail: 'EXPLAIN a SELECT (estimated plan)', body: 'EXPLAIN SELECT *\nFROM ${table}\nWHERE ${column} = ' },
+  { label: 'help', detail: "EXEC sp_help 'table'", body: "EXEC sp_help '${table}'" },
+  { label: 'ins', detail: 'INSERT INTO … VALUES (reviewed)', body: 'INSERT INTO ${table} (${column})\nVALUES ()' },
+  { label: 'upd', detail: 'UPDATE … SET … WHERE (reviewed)', body: 'UPDATE ${table}\nSET ${column} = \nWHERE id = ' },
+  { label: 'del', detail: 'DELETE FROM … WHERE (reviewed)', body: 'DELETE FROM ${table}\nWHERE id = ' },
+]
 
 export const SNIPPETS = [
   { label: 'sel', detail: 'SELECT … FROM … LIMIT 100', body: 'SELECT *\nFROM ${table}\nLIMIT 100' },
@@ -48,8 +64,14 @@ export function writeKind(sql) {
   return word ? word[1].toLowerCase() : null
 }
 
-/** Lexes SQL into tokens: word, string, ident (quoted), number, comment, punct, space. */
+/**
+ * Lexes SQL into tokens: word, string, ident (quoted), number, comment, punct, space. engine is
+ * 'mysql' (backquotes, # comments, backslash escapes), 'postgres' (double-quoted names, nested
+ * comments, $tag$ strings) or 'mssql' (T-SQL: [names] and double-quoted names, nested comments,
+ * no backslash escapes, @variables and #temp tables as words).
+ */
 export function lex(text, engine = 'mysql') {
+  const ansi = engine === 'postgres' || engine === 'mssql'
   const tokens = []
   let i = 0
   const push = (type, start) => tokens.push({ type, start, end: i, text: text.slice(start, i) })
@@ -57,12 +79,12 @@ export function lex(text, engine = 'mysql') {
     const start = i
     const ch = text[i]
     if (/\s/.test(ch)) { while (i < text.length && /\s/.test(text[i])) i++; push('space', start); continue }
-    if ((ch === '-' && text[i + 1] === '-') || (ch === '#' && engine !== 'postgres')) { while (i < text.length && text[i] !== '\n') i++; push('comment', start); continue }
+    if ((ch === '-' && text[i + 1] === '-') || (ch === '#' && engine === 'mysql')) { while (i < text.length && text[i] !== '\n') i++; push('comment', start); continue }
     if (ch === '/' && text[i + 1] === '*') {
       let depth = 0
       while (i < text.length) {
         if (text[i] === '/' && text[i + 1] === '*') { depth++; i += 2; continue }
-        if (text[i] === '*' && text[i + 1] === '/') { i += 2; if (--depth === 0 || engine !== 'postgres') break; continue }
+        if (text[i] === '*' && text[i + 1] === '/') { i += 2; if (--depth === 0 || !ansi) break; continue }
         i++
       }
       push('comment', start); continue
@@ -75,17 +97,23 @@ export function lex(text, engine = 'mysql') {
         push('string', start); continue
       }
     }
-    if (ch === "'" || ch === '"' || ch === '`') {
-      const backslash = ch !== '`' && (engine !== 'postgres' || /[Ee]$/.test(text.slice(Math.max(0, start - 1), start)))
+    if (ch === '[' && engine === 'mssql') {
+      i++
+      while (i < text.length) { if (text[i] === ']') { if (text[i + 1] === ']') { i += 2; continue } i++; break } i++ }
+      push('ident', start); continue
+    }
+    if (ch === "'" || ch === '"' || (ch === '`' && engine !== 'mssql')) {
+      const backslash = ch !== '`' && engine !== 'mssql' && (engine !== 'postgres' || /[Ee]$/.test(text.slice(Math.max(0, start - 1), start)))
       i++
       while (i < text.length) {
         if (backslash && text[i] === '\\') { i += 2; continue }
         if (text[i] === ch) { if (text[i + 1] === ch) { i += 2; continue } i++; break }
         i++
       }
-      push(ch === "'" || (ch === '"' && engine !== 'postgres') ? 'string' : 'ident', start); continue
+      push(ch === "'" || (ch === '"' && !ansi) ? 'string' : 'ident', start); continue
     }
     if (/[0-9]/.test(ch)) { while (i < text.length && /[0-9.eE]/.test(text[i])) i++; push('number', start); continue }
+    if (engine === 'mssql' && (ch === '@' || ch === '#') && /[A-Za-z_@#]/.test(text[i + 1] || '')) { i++; while (i < text.length && /[A-Za-z0-9_@#$]/.test(text[i])) i++; push('word', start); continue }
     if (/[A-Za-z_\u0080-￿]/.test(ch)) { while (i < text.length && /[A-Za-z0-9_$\u0080-￿]/.test(text[i])) i++; push('word', start); continue }
     i++
     push('punct', start)
@@ -176,8 +204,8 @@ export function completionContext(text, position, engine) {
   let qualifier = null
   if (text[start - 1] === '.') {
     let q = start - 1
-    while (q > 0 && /[A-Za-z0-9_$"`\u0080-￿]/.test(text[q - 1])) q--
-    qualifier = text.slice(q, start - 1).replace(/["`]/g, '')
+    while (q > 0 && /[A-Za-z0-9_$"`[\]\u0080-￿]/.test(text[q - 1])) q--
+    qualifier = text.slice(q, start - 1).replace(/["`[\]]/g, '')
   }
   const statement = statementAt(text, position, engine)
   const tables = {}
@@ -186,13 +214,13 @@ export function completionContext(text, position, engine) {
     const word = words[index].text.toUpperCase()
     if (word !== 'FROM' && word !== 'JOIN') continue
     let at = index + 1
-    let name = words[at]?.text?.replace(/["`]/g, '')
-    if (words[at + 1]?.text === '.') { at += 2; name = words[at]?.text?.replace(/["`]/g, '') }
+    let name = words[at]?.text?.replace(/["`[\]]/g, '')
+    if (words[at + 1]?.text === '.') { at += 2; name = words[at]?.text?.replace(/["`[\]]/g, '') }
     if (!name) continue
     tables[name] = name
     let alias = words[at + 1]
     if (alias && alias.text.toUpperCase() === 'AS') alias = words[at + 2]
-    if (alias && (alias.type === 'ident' || !KEYWORD_SET.has(alias.text.toUpperCase()))) tables[alias.text.replace(/["`]/g, '')] = name
+    if (alias && (alias.type === 'ident' || !KEYWORD_SET.has(alias.text.toUpperCase()))) tables[alias.text.replace(/["`[\]]/g, '')] = name
   }
   return { prefix, start, qualifier, tables }
 }

@@ -94,6 +94,21 @@ Para una conexión PostgreSQL, **Databases → Advisor** corre sus propias revis
 
 **Registrar carga** funciona igual que en MySQL. Muestrea los contadores de la base (transacciones, bloques, archivos temporales, deadlocks), sus sesiones activas y, si `pg_stat_statements` está instalada, las sentencias que esa extensión normaliza (constantes reemplazadas por `$1`, `$2`…). Se dejan fuera las sentencias de utilidad, que podrían llevar valores. Las sugerencias como `DROP INDEX CONCURRENTLY`, `VACUUM (ANALYZE)` o `ALTER SYSTEM SET` son para que tú las revises; KUA no las ejecuta.
 
+## Advisor SQL Server
+
+En una conexión SQL Server, **Databases → Advisor** lee los catálogos y las vistas de administración dinámica de la base. El usuario de lectura necesita `VIEW SERVER STATE` (o `VIEW DATABASE STATE` en Azure SQL Database) y `VIEW DEFINITION`; una revisión que no puede leer aparece con el motivo. El uso de índices y los índices faltantes que pide el optimizador se cuentan desde que arrancó el servidor, así que los índices sin uso esperan una semana encendido.
+
+| Categoría | Revisiones |
+| --- | --- |
+| Índices | Índices faltantes que pidió el optimizador, con el `CREATE INDEX` para comparar con los existentes; índices nonclustered redundantes (nunca claves, filtrados ni con `INCLUDE`); índices no leídos en una semana encendido; índices deshabilitados; índices fragmentados de 1000 páginas o más |
+| Tablas | Tablas sin clave primaria, estadísticas con un quinto de sus filas cambiadas, columnas identity cerca del máximo de su tipo |
+| Configuración | `AUTO_SHRINK` o `AUTO_CLOSE` activados, `PAGE_VERIFY` distinto de `CHECKSUM`, estadísticas automáticas desactivadas, Query Store sin registrar, conexiones cerca del límite |
+| Seguridad | El login `sa` habilitado (no en Azure SQL Database) |
+| Disponibilidad | El log de transacciones al 80 % o más, con lo que impide reutilizarlo (`LOG_BACKUP` y otros) |
+| Consultas | Sentencias que toman un quinto del tiempo, sentencias que se desbordan a tempdb, deadlocks, muchos full scans frente a búsquedas por índice |
+
+**Registrar carga** toma los contadores de `sys.dm_os_performance_counters` (batch requests, compilaciones, full scans, búsquedas por índice, lecturas de páginas, esperas de bloqueo, deadlocks, transacciones), las sesiones y la caché de planes agrupada por query hash, con los literales cambiados por `?`. Las sentencias sobre `sys` e `INFORMATION_SCHEMA` quedan fuera. Sugerencias como `CREATE INDEX`, `ALTER INDEX … REBUILD` o `ALTER DATABASE … SET` son para que las revises; KUA no las ejecuta.
+
 ### Carga de Redis, Valkey y MongoDB
 
 **Registrar carga** también está disponible en las conexiones Redis, Valkey y MongoDB. Cada 5 minutos KUA guarda sus contadores y nada más: ningún nombre de clave, valor, documento ni filtro.

@@ -25,7 +25,7 @@
     <p v-if="loading && !report" class="text-dim">{{ t('mysql.advisor.loading') }}</p>
 
     <section v-if="workload?.enough" class="my-load" data-test="mysql-advisor-load">
-      <div class="my-stat"><span class="text-dim">{{ t(isPostgres ? 'databases.postgres.tps' : isRedis ? 'databases.redis.load.cps' : isMongo ? 'databases.mongo.load.ops' : 'mysql.advisor.qps') }}</span><strong>{{ workload.rates.qps }}</strong></div>
+      <div class="my-stat"><span class="text-dim">{{ t(isPostgres ? 'databases.postgres.tps' : isMssql ? 'databases.mssql.bps' : isRedis ? 'databases.redis.load.cps' : isMongo ? 'databases.mongo.load.ops' : 'mysql.advisor.qps') }}</span><strong>{{ workload.rates.qps }}</strong></div>
       <div class="my-stat"><span class="text-dim">{{ t('mysql.advisor.peakConnections') }}</span><strong>{{ workload.peak.threadsConnected }}</strong></div>
       <div class="my-stat"><span class="text-dim">{{ t(isPostgres ? 'databases.postgres.peakActive' : isRedis ? 'databases.redis.load.peakBlocked' : isMongo ? 'databases.mongo.load.peakActive' : 'mysql.advisor.peakRunning') }}</span><strong>{{ workload.peak.threadsRunning }}</strong></div>
       <div v-if="isRedis && hitRate !== null" class="my-stat" :class="{ 'my-warn': hitRate < 0.8 }" data-test="mysql-advisor-hit-rate"><span class="text-dim">{{ t('databases.redis.load.hitRate') }}</span><strong>{{ percent(hitRate) }}</strong></div>
@@ -88,18 +88,18 @@
       <table class="cloud-table" data-test="mysql-advisor-digests">
         <thead><tr>
           <th>{{ t('mysql.advisor.field.text') }}</th><th>{{ t('mysql.advisor.field.calls') }}</th><th>{{ t('mysql.advisor.field.avgMs') }}</th>
-          <th>{{ t('mysql.advisor.field.share') }}</th><th>{{ t(isPostgres ? 'databases.postgres.blocksPerRow' : 'mysql.advisor.field.examinedPerSent') }}</th><th v-if="!isPostgres">{{ t('mysql.advisor.field.noIndexCalls') }}</th>
+          <th>{{ t('mysql.advisor.field.share') }}</th><th>{{ t(isPostgres ? 'databases.postgres.blocksPerRow' : isMssql ? 'databases.mssql.readsPerRow' : 'mysql.advisor.field.examinedPerSent') }}</th><th v-if="!isPostgres && !isMssql">{{ t('mysql.advisor.field.noIndexCalls') }}</th>
         </tr></thead>
         <tbody>
           <tr v-for="digest in workload.digests.slice(0, 15)" :key="`${digest.schema}:${digest.digest}`">
             <td class="mono-xs my-text" :title="digest.text">{{ digest.schema ? `${digest.schema} · ` : '' }}{{ digest.text }}</td>
             <td>{{ digest.calls }}</td><td>{{ digest.avgMs }}</td><td>{{ percent(digest.share) }}</td>
-            <td :class="{ 'my-warn': !isPostgres && digest.examinedPerSent >= 100 }">{{ digest.examinedPerSent }}</td>
-            <td v-if="!isPostgres" :class="{ 'my-warn': digest.noIndexCalls > 0 }">{{ digest.noIndexCalls }}</td>
+            <td :class="{ 'my-warn': !isPostgres && !isMssql && digest.examinedPerSent >= 100 }">{{ digest.examinedPerSent }}</td>
+            <td v-if="!isPostgres && !isMssql" :class="{ 'my-warn': digest.noIndexCalls > 0 }">{{ digest.noIndexCalls }}</td>
           </tr>
         </tbody>
       </table>
-      <p class="text-dim my-hint">{{ t(isPostgres ? 'databases.postgres.digestHint' : 'mysql.advisor.digestHint') }}</p>
+      <p class="text-dim my-hint">{{ t(isPostgres ? 'databases.postgres.digestHint' : isMssql ? 'databases.mssql.digestHint' : 'mysql.advisor.digestHint') }}</p>
     </section>
   </div>
 </template>
@@ -131,6 +131,8 @@ const error = ref('')
 const recording = computed(() => Boolean(report.value?.recording))
 // PostgreSQL (#546) counts transactions and blocks, not queries and examined rows.
 const isPostgres = computed(() => props.engine === 'postgres' || report.value?.server?.engine === 'postgres')
+// SQL Server (#627): batch requests, and logical reads per row for its statements.
+const isMssql = computed(() => props.engine === 'mssql' || report.value?.server?.engine === 'mssql')
 const isRedis = computed(() => props.engine === 'redis' || props.engine === 'valkey')
 // SQLite (#549) keeps no statement statistics to record either.
 const isMongo = computed(() => props.engine === 'mongo')

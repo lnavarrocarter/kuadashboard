@@ -1,6 +1,6 @@
 ---
 title: Databases
-description: MySQL, MariaDB, PostgreSQL, Redis, Valkey, MongoDB, SQLite, DynamoDB and Firestore in one KUA tab, with a workspace, a data viewer, a SQL editor, an advisor, reviewed changes and AI agent access you control per connection.
+description: MySQL, MariaDB, PostgreSQL, SQL Server, Redis, Valkey, MongoDB, SQLite, DynamoDB and Firestore in one KUA tab, with a workspace, a data viewer, a SQL editor, an advisor, reviewed changes and AI agent access you control per connection.
 ---
 
 # Databases
@@ -11,6 +11,7 @@ The **Databases** tab connects KUA to your database servers and files. You see t
 |---|---|---|
 | MySQL 8, MariaDB 10.6+ | Schemas, tables, columns, indexes, foreign keys, health, workload | Level 3, DDL included |
 | PostgreSQL | Schemas, tables, materialized views, indexes, dead rows, health, `pg_stat_statements` | Level 3 |
+| SQL Server 2016+, Azure SQL, RDS and Cloud SQL for SQL Server | Schemas, tables, views, indexes, foreign keys, health, the plan cache | Level 3 |
 | Redis, Valkey (one server, Sentinel or Cluster) | Memory, clients, keyspace, slow log, key names by `SCAN` | Level 3 |
 | MongoDB, Atlas, DocumentDB | Databases, collections, indexes and their use, sampled field types, operations | Level 3 |
 | SQLite (a file on this computer) | Tables, keys, indexes, pages, WAL | Level 3 |
@@ -23,12 +24,13 @@ Databases is a first-party plugin, off by default. Open **Plugins/Connections** 
 
 ## Connect
 
-**Connect to a server** opens the connect dialog. Fill in the fields or paste a connection string (`mysql://`, `mariadb://`, `postgres://`, `redis://`, `rediss://`, `mongodb://`, `mongodb+srv://`), give the connection a name, a group and an environment, and click **Test**. **Connect** saves only when the test passes. Passwords go to KUA's encrypted credential store.
+**Connect to a server** opens the connect dialog. Fill in the fields or paste a connection string (`mysql://`, `mariadb://`, `postgres://`, `redis://`, `rediss://`, `mongodb://`, `mongodb+srv://`, `sqlserver://`, or SQL Server's ADO.NET `Server=…;Database=…` and JDBC `jdbc:sqlserver://…` strings), give the connection a name, a group and an environment, and click **Test**. **Connect** saves only when the test passes. Passwords go to KUA's encrypted credential store.
 
 - **Read user and write user.** KUA reads with a user that only needs to see structure and health; the grants for each engine are in the [credentials guide](../guide/credentials.md#mysql). Your edits and the changes you approve run as a second, write user that you add to the connection.
 - **TLS.** Certificates are verified by default (`verify`); **Verify CA only** accepts a certificate that does not carry the host name, such as MySQL's auto-generated one.
 - **Reaching a private server.** The **SSH tunnel** (password or key, host key pinned on the first test), **SOCKS proxy** and **HTTP proxy** tabs, an **SSM tunnel** through an instance with the AWS Systems Manager agent, or the **Cloud SQL Auth Proxy**. Each runs on `127.0.0.1` only while the connection is in use and closes after a minute idle.
 - **Import from AWS or GCP.** The dialog lists RDS instances, Aurora and DocumentDB clusters, ElastiCache and MemoryDB caches, Cloud SQL instances and Memorystore for Redis of a profile you already have, with free list calls, and fills the connection. MySQL, MariaDB and PostgreSQL can sign in with AWS or GCP IAM, and Redis on ElastiCache or MemoryDB with AWS IAM, instead of a stored password.
+- **SQL Server** signs in with a SQL login, a Windows domain user (NTLM) or Microsoft Entra ID (a user's password, or an app's client id and secret) for Azure SQL. A named instance is found through the SQL Browser, or by its port through a tunnel. The grants are in the [credentials guide](../guide/credentials.md#sql-server).
 - **SQLite** takes a file chosen with the desktop file picker. KUA opens it read-only in a separate process; changes to the file are off until you allow them, and KUA copies the file before each change.
 - **DynamoDB and Firestore** use an AWS or GCP profile KUA already has, with no new credentials. DynamoDB Local and the Firestore emulator on this computer are accepted for local work.
 
@@ -45,6 +47,7 @@ These are for you, in the desktop app; agents never use them, and the audit log 
 - **Data** shows the rows of a table in pages of 50 to 500, with sorting, per-column filters, a cell detail with JSON laid out, and CSV or JSON export. With a write user, tables with a primary or unique key can be edited in place: cells, new rows, deleted rows and NULLs stay pending until **Review and apply** (Ctrl+S) shows the exact statements. Each change checks that the row still holds what you saw, production connections ask for the table name, and **Undo** puts the rows back.
 - **SQL** runs your own statements with completion from the catalog, snippets and formatting. Reads run in a read-only transaction, up to 500 rows. One `INSERT`, `UPDATE` or `DELETE` on one keyed table opens a review instead: KUA runs it as the write user, rolls it back and shows the rows before and after, and applies it only if it touches the same rows.
 - **MongoDB queries** open from **New query** on a MongoDB, Atlas or DocumentDB connection, a database or a collection. Write mongosh statements: `db.orders.find({ status: 'open' }).sort({ at: -1 }).limit(20)`, `aggregate([...])` (including `$lookup` across collections), `countDocuments`, `distinct`, `estimatedDocumentCount`, `show collections` and `use <database>`, with `ObjectId()`, `ISODate()`, `NumberDecimal()` and regular expressions. KUA parses the text and never evaluates it: writes, `$out`, `$merge` and JavaScript (`$where`, `$function`) are refused before anything reaches the server. Results show as a table, one column per top-level field, or as JSON; **Explain** shows the plan the server would choose.
+- **T-SQL** on SQL Server reads with `SELECT` and `WITH … SELECT` (with `TOP` or `OFFSET … FETCH`), `EXPLAIN SELECT …` for the estimated plan, and catalog procedures such as `EXEC sp_help 'dbo.orders'`, in a transaction KUA always rolls back. `SELECT INTO`, other procedures, `OPENROWSET`, lock hints, variables and temporary tables are refused. Completion quotes names with `[brackets]`.
 
 Quitting KUA with unsaved data-viewer changes asks first.
 

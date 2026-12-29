@@ -51,9 +51,14 @@ const { runConsoleQuery } = require('../lib/databases/console');
 const { parseWriteStatement, runSqlWrite } = require('../lib/databases/sqlWrites');
 const { evaluatePostgresAdvisor, readPostgresAdvisorFacts } = require('../lib/postgres/advisor');
 const { POSTGRES_COUNTERS } = require('../lib/postgres/workload');
+const { evaluateMssqlAdvisor, readMssqlAdvisorFacts } = require('../lib/mssql/advisor');
+const { MSSQL_COUNTERS } = require('../lib/mssql/workload');
 const { REDIS_COUNTERS } = require('../lib/redis/workload');
 const { MONGO_COUNTERS } = require('../lib/mongo/workload');
 const { runAgentRead } = require('../lib/postgres/agentRead');
+const { createMssqlClient } = require('../lib/mssql/client');
+const mssqlReads = require('../lib/mssql/structure');
+const { runAgentRead: runMssqlAgentRead } = require('../lib/mssql/agentRead');
 const { memoryUndoStore } = require('../lib/mysql/undoStore');
 const { createRedisClient } = require('../lib/redis/client');
 const redisReads = require('../lib/redis/reads');
@@ -86,17 +91,18 @@ const { awsCaFor } = require('../lib/databases/awsCa');
 // Redis and Valkey (#547) share one client; MongoDB, Atlas and DocumentDB (#548) another; SQLite
 // files on this computer (#549) a third; DynamoDB tables of an AWS profile (#550) a fourth.
 // Firestore databases of a GCP profile (#550) a fifth.
-const ENGINES = new Set(['postgres', 'redis', 'mongo', 'sqlite', 'dynamodb', 'firestore']);
+// SQL Server, Azure SQL and RDS for SQL Server (#627) a sixth, with every SQL feature PostgreSQL has.
+const ENGINES = new Set(['postgres', 'redis', 'mongo', 'sqlite', 'dynamodb', 'firestore', 'mssql']);
 const engineOf = keys => (ENGINES.has(String(keys.DB_ENGINE || '').toLowerCase()) ? String(keys.DB_ENGINE).toLowerCase() : 'mysql');
-const CLIENTS = { postgres: createPostgresClient, redis: createRedisClient, mongo: createMongoClient, sqlite: createSqliteClient, dynamodb: createDynamoClient, firestore: createFirestoreClient };
+const CLIENTS = { mssql: createMssqlClient, postgres: createPostgresClient, redis: createRedisClient, mongo: createMongoClient, sqlite: createSqliteClient, dynamodb: createDynamoClient, firestore: createFirestoreClient };
 const createDatabaseClient = (profile, options) => (CLIENTS[profile.engine] || createMysqlClient)(profile, options);
 /** What Redis, MongoDB, DynamoDB and Firestore connections do not do in KUA: SQL and rows. */
 const NOT_SQL = { redis: 'Redis', mongo: 'MongoDB', dynamodb: 'DynamoDB', firestore: 'Firestore' };
 const isSqlEngine = profile => !NOT_SQL[profile.engine];
 // Engines whose workload KUA records (#541, #546; Redis/Valkey and MongoDB #603): not SQLite files
 // (no statement statistics) nor DynamoDB (its metrics are CloudWatch's, billed).
-const WORKLOAD_ENGINES = new Set(['mysql', 'postgres', 'redis', 'mongo']);
-const WORKLOAD_COUNTERS = { postgres: POSTGRES_COUNTERS, redis: REDIS_COUNTERS, mongo: MONGO_COUNTERS };
+const WORKLOAD_ENGINES = new Set(['mysql', 'postgres', 'redis', 'mongo', 'mssql']);
+const WORKLOAD_COUNTERS = { postgres: POSTGRES_COUNTERS, mssql: MSSQL_COUNTERS, redis: REDIS_COUNTERS, mongo: MONGO_COUNTERS };
 function requireWorkloadEngine(profile) {
   if (!WORKLOAD_ENGINES.has(profile.engine || 'mysql')) throw Object.assign(new Error('Recording the workload is not available for this engine'), { kind: 'unsupported_engine' });
 }
@@ -319,6 +325,20 @@ function iamFromKeys(keys, engine, tls) {
   return { provider: 'aws', profile: awsProfile, region, cacheName, cacheKind };
 }
 
+/** SQL Server's own settings (#627): a named instance and how the user signs in. */
+function mssqlFromKeys(keys) {
+  const auth = String(keys.DB_MSSQL_AUTH || 'sql').toLowerCase();
+  if (!['sql', 'ntlm', 'entra-password', 'entra-service-principal'].includes(auth)) throw Object.assign(new Error('DB_MSSQL_AUTH must be sql, ntlm, entra-password or entra-service-principal'), { kind: 'invalid_profile' });
+  const instance = String(keys.DB_MSSQL_INSTANCE || '').trim();
+  if (instance && !/^[\w$-]{1,16}$/.test(instance)) throw Object.assign(new Error('DB_MSSQL_INSTANCE is an instance name of up to 16 letters, digits, _, $ or -'), { kind: 'invalid_profile' });
+  const tenant = String(keys.DB_MSSQL_TENANT || '').trim();
+  if (tenant && !/^[\w.-]{1,100}$/.test(tenant)) throw Object.assign(new Error('DB_MSSQL_TENANT is an Entra tenant id or domain'), { kind: 'invalid_profile' });
+  const domain = String(keys.DB_MSSQL_DOMAIN || '').trim();
+  if (auth === 'ntlm' && !/^[\w.-]{1,100}$/.test(domain)) throw Object.assign(new Error('Windows sign-in (NTLM) needs DB_MSSQL_DOMAIN'), { kind: 'invalid_profile' });
+  if (keys.MYSQL_SOCKET) throw Object.assign(new Error('SQL Server connects over TCP: leave the socket empty'), { kind: 'invalid_profile' });
+  return { auth, ...(instance ? { instance } : {}), ...(tenant ? { tenant } : {}), ...(domain ? { domain } : {}) };
+}
+
 /** A connection from its keys, stored or typed in the connect dialog and not yet saved (#544). */
 function profileFromKeys(keys) {
   const engine = engineOf(keys);
@@ -337,6 +357,7 @@ function profileFromKeys(keys) {
   if (engine === 'redis' && (!Number.isInteger(db) || db < 0)) throw Object.assign(new Error('MYSQL_DATABASE is a database number for Redis'), { kind: 'invalid_profile' });
   const redisTopology = engine === 'redis' ? redisTopologyFromKeys(keys) : null;
   const mongo = engine === 'mongo' ? mongoFromKeys(keys) : null;
+  const mssql = engine === 'mssql' ? mssqlFromKeys(keys) : null;
   const policy = policyOf(keys);
   // The proxy encrypts the hop to Cloud SQL and, with GCP IAM, signs in for the client: the local
   // link to 127.0.0.1 is plain and carries no token.
@@ -349,6 +370,7 @@ function profileFromKeys(keys) {
     engine,
     ...(engine === 'redis' ? { db, ...(redisTopology || {}) } : {}),
     ...(mongo ? { mongo } : {}),
+    ...(mssql ? { mssql } : {}),
     host: keys.MYSQL_HOST || (viaProxy ? String(keys.DB_CLOUDSQL_INSTANCE || '') : 'localhost'),
     socket: keys.MYSQL_SOCKET || null,
     // An SSH tunnel or a proxy in front of the server (#545); null connects directly.
@@ -413,6 +435,7 @@ const POLICY_HINT = 'The user can change it in KUA → Databases → the connect
 const DIALOG_KEYS = ['DB_ENGINE', 'MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYSQL_SOCKET', 'MYSQL_DATABASE', 'MYSQL_TLS', 'MYSQL_CA_PEM', 'MYSQL_ENVIRONMENT',
   'MYSQL_AI_LEVEL', 'MYSQL_AGENT_SCHEMAS', 'MYSQL_MASK_COLUMNS', 'MYSQL_WRITE_USER', 'MYSQL_ALLOW_DDL', 'MYSQL_WORKLOAD',
   'DB_CLOUD_RESOURCE', 'DB_TRANSPORT', 'DB_SSM_TARGET', 'DB_CLOUDSQL_INSTANCE', 'DB_CLOUDSQL_PRIVATE_IP', 'DB_SSH_HOST', 'DB_SSH_PORT', 'DB_SSH_USER', 'DB_SSH_HOST_KEY', 'DB_PROXY_HOST', 'DB_PROXY_PORT', 'DB_PROXY_USER',
+  'DB_MSSQL_AUTH', 'DB_MSSQL_INSTANCE', 'DB_MSSQL_TENANT', 'DB_MSSQL_DOMAIN',
   'DB_REDIS_MODE', 'DB_REDIS_MASTER', 'DB_REDIS_SENTINELS', 'DB_REDIS_SENTINEL_USER', 'DB_REDIS_NODES',
   'DB_MONGO_SRV', 'DB_MONGO_HOSTS', 'DB_MONGO_REPLICA_SET', 'DB_MONGO_AUTH_SOURCE', 'DB_SQLITE_PATH', 'DB_SQLITE_WRITES', 'DB_DYNAMODB_WRITE_PROFILE', 'DB_FIRESTORE_WRITE_PROFILE',
   'DB_AWS_PROFILE', 'DB_AWS_REGION', 'DB_DYNAMODB_ENDPOINT', 'DB_AUTH', 'DB_GCP_PROFILE', 'DB_GCP_PROJECT', 'DB_FIRESTORE_DATABASE', 'DB_FIRESTORE_EMULATOR', 'DB_CACHE_NAME', 'DB_CACHE_KIND'];
@@ -429,6 +452,7 @@ function createMysqlRouter({
   schema = readSchema,
   health = readHealth,
   postgres = { overview: postgresReads.readOverview, schema: postgresReads.readSchema, health: postgresReads.readHealth },
+  mssql = { overview: mssqlReads.readOverview, schema: mssqlReads.readSchema, health: mssqlReads.readHealth },
   redis = { overview: redisReads.readOverview, schema: redisReads.readKeyspace, health: redisReads.readHealth, scan: redisReads.scanKeys, value: readRedisValue },
   redisAdvisor = { facts: readRedisAdvisorFacts, evaluate: evaluateRedisAdvisor },
   mongo = { overview: mongoReads.readOverview, schema: mongoReads.readDatabase, health: mongoReads.readHealth },
@@ -444,6 +468,7 @@ function createMysqlRouter({
   listCaches = { aws: listAwsCaches, gcp: listGcpCaches },
   advisorFacts = readAdvisorFacts,
   postgresAdvisor = { facts: readPostgresAdvisorFacts, evaluate: evaluatePostgresAdvisor },
+  mssqlAdvisor = { facts: readMssqlAdvisorFacts, evaluate: evaluateMssqlAdvisor },
   workload = null,
   undo = memoryUndoStore(),
   now = () => Date.now(),
@@ -557,6 +582,13 @@ function createMysqlRouter({
           // A SQLite file has no user: what KUA may do with it is read it.
           return { version: server.version, engine: 'sqlite', latencyMs, grants: [`read-only ${server.file.name}`, ...(server.file.writable ? [] : ['the file is read-only on disk'])], performanceSchema: null };
         }
+        if (server.engine === 'mssql') {
+          // A SQL Server user's "grants": its server and database permissions that matter to KUA.
+          const permissions = (await query(`SELECT permission_name AS name, 'server' AS scope FROM fn_my_permissions(NULL, 'SERVER') WHERE permission_name IN ('VIEW SERVER STATE', 'VIEW ANY DEFINITION', 'CONTROL SERVER', 'VIEW SERVER PERFORMANCE STATE')
+            UNION ALL SELECT permission_name, 'database' FROM fn_my_permissions(NULL, 'DATABASE') WHERE permission_name IN ('VIEW DATABASE STATE', 'VIEW DEFINITION', 'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'CONTROL', 'VIEW DATABASE PERFORMANCE STATE')`).catch(() => []))
+            .map(row => `${row.name} (${row.scope})`);
+          return { version: server.version, engine: 'mssql', flavor: server.flavor, edition: server.edition, latencyMs, grants: [`database ${server.database}`, ...permissions], performanceSchema: null };
+        }
         if (server.engine === 'postgres') {
           // A PostgreSQL user's "grants": the roles it belongs to (pg_monitor shows others' activity).
           const roles = (await query("SELECT rolname FROM pg_roles WHERE pg_has_role(current_user, oid, 'member') ORDER BY rolname").catch(() => [])).map(row => row.rolname);
@@ -638,6 +670,8 @@ function createMysqlRouter({
   router.post('/explain', readRoute('MySQL query explained', async (profile, req) => {
     // PostgreSQL (#546): its own guard, schemas and column origins (lib/postgres/agentRead.js).
     if (profile.engine === 'postgres') return runAgentRead(createClient(profile).session, profile, { sql: req.body?.sql, mode: 'explain' });
+    // SQL Server (#627): its own guard, schemas and column origins (lib/mssql/agentRead.js).
+    if (profile.engine === 'mssql') return runMssqlAgentRead(createClient(profile).session, profile, { sql: req.body?.sql, mode: 'explain' });
     // SQLite (#549): the read-only reader decides what runs (lib/sqlite/agentRead.js).
     if (profile.engine === 'sqlite') {
       const answer = await sqliteAgentExplain(createClient(profile).session, { sql: req.body?.sql });
@@ -654,6 +688,7 @@ function createMysqlRouter({
 
   router.post('/query', readRoute('MySQL rows read', async (profile, req) => {
     if (profile.engine === 'postgres') return runAgentRead(createClient(profile).session, profile, { sql: req.body?.sql, limit: req.body?.limit, mode: 'read' });
+    if (profile.engine === 'mssql') return runMssqlAgentRead(createClient(profile).session, profile, { sql: req.body?.sql, limit: req.body?.limit, mode: 'read' });
     if (profile.engine === 'sqlite') {
       const answer = await sqliteAgentRead(createClient(profile).session, { sql: req.body?.sql, limit: req.body?.limit }, { mask: profile.maskColumns || [] });
       return { answer, details: { statement: answer.statement, rows: answer.rowCount, truncated: answer.truncated, masked: answer.masked } };
@@ -736,7 +771,7 @@ function createMysqlRouter({
   }
 
   // Each engine reads its own catalogs into the same shapes.
-  const readsOf = client => ({ postgres, redis, mongo, sqlite, dynamodb, firestore }[client.engine] || { overview, schema, health });
+  const readsOf = client => ({ postgres, mssql, redis, mongo, sqlite, dynamodb, firestore }[client.engine] || { overview, schema, health });
   router.get('/overview', cached(() => 'overview', STRUCTURE_CACHE_MS, client => readsOf(client).overview(client.session)));
   router.get('/schemas/:schema', cached(req => `schema:${req.params.schema}`, STRUCTURE_CACHE_MS, (client, req) => readsOf(client).schema(client.session, req.params.schema)));
   router.get('/health', cached(() => 'health', HEALTH_CACHE_MS, client => readsOf(client).health(client.session)));
@@ -850,13 +885,15 @@ function createMysqlRouter({
   const viewerGate = (req, res, what) => personOnly(req, res) && desktopGate.require(req, res, what);
   // The person sees the server's own message about their rows (a duplicate key, a foreign key);
   // the audit log and agents never do. Constraint and data errors are the person's to fix: 409.
+  // SQL Server (#627): foreign key or check, unique key or index, NULL, type, date and length.
+  const MSSQL_CONSTRAINT_CODES = new Set([547, 2627, 2601, 515, 245, 8114, 241, 2628, 8152]);
   const CONSTRAINT_CODES = new Set(['ER_ROW_IS_REFERENCED_2', 'ER_NO_REFERENCED_ROW_2', 'ER_DUP_ENTRY', 'ER_BAD_NULL_ERROR', 'ER_DATA_TOO_LONG', 'ER_TRUNCATED_WRONG_VALUE', 'ER_TRUNCATED_WRONG_VALUE_FOR_FIELD', 'ER_WARN_DATA_OUT_OF_RANGE', 'ER_CHECK_CONSTRAINT_VIOLATED', 'ER_NO_DEFAULT_FOR_FIELD']);
   const viewerError = error => {
-    const constraint = CONSTRAINT_CODES.has(error?.mysqlCode) || /^2[23]/.test(String(error?.postgresCode || ''));
+    const constraint = CONSTRAINT_CODES.has(error?.mysqlCode) || /^2[23]/.test(String(error?.postgresCode || '')) || MSSQL_CONSTRAINT_CODES.has(error?.mssqlCode);
     if (!error?.serverMessage && !constraint) return readError(error);
     return Object.assign(new Error(error.serverMessage || error.message), { kind: constraint ? 'constraint' : error.kind });
   };
-  const engineName = client => (['postgres', 'sqlite'].includes(client.engine) ? client.engine : 'mysql');
+  const engineName = client => (['postgres', 'sqlite', 'mssql'].includes(client.engine) ? client.engine : 'mysql');
 
   /** The connection, its client and the table as the catalog lists it (names are checked against it). */
   async function viewerTable(req) {
@@ -969,7 +1006,7 @@ function createMysqlRouter({
     const parsed = parseWriteStatement(engine, req.body?.sql);
     const chosen = typeof req.body?.schema === 'string' && req.body.schema ? req.body.schema.slice(0, 128) : null;
     // Unqualified names: the editor's schema, then public on PostgreSQL (the search_path KUA sets).
-    const candidates = [...new Set(parsed.schema ? [parsed.schema] : [chosen, engine === 'postgres' ? 'public' : engine === 'sqlite' ? 'main' : null].filter(Boolean))];
+    const candidates = [...new Set(parsed.schema ? [parsed.schema] : [chosen, engine === 'postgres' ? 'public' : engine === 'sqlite' ? 'main' : engine === 'mssql' ? 'dbo' : null].filter(Boolean))];
     if (!candidates.length) throw Object.assign(new Error('Choose a schema, or name the table with its schema'), { kind: 'invalid_request' });
     for (const schemaName of candidates) {
       const described = await describeSchema(req, client, schemaName);
@@ -1104,10 +1141,11 @@ function createMysqlRouter({
       const isSqlite = profile.engine === 'sqlite';
       const isDynamo = profile.engine === 'dynamodb';
       const isFirestore = profile.engine === 'firestore';
+      const isMssql = profile.engine === 'mssql';
       const hit = factsCache.get(profileId);
       let facts = hit && hit.engine === profile.engine && req.query.refresh !== '1' && now() - hit.at < ADVISOR_CACHE_MS ? hit.facts : null;
       if (!facts) {
-        facts = await (isFirestore ? firestoreAdvisor.facts : isDynamo ? dynamoAdvisor.facts : isSqlite ? sqliteAdvisor.facts : isMongo ? mongoAdvisor.facts : isRedis ? redisAdvisor.facts : isPostgres ? postgresAdvisor.facts : advisorFacts)(createClient(profile).session);
+        facts = await (isFirestore ? firestoreAdvisor.facts : isDynamo ? dynamoAdvisor.facts : isSqlite ? sqliteAdvisor.facts : isMongo ? mongoAdvisor.facts : isRedis ? redisAdvisor.facts : isPostgres ? postgresAdvisor.facts : isMssql ? mssqlAdvisor.facts : advisorFacts)(createClient(profile).session);
         factsCache.set(profileId, { at: now(), engine: profile.engine, facts });
       }
       const window = windowOf(req);
@@ -1119,9 +1157,10 @@ function createMysqlRouter({
       // SQLite (#549): the file's structure and pages; it keeps no statement statistics.
       // DynamoDB (#550): tables, backups and limits from free calls; no CloudWatch metrics.
       // Firestore (#550): the database's settings, composite indexes and TTL policies.
+      // SQL Server (#627): its catalogs and DMVs (lib/mssql/advisor.js), and its recorded workload.
       const report = isFirestore ? firestoreAdvisor.evaluate({ facts, production: profile.policy.production }) : isDynamo ? dynamoAdvisor.evaluate({ facts, production: profile.policy.production }) : isSqlite ? sqliteAdvisor.evaluate({ facts }) : isMongo ? mongoAdvisor.evaluate({ facts, production: profile.policy.production, workload: summaryFor(profileId, window, schemas, profile.engine) }) : isRedis
         ? redisAdvisor.evaluate({ facts, production: profile.policy.production, workload: summaryFor(profileId, window, schemas, profile.engine) })
-        : (isPostgres ? postgresAdvisor.evaluate : evaluateAdvisor)({ facts, workload: summaryFor(profileId, window, schemas, profile.engine), production: profile.policy.production, schemas });
+        : (isPostgres ? postgresAdvisor.evaluate : isMssql ? mssqlAdvisor.evaluate : evaluateAdvisor)({ facts, workload: summaryFor(profileId, window, schemas, profile.engine), production: profile.policy.production, schemas });
       if (isAgent(req)) record(req, 'MySQL advisor read', { findings: report.findings.length, hours: window.hours });
       res.json({ ...report, ...recordingOf(profileId, profile), window: { hours: window.hours }, readAt: new Date(now()).toISOString(), policy: profile.policy });
     } catch (error) { fail(res, readError(error)); }

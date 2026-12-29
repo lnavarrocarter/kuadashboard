@@ -628,7 +628,7 @@ function onKeydown(event) {
 }
 
 // ── Review, apply and undo ───────────────────────────────────────────────────
-const placeholder = index => (props.engine === 'postgres' ? `$${index + 1}` : `#${index + 1}`)
+const placeholder = index => (props.engine === 'postgres' ? `$${index + 1}` : props.engine === 'mssql' ? `@p${index + 1}` : `#${index + 1}`)
 
 async function openPreview() {
   if (editing.value) commitEdit(null)
