@@ -46,6 +46,14 @@ contextBridge.exposeInMainWorld('kuaElectron', {
   },
 
   /**
+   * Ask to apply several pending changes behind one native confirmation (#632), oldest first;
+   * the first one that fails stops the rest.
+   */
+  approveMysqlChanges(planIds) {
+    return ipcRenderer.invoke('mysql:approve-changes', Array.isArray(planIds) ? planIds.map(String) : []);
+  },
+
+  /**
    * The token for actions only the desktop app may take (#539): raising what AI agents may do,
    * exporting secrets. Null outside the KUA window.
    */

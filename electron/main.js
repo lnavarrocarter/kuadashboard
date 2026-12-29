@@ -29,7 +29,7 @@ const { createDesktopLifecycle, discardPrompt } = require('./desktopLifecycle');
 const { summarizeTaskProgress } = require('./taskbarProgress');
 const { buildTrayStatus, parseTrayAction, panelPosition } = require('./trayStatus');
 const { openLinkTarget } = require('./openLink');
-const { approveMysqlChange } = require('./mysqlApproval');
+const { approveMysqlChange, approveMysqlChanges } = require('./mysqlApproval');
 // Actions only the desktop app may take (lib/desktopGate.js, #539): a new token at each launch,
 // given to the server over the fork IPC channel and to the KUA window through the preload.
 const DESKTOP_TOKEN = require('crypto').randomBytes(32).toString('base64url');
@@ -770,6 +770,12 @@ async function confirmDiscardPending(pending) {
 ipcMain.handle('mysql:approve-change', (event, planId) => {
   const { dialog } = require('electron');
   return approveMysqlChange({ sender: event.sender, senderUrl: event.senderFrame?.url, backendUrl: BACKEND_URL, window: mainWindow, planId, askBackend, showMessageBox: dialog.showMessageBox });
+});
+
+// Several pending requests behind one native confirmation (#632).
+ipcMain.handle('mysql:approve-changes', (event, planIds) => {
+  const { dialog } = require('electron');
+  return approveMysqlChanges({ sender: event.sender, senderUrl: event.senderFrame?.url, backendUrl: BACKEND_URL, window: mainWindow, planIds, askBackend, showMessageBox: dialog.showMessageBox });
 });
 
 ipcMain.handle('dialog:openFile', async (event, opts = {}) => {
