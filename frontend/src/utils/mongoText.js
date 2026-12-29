@@ -226,12 +226,15 @@ export function completionContext(text, position) {
 }
 
 /** The snippet's text with the collection, another collection and a field in its placeholders. */
+/** A name as the inside of a single-quoted string: backslashes first, then quotes. */
+export const quoteSingle = value => `'${String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`
+
 export function expandSnippet(snippet, { collection = 'collection', other = 'other', field = 'field' } = {}) {
-  const name = /^[A-Za-z_$][\w$]*$/.test(collection) ? collection : `getCollection('${collection.replace(/'/g, "\\'")}')`
+  const name = /^[A-Za-z_$][\w$]*$/.test(collection) ? collection : `getCollection(${quoteSingle(collection)})`
   return snippet.body.replace(/\$\{collection\}/g, name).replace(/\$\{other\}/g, other).replace(/\$\{field\}/g, field)
 }
 
 /** db.<name> when the name is an identifier, db.getCollection('…') otherwise. */
 export function collectionRef(name) {
-  return /^[A-Za-z_$][\w$]*$/.test(name) && !DB_METHODS.includes(name) ? `db.${name}` : `db.getCollection('${String(name).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')`
+  return /^[A-Za-z_$][\w$]*$/.test(name) && !DB_METHODS.includes(name) ? `db.${name}` : `db.getCollection(${quoteSingle(name)})`
 }
