@@ -240,6 +240,8 @@ ACL SETUSER kua_ro on >password ~* resetchannels -@all +info +ping +select +scan
 
 For level 2, add the bounded value reads: `+strlen +getrange +llen +lrange +hlen +hscan +scard +sscan +zcard +zrange +xlen +xrange`.
 
+The command editor in the workspace (yours, not agents') reads with the same read user. It needs the level 2 reads plus `+exists +hget +hmget +hstrlen +hexists +sismember +zscore +zrank +zscan +xrevrange`.
+
 For level 3, give the connection a separate write user, limited to the keys agents may change (`~prefix:*`). It needs the level 2 reads plus `+set +del +expire +dump +restore +watch +unwatch +multi +exec +discard`.
 
 `explain_query` is level 2 and not 1 because a plan can reveal values: a condition on one row can turn into "Impossible WHERE", one bit at a time. The level is checked on every call to `/api/cloud/mysql/query` and `/explain`, also without the MCP server's header.

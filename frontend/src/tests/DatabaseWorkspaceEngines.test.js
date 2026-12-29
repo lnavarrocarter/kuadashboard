@@ -96,7 +96,7 @@ describe('DatabaseWorkspace with MongoDB, DynamoDB and Redis', () => {
 
     await wrapper.get('[data-test="dbw-conn-mg"]').trigger('contextmenu')
     const items = wrapper.findAll('[data-test^="dbw-menu-"]').map(item => item.attributes('data-test'))
-    // MongoDB has a query editor (#623); DynamoDB and Redis do not yet.
+    // MongoDB (#623) and Redis (#624) have a query editor; DynamoDB does not yet.
     expect(items).toEqual(['dbw-menu-query', 'dbw-menu-overview', 'dbw-menu-health', 'dbw-menu-advisor', 'dbw-menu-refresh', 'dbw-menu-edit'])
     await wrapper.get('[data-test="dbw-menu-health"]').trigger('click')
     await flushPromises()
@@ -123,5 +123,23 @@ describe('DatabaseWorkspace with MongoDB, DynamoDB and Redis', () => {
     // DynamoDB still has no editor: no New query on its connection.
     await wrapper.get('[data-test="dbw-conn-dy"]').trigger('contextmenu')
     expect(wrapper.findAll('[data-test^="dbw-menu-"]').map(item => item.attributes('data-test'))).not.toContain('dbw-menu-query')
+  })
+
+  it('Redis: "New query on this database" opens a command editor in that database (#624)', async () => {
+    respond()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    await openAll(wrapper)
+    await wrapper.get('[data-test="dbw-conn-rd"]').trigger('contextmenu')
+    expect(wrapper.findAll('[data-test^="dbw-menu-"]').map(item => item.attributes('data-test'))).toContain('dbw-menu-query')
+    await wrapper.get('[data-test="dbw-schema-rd-keyspace"]').trigger('click')
+    await wrapper.get('[data-test="dbw-table-rd-keyspace-db3"]').trigger('contextmenu')
+    expect(wrapper.findAll('[data-test^="dbw-menu-"]').map(item => item.attributes('data-test'))).toEqual(['dbw-menu-open', 'dbw-menu-query', 'dbw-menu-copy'])
+    await wrapper.get('[data-test="dbw-menu-query"]').trigger('click')
+    await flushPromises()
+    const editor = wrapper.findComponent({ name: 'MysqlSqlEditor' })
+    expect(editor.props()).toMatchObject({ profileId: 'rd', engine: 'redis', initialSchema: 'db3', initialText: 'SCAN 0 MATCH * COUNT 100', tables: [] })
+    expect(editor.props('schemas').map(item => item.name)).toEqual(['db0', 'db3'])
+    expect(wrapper.get('[data-test="sql-schema"]').element.value).toBe('db3')
   })
 })

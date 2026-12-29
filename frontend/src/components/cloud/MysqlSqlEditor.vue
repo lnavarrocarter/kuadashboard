@@ -2,7 +2,7 @@
   <div class="sq" data-test="sql-editor">
     <div class="sq-bar">
       <label class="sq-field">
-        <span>{{ isMongo ? t('databases.sql.database') : t('databases.data.schema') }}</span>
+        <span>{{ isMongo || isRedis ? t('databases.sql.database') : t('databases.data.schema') }}</span>
         <select v-model="schema" class="ctrl-select" data-test="sql-schema" @change="saveDraft">
           <option v-for="name in schemaNames" :key="name" :value="name">{{ name }}</option>
         </select>
@@ -59,7 +59,7 @@
           <span v-if="statements.length > 1">{{ t('databases.sql.statementOf', { n: currentIndex + 1, total: statements.length }) }} ·</span>
           <span>{{ t('databases.sql.keys') }}</span>
           <span class="sq-spacer"></span>
-          <span class="text-dim">{{ isMongo ? t('databases.sql.mongoReadOnly') : t('databases.sql.readOnly') }}</span>
+          <span class="text-dim">{{ isRedis ? t('databases.sql.redisReadOnly') : isMongo ? t('databases.sql.mongoReadOnly') : t('databases.sql.readOnly') }}</span>
         </div>
 
         <!-- Results: one tab per statement run -->
@@ -75,11 +75,16 @@
               <code class="sq-sql" :title="result.sql">{{ firstLine(result.sql) }}</code>
               <span class="sq-spacer"></span>
               <template v-if="!result.error && result.answer">
-                <span v-if="result.answer.statement === 'use'" data-test="sql-use">{{ t('databases.sql.switched', { name: result.answer.database }) }}</span>
+                <span v-if="switches(result.answer)" data-test="sql-use">{{ t('databases.sql.switched', { name: result.answer.database }) }}</span>
                 <span v-else-if="result.answer.plan" data-test="sql-plan">{{ t('databases.sql.plan') }}</span>
-                <span v-else data-test="sql-rowcount">{{ t(isMongo ? 'databases.sql.documents' : 'databases.sql.rows', { n: result.answer.rowCount }) }}</span>
+                <span v-else data-test="sql-rowcount">{{ t(isMongo ? 'databases.sql.documents' : isRedis ? 'databases.sql.items' : 'databases.sql.rows', { n: result.answer.rowCount }) }}</span>
                 <span class="text-dim">· {{ result.answer.elapsedMs }} ms</span>
                 <span v-if="result.answer.truncated" class="sq-cut" data-test="sql-truncated">· {{ result.answer.truncated === 'bytes' ? t('databases.sql.cutBytes') : t('databases.sql.cutRows', { n: result.answer.limit }) }}</span>
+                <!-- Redis (#624): SCAN and its family answer a cursor; the next page asks again from it -->
+                <template v-if="result.answer.cursor !== undefined">
+                  <span class="text-dim" data-test="sql-cursor">· {{ result.answer.cursor === '0' ? t('databases.sql.scanDone') : t('databases.sql.cursor', { cursor: result.answer.cursor }) }}</span>
+                  <button v-if="result.answer.cursor !== '0' && nextPage(result)" class="btn sm" type="button" :disabled="running" data-test="sql-next-page" @click="run([nextPage(result)])"><i data-lucide="chevron-right"></i> {{ t('databases.sql.nextPage') }}</button>
+                </template>
                 <div v-if="result.answer.documents" class="sq-view" role="group" :aria-label="t('databases.sql.view')">
                   <button class="btn sm" type="button" :class="{ active: view === 'table' }" data-test="sql-view-table" @click="view = 'table'"><i data-lucide="table"></i> {{ t('databases.sql.viewTable') }}</button>
                   <button class="btn sm" type="button" :class="{ active: view === 'json' }" data-test="sql-view-json" @click="view = 'json'"><i data-lucide="braces"></i> JSON</button>
@@ -106,7 +111,7 @@
               <p v-if="result.write.undoError" class="alert-error" role="alert">{{ result.write.undoError }}</p>
             </div>
             <pre v-else-if="result.answer && result.answer.documents && (view === 'json' || result.answer.plan)" class="sq-json" data-test="sql-json">{{ jsonOf(result.answer) }}</pre>
-            <div v-else-if="result.answer && result.answer.statement !== 'use'" class="sq-grid-wrap">
+            <div v-else-if="result.answer && !switches(result.answer)" class="sq-grid-wrap">
               <table class="cloud-table sq-grid" data-test="sql-grid">
                 <thead><tr><th class="sq-num">#</th><th v-for="(column, index) in result.answer.columns" :key="index" :title="column.table ? `${column.table}.${column.name}` : column.name">{{ column.name }}</th></tr></thead>
                 <tbody>
@@ -204,6 +209,7 @@ import { useI18n } from '../../composables/useI18n'
 import { prettyValue } from '../../utils/dataEdits'
 import { KEYWORDS, MSSQL_SNIPPETS, SNIPPETS, completionContext, expandSnippet, formatSql, highlight, splitStatements, statementAt, writeKind } from '../../utils/sqlText'
 import * as mongoText from '../../utils/mongoText'
+import * as redisText from '../../utils/redisText'
 
 const props = defineProps({
   profileId: { type: String, required: true },
@@ -255,14 +261,24 @@ const editorBox = ref(null)
 // SQLite (#549) quotes names with double quotes, as PostgreSQL does; SQL Server (#627) has its own.
 const engineLexer = computed(() => (props.engine === 'mssql' ? 'mssql' : ['postgres', 'sqlite'].includes(props.engine) ? 'postgres' : 'mysql'))
 const isMongo = computed(() => props.engine === 'mongo')
+// Redis and Valkey (#624): one read command per line, in the tab's database.
+const isRedis = computed(() => ['redis', 'valkey'].includes(props.engine))
+// A database a SELECT moved to that the tree does not list (it holds no keys yet).
+const extraSchemas = ref([])
 /**
  * The language of the connection (#623): SQL for MySQL, MariaDB, PostgreSQL and SQLite; mongosh
  * for MongoDB. Each one splits, highlights and formats its own text.
  */
-const lang = computed(() => (isMongo.value
+const lang = computed(() => (isRedis.value
+  ? { split: value => redisText.splitStatements(value), at: (value, position) => redisText.statementAt(value, position), highlight: value => redisText.highlight(value), format: value => redisText.formatRedis(value), writeKind: () => null, comment: '#' }
+  : isMongo.value
   ? { split: value => mongoText.splitStatements(value), at: (value, position) => mongoText.statementAt(value, position), highlight: value => mongoText.highlight(value), format: value => mongoText.formatMongo(value), writeKind: () => null, comment: '//' }
   : { split: value => splitStatements(value, engineLexer.value), at: (value, position) => statementAt(value, position, engineLexer.value), highlight: value => highlight(value, engineLexer.value), format: value => formatSql(value, engineLexer.value), writeKind, comment: '--' }))
-const schemaNames = computed(() => props.schemas.map(item => item.name))
+const schemaNames = computed(() => [...props.schemas.map(item => item.name), ...extraSchemas.value.filter(name => !props.schemas.some(item => item.name === name))])
+// use <database> (MongoDB) and SELECT n (Redis) move the tab to another database.
+// A SQL answer says 'select' for its rows: only on Redis does select name a database.
+const switches = answer => answer?.statement === 'use' || (isRedis.value && answer?.statement === 'select')
+const nextPage = item => (isRedis.value ? redisText.withCursor(item.sql, item.answer.cursor) : null)
 const highlighted = computed(() => lang.value.highlight(text.value))
 const lineCount = computed(() => text.value.split('\n').length)
 const cursorLine = computed(() => text.value.slice(0, cursor.value).split('\n').length)
@@ -319,7 +335,8 @@ function loadHistory(item) {
 
 // ── The catalog, for completion ──────────────────────────────────────────────
 async function loadColumns(name) {
-  if (!name || columnsBySchema[name]) return
+  // Redis (#624): completion offers command names; the databases have no catalog to read.
+  if (!name || columnsBySchema[name] || isRedis.value) return
   columnsBySchema[name] = []
   try {
     const described = await apiFetch(`/api/cloud/mysql/schemas/${encodeURIComponent(name)}`, { headers: { 'X-Profile-Id': props.profileId } })
@@ -341,8 +358,9 @@ async function runOne(sql, { explain = false } = {}) {
       body: JSON.stringify({ sql, schema: schema.value, limit: limit.value, ...(explain ? { explain: true } : {}) }),
     })
     needsDesktop.value = false
-    // use <database> (MongoDB): the next statements run there.
-    if (answer.statement === 'use') {
+    // use <database> (MongoDB) and SELECT n (Redis): the next statements run there.
+    if (isRedis.value && answer.statement === 'select' && !schemaNames.value.includes(answer.database)) extraSchemas.value = [...extraSchemas.value, answer.database]
+    if (switches(answer)) {
       if (!schemaNames.value.includes(answer.database)) return { sql, error: t('databases.sql.unknownDatabase', { name: answer.database }) }
       schema.value = answer.database
       saveDraft()
@@ -517,7 +535,8 @@ function toggleComment() {
   const lines = text.value.slice(from, to).split('\n')
   const mark = lang.value.comment
   const commented = lines.every(line => line.trimStart().startsWith(mark) || !line.trim())
-  const next = lines.map(line => (commented ? line.replace(mark === '//' ? /^(\s*)\/\/ ?/ : /^(\s*)-- ?/, '$1') : line.trim() ? `${mark} ${line}` : line)).join('\n')
+  const unmark = { '//': /^(\s*)\/\/ ?/, '#': /^(\s*)# ?/ }[mark] || /^(\s*)-- ?/
+  const next = lines.map(line => (commented ? line.replace(unmark, '$1') : line.trim() ? `${mark} ${line}` : line)).join('\n')
   replaceRange(from, to, next, from + next.length)
 }
 
@@ -550,8 +569,35 @@ function mongoSuggestions(forced, position) {
   return { items, start: context.start }
 }
 
+// Redis (#624): the commands the editor runs as the first word, their subcommands as the second.
+function redisSuggestions(forced, position) {
+  const context = redisText.completionContext(text.value, position)
+  const prefix = context.prefix.toUpperCase()
+  if (context.where === 'none' || context.where === 'argument' || (!forced && !prefix)) return null
+  const items = []
+  if (context.where === 'command') {
+    for (const command of redisText.COMMANDS) if (command.name.startsWith(prefix)) items.push({ kind: 'keyword', label: command.name, detail: command.args })
+  } else {
+    for (const command of redisText.COMMANDS) {
+      const [first, second] = command.name.split(' ')
+      if (first === context.command && second?.startsWith(prefix)) items.push({ kind: 'keyword', label: second, detail: command.args })
+    }
+  }
+  return { items, start: context.start }
+}
+
 function refreshSuggest(forced) {
   const position = input.value?.selectionStart ?? 0
+  if (isRedis.value) {
+    const found = redisSuggestions(forced, position)
+    const items = (found?.items || []).slice(0, 12)
+    if (!items.length) { closeSuggest(); return }
+    suggest.items = items
+    suggest.active = 0
+    suggest.start = found.start
+    placeSuggest(position)
+    return
+  }
   if (isMongo.value) {
     const found = mongoSuggestions(forced, position)
     const unique = (found?.items || []).filter((item, index, all) => all.findIndex(other => other.kind === item.kind && other.label === item.label) === index).slice(0, 12)
@@ -603,6 +649,11 @@ function accept(item) {
   if (!item) return
   const position = input.value?.selectionStart ?? cursor.value
   let value = item.label
+  if (isRedis.value) {
+    replaceRange(suggest.start, position, `${item.label} `)
+    closeSuggest()
+    return
+  }
   if (isMongo.value) {
     // A field with dots or dashes goes in quotes as a key; collections and methods as they are.
     if (item.kind === 'snippet') {
@@ -671,7 +722,7 @@ function stopResize() { resizeFrom = null; window.removeEventListener('mousemove
 
 onMounted(loadDraft)
 onBeforeUnmount(() => { stopResize(); clearTimeout(draftTimer); write(draftKey(), { text: text.value, schema: schema.value }) })
-watch(() => props.profileId, () => { for (const kept of [columnsBySchema, collectionsBySchema]) Object.keys(kept).forEach(key => delete kept[key]); loadDraft() })
+watch(() => props.profileId, () => { for (const kept of [columnsBySchema, collectionsBySchema]) Object.keys(kept).forEach(key => delete kept[key]); extraSchemas.value = []; loadDraft() })
 watch(schemaNames, names => { if (!names.includes(schema.value)) schema.value = defaultSchema() })
 watch(schema, name => loadColumns(name), { immediate: true })
 watch([results, activeResult, historyOpen, () => history.value.length, needsDesktop, review], () => nextTick(() => createIcons({ icons })), { deep: true })

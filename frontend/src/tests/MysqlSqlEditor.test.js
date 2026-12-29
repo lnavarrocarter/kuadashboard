@@ -295,3 +295,70 @@ describe('MysqlSqlEditor on MongoDB (#623)', () => {
     expect(input.element.value).toBe("db.orders.find({ 'customer.email'")
   })
 })
+
+describe('MysqlSqlEditor on Redis and Valkey (#624)', () => {
+  beforeEach(() => { setActivePinia(createPinia()); settings.lang = 'en'; localStorage.clear() })
+  afterEach(() => { vi.restoreAllMocks(); document.body.innerHTML = '' })
+
+  const mountRedis = () => mount(MysqlSqlEditor, { props: { profileId: 'rd', engine: 'redis', schemas: [{ name: 'db0' }, { name: 'db3' }], tables: [], initialSchema: 'db3' }, attachTo: document.body })
+  const SCAN = cursor => ({ statement: 'SCAN', reply: 'scan', cursor, columns: [{ name: 'key' }], rows: [['user:1'], ['user:2']], rowCount: 2, truncated: false, elapsedMs: 1, limit: 100, database: 'db3' })
+
+  it('runs the command on the cursor\'s line in the tab\'s database, and follows a SCAN cursor', async () => {
+    const calls = respond(call => [200, call.body.sql.startsWith('SCAN 0') ? SCAN('42') : SCAN('0')])
+    const wrapper = mountRedis()
+    await flushPromises()
+    expect(wrapper.get('[data-test="sql-schema"]').element.value).toBe('db3')
+    expect(calls.some(call => call.url.includes('/schemas/')), 'no catalog to read').toBe(false)
+    const input = wrapper.get('[data-test="sql-input"]')
+    await input.setValue('# keys\nGET user:1\nSCAN 0 MATCH user:* COUNT 100')
+    input.element.selectionStart = input.element.selectionEnd = input.element.value.length
+    await input.trigger('keydown', { key: 'Enter', ctrlKey: true })
+    await flushPromises()
+    expect(queries(calls)[0].body).toEqual({ sql: 'SCAN 0 MATCH user:* COUNT 100', schema: 'db3', limit: 100 })
+    expect(wrapper.get('[data-test="sql-rowcount"]').text()).toBe('2 items')
+    expect(wrapper.get('[data-test="sql-cursor"]').text()).toContain('cursor 42')
+    await wrapper.get('[data-test="sql-next-page"]').trigger('click')
+    await flushPromises()
+    expect(queries(calls)[1].body.sql).toBe('SCAN 42 MATCH user:* COUNT 100')
+    expect(wrapper.get('[data-test="sql-cursor"]').text()).toContain('scan complete')
+    expect(wrapper.find('[data-test="sql-next-page"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="sql-status"]').text()).toContain('one command per line')
+  })
+
+  it('SELECT moves the tab to that database, even one the tree does not list', async () => {
+    respond(() => [200, { statement: 'select', database: 'db5', columns: [], rows: [], rowCount: 0, truncated: false, elapsedMs: 0, limit: 100 }])
+    const wrapper = mountRedis()
+    await flushPromises()
+    await wrapper.get('[data-test="sql-input"]').setValue('SELECT 5')
+    await wrapper.get('[data-test="sql-run"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="sql-schema"]').element.value).toBe('db5')
+    expect(wrapper.get('[data-test="sql-use"]').text()).toBe('Now on database db5')
+    expect(wrapper.find('[data-test="sql-grid"]').exists()).toBe(false)
+  })
+
+  it('completes the commands the editor runs, then their subcommands; Ctrl+/ comments with #', async () => {
+    respond(() => [200, SCAN('0')])
+    const wrapper = mountRedis()
+    await flushPromises()
+    const input = wrapper.get('[data-test="sql-input"]')
+    const type = async (value, data) => {
+      await input.setValue(value)
+      input.element.selectionStart = input.element.selectionEnd = value.length
+      await input.trigger('input', { data })
+      return wrapper.findAll('[data-test="sql-suggest"] li .sq-label').map(item => item.text())
+    }
+    expect(await type('hg', 'g')).toEqual(['HGET', 'HGETALL'])
+    expect(await type('fl', 'l')).toEqual([])
+    expect(await type('config g', 'g')).toEqual(['GET'])
+    await type('hgeta', 'a')
+    await input.trigger('keydown', { key: 'Tab' })
+    await flushPromises()
+    expect(input.element.value).toBe('HGETALL ')
+    await input.setValue('GET k')
+    input.element.selectionStart = 0
+    input.element.selectionEnd = 5
+    await input.trigger('keydown', { key: '/', ctrlKey: true })
+    expect(input.element.value).toBe('# GET k')
+  })
+})
