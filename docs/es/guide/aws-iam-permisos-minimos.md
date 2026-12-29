@@ -330,6 +330,7 @@ Lectura:
 - `dynamodb:DescribeTable`
 - `dynamodb:Scan`
 - `dynamodb:Query`
+- `dynamodb:PartiQLSelect` (editor PartiQL de Databases, solo `SELECT`)
 
 Mutacion opcional:
 

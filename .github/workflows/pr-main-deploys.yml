@@ -239,7 +239,7 @@ jobs:
             node -e "fetch(process.env.KUA_DYNAMO_IT).then(() => process.exit(0), () => process.exit(1))" && break
             sleep 2
           done
-          node --test lib/dynamodb/reads.integration.test.js lib/dynamodb/changes.integration.test.js
+          node --test lib/dynamodb/reads.integration.test.js lib/dynamodb/changes.integration.test.js lib/dynamodb/console.integration.test.js
 
       # The Firestore emulator needs its own command, so it runs here rather than as a service (#550).
       - name: Start the Firestore emulator

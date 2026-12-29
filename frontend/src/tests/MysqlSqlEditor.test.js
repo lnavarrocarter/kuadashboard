@@ -362,3 +362,76 @@ describe('MysqlSqlEditor on Redis and Valkey (#624)', () => {
     expect(input.element.value).toBe('# GET k')
   })
 })
+
+describe('MysqlSqlEditor on DynamoDB (#625)', () => {
+  beforeEach(() => { setActivePinia(createPinia()); settings.lang = 'en'; localStorage.clear() })
+  afterEach(() => { vi.restoreAllMocks(); document.body.innerHTML = '' })
+
+  const TABLE = { schema: 'eu-west-1', name: 'orders', type: 'dynamodb', partition: { name: 'customer', type: 'S' }, sort: { name: 'at', type: 'S' }, globalIndexes: [{ name: 'byStatus', partition: { name: 'status', type: 'S' }, sort: null }], localIndexes: [] }
+  const mountDynamo = () => mount(MysqlSqlEditor, { props: { profileId: 'dy', engine: 'dynamodb', schemas: [{ name: 'eu-west-1' }], tables: [TABLE] }, attachTo: document.body })
+  const ITEMS = (cursor = null) => ({ statement: 'SELECT', table: 'orders', operation: 'query', partitionKey: 'customer', columns: [{ name: 'customer' }, { name: 'at' }], rows: [['ana', '1']], documents: [{ customer: 'ana', at: '1' }], rowCount: 1, truncated: cursor ? 'rows' : false, cursor, limit: 100, elapsedMs: 3,
+    cost: { readUnits: 2.5, billing: 'on-demand', usd: 3.13e-7 } })
+  const SCAN = { statement: 'SELECT', table: 'orders', operation: 'scan', partitionKey: 'customer', confirm: 'scan', reason: 'no_key_condition', tableItems: 12000, tableBytes: 4096000, estimate: { readUnits: 500, billing: 'on-demand', usd: 0.0000625 }, columns: [], rows: [], rowCount: 0, truncated: false, limit: 100, elapsedMs: 0 }
+
+  it('a query shows Query, its read units and price, and follows the NextToken', async () => {
+    const calls = respond(call => [200, call.body.cursor ? ITEMS() : ITEMS('tok-1')])
+    const wrapper = mountDynamo()
+    await flushPromises()
+    expect(calls.some(call => call.url.includes('/schemas/')), 'keys come from the overview').toBe(false)
+    await wrapper.get('[data-test="sql-input"]').setValue(`SELECT * FROM "orders" WHERE "customer" = 'ana'`)
+    await wrapper.get('[data-test="sql-run"]').trigger('click')
+    await flushPromises()
+    expect(queries(calls)[0].body).toEqual({ sql: `SELECT * FROM "orders" WHERE "customer" = 'ana'`, schema: 'eu-west-1', limit: 100 })
+    expect(wrapper.get('[data-test="sql-operation"]').text()).toBe('Query')
+    expect(wrapper.get('[data-test="sql-cost"]').text()).toBe('· 2.5 read units · $0.000000313 on demand')
+    expect(wrapper.get('[data-test="sql-rowcount"]').text()).toBe('1 items')
+    await wrapper.get('[data-test="sql-next-page"]').trigger('click')
+    await flushPromises()
+    expect(queries(calls)[1].body).toMatchObject({ cursor: 'tok-1' })
+    expect(wrapper.find('[data-test="sql-next-page"]').exists()).toBe(false)
+  })
+
+  it('a scan asks first, with what it could cost; it runs only when confirmed, and stops Run all', async () => {
+    const calls = respond(call => [200, call.body.confirmScan ? { ...ITEMS(), operation: 'scan' } : call.body.sql.includes('total') ? SCAN : ITEMS()])
+    const wrapper = mountDynamo()
+    await flushPromises()
+    await wrapper.get('[data-test="sql-input"]').setValue(`SELECT * FROM "orders" WHERE total > 10;\nSELECT * FROM "orders" WHERE "customer" = 'ana';`)
+    await wrapper.get('[data-test="sql-run-all"]').trigger('click')
+    await flushPromises()
+    expect(queries(calls).length, 'the second statement waits').toBe(1)
+    const box = wrapper.get('[data-test="sql-scan-confirm"]')
+    expect(box.text()).toContain('This SELECT scans orders')
+    expect(box.text()).toContain('does not fix the partition key "customer"')
+    expect(wrapper.get('[data-test="sql-scan-estimate"]').text()).toContain('12000 items (3.9 MiB)')
+    expect(wrapper.get('[data-test="sql-scan-estimate"]').text()).toContain('500 read units · $0.0000625 on demand')
+    expect(wrapper.find('[data-test="sql-rowcount"]').exists()).toBe(false)
+    await wrapper.get('[data-test="sql-scan-run"]').trigger('click')
+    await flushPromises()
+    expect(queries(calls)[1].body).toMatchObject({ sql: 'SELECT * FROM "orders" WHERE total > 10', confirmScan: true })
+    expect(wrapper.get('[data-test="sql-operation"]').text()).toBe('Scan')
+  })
+
+  it('completes tables, their indexes as "table"."index" and the key attributes, quoted', async () => {
+    respond(() => [200, ITEMS()])
+    const wrapper = mountDynamo()
+    await flushPromises()
+    const input = wrapper.get('[data-test="sql-input"]')
+    const type = async (value, data) => {
+      await input.setValue(value)
+      input.element.selectionStart = input.element.selectionEnd = value.length
+      await input.trigger('input', { data })
+      return wrapper.findAll('[data-test="sql-suggest"] li .sq-label').map(item => item.text())
+    }
+    expect(await type('SELECT * FROM ord', 'd')).toEqual(expect.arrayContaining(['orders', 'orders.byStatus']))
+    const labels = wrapper.findAll('[data-test="sql-suggest"] li .sq-label').map(item => item.text())
+    for (let n = 0; n < labels.indexOf('orders.byStatus'); n += 1) await input.trigger('keydown', { key: 'ArrowDown' })
+    await input.trigger('keydown', { key: 'Tab' })
+    await flushPromises()
+    expect(input.element.value).toBe('SELECT * FROM "orders"."byStatus"')
+    expect(await type('SELECT * FROM "orders" WHERE cus', 's')).toContain('customer')
+    await input.trigger('keydown', { key: 'Tab' })
+    await flushPromises()
+    expect(input.element.value).toBe('SELECT * FROM "orders" WHERE "customer"')
+    expect(await type('SELECT * FROM orders WHERE sel', 'l')).not.toContain('select-join')
+  })
+})
