@@ -62,6 +62,7 @@ const { evaluateRedisAdvisor, readRedisAdvisorFacts } = require('../lib/redis/ad
 const { createMongoClient } = require('../lib/mongo/client');
 const mongoReads = require('../lib/mongo/reads');
 const { readDocuments: readMongoDocuments } = require('../lib/mongo/documents');
+const { runMongoConsole } = require('../lib/mongo/console');
 const { readItems: readDynamoItems } = require('../lib/dynamodb/items');
 const { evaluateMongoAdvisor, readMongoAdvisorFacts } = require('../lib/mongo/advisor');
 const { createSqliteClient } = require('../lib/sqlite/client');
@@ -101,6 +102,12 @@ function requireWorkloadEngine(profile) {
 }
 function requireSqlEngine(profile, what) {
   if (!isSqlEngine(profile)) throw Object.assign(new Error(`${what} is not available for ${NOT_SQL[profile.engine]} connections yet`), { kind: 'unsupported_engine' });
+}
+// Engines with a query editor (#560; MongoDB #623, epic #628): every SQL engine, and the others as
+// their own editor arrives.
+const CONSOLE_ENGINES = new Set(['mongo']);
+function requireConsoleEngine(profile) {
+  if (!isSqlEngine(profile) && !CONSOLE_ENGINES.has(profile.engine)) throw Object.assign(new Error(`The query editor is not available for ${NOT_SQL[profile.engine]} connections yet`), { kind: 'unsupported_engine' });
 }
 // MongoDB (#548), SQLite files (#549) and DynamoDB (#550) take every level: reads at 2,
 // approved changes at 3.
@@ -932,10 +939,13 @@ function createMysqlRouter({
     if (!viewerGate(req, res, 'run SQL')) return;
     try {
       const profile = await resolveProfile(req.get('X-Profile-Id') || '');
-      requireSqlEngine(profile, 'The SQL editor');
+      requireConsoleEngine(profile);
       const client = createClient(profile);
-      const answer = await runConsoleQuery(client.viewerSession || client.session, engineName(client), req.body || {}, { now });
-      record(req, 'Database query run', { statement: answer.statement, rows: answer.rowCount, truncated: answer.truncated, elapsedMs: answer.elapsedMs });
+      // MongoDB (#623): one mongosh statement, parsed and never evaluated, read-only.
+      const answer = profile.engine === 'mongo'
+        ? await runMongoConsole(client.session, req.body || {}, { now })
+        : await runConsoleQuery(client.viewerSession || client.session, engineName(client), req.body || {}, { now });
+      record(req, 'Database query run', { statement: answer.statement, rows: answer.rowCount, truncated: answer.truncated, elapsedMs: answer.elapsedMs, ...(profile.engine === 'mongo' ? { engine: 'mongo', database: answer.database || null, collection: answer.collection || null } : {}) });
       res.set('Cache-Control', 'no-store');
       res.json({ ...answer, readAt: new Date(now()).toISOString() });
     } catch (error) {

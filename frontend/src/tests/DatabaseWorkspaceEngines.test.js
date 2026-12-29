@@ -96,10 +96,32 @@ describe('DatabaseWorkspace with MongoDB, DynamoDB and Redis', () => {
 
     await wrapper.get('[data-test="dbw-conn-mg"]').trigger('contextmenu')
     const items = wrapper.findAll('[data-test^="dbw-menu-"]').map(item => item.attributes('data-test'))
-    expect(items).toEqual(['dbw-menu-overview', 'dbw-menu-health', 'dbw-menu-advisor', 'dbw-menu-refresh', 'dbw-menu-edit'])
+    // MongoDB has a query editor (#623); DynamoDB and Redis do not yet.
+    expect(items).toEqual(['dbw-menu-query', 'dbw-menu-overview', 'dbw-menu-health', 'dbw-menu-advisor', 'dbw-menu-refresh', 'dbw-menu-edit'])
     await wrapper.get('[data-test="dbw-menu-health"]').trigger('click')
     await flushPromises()
     expect(wrapper.findComponent({ name: 'MongoView' }).props()).toMatchObject({ profileId: 'mg', activeService: 'health' })
     expect(wrapper.findAll('.dbw-tab-label').map(tab => tab.text())).toEqual(['orders', 'db3', 'Health · Shop Mongo'])
+  })
+
+  it('MongoDB: "New query on this collection" opens a mongosh editor on its database (#623)', async () => {
+    respond()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    await openAll(wrapper)
+    await wrapper.get('[data-test="dbw-schema-mg-shop"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="dbw-table-mg-shop-customers"]').trigger('contextmenu')
+    expect(wrapper.findAll('[data-test^="dbw-menu-"]').map(item => item.attributes('data-test'))).toEqual(['dbw-menu-open', 'dbw-menu-query', 'dbw-menu-copy'])
+    await wrapper.get('[data-test="dbw-menu-query"]').trigger('click')
+    await flushPromises()
+    const editor = wrapper.findComponent({ name: 'MysqlSqlEditor' })
+    expect(editor.props()).toMatchObject({ profileId: 'mg', engine: 'mongo', initialSchema: 'shop', initialText: 'db.customers.find({})\n  .limit(100)' })
+    expect(editor.props('schemas').map(item => item.name).sort()).toEqual(['admin', 'shop'])
+    expect(editor.props('tables')).toEqual([{ schema: 'shop', name: 'customers', type: 'collection', estimatedRows: 5000 }])
+    expect(wrapper.get('[data-test="sql-schema"]').element.value).toBe('shop')
+    // DynamoDB still has no editor: no New query on its connection.
+    await wrapper.get('[data-test="dbw-conn-dy"]').trigger('contextmenu')
+    expect(wrapper.findAll('[data-test^="dbw-menu-"]').map(item => item.attributes('data-test'))).not.toContain('dbw-menu-query')
   })
 })

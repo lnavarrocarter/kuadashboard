@@ -214,3 +214,84 @@ describe('MysqlSqlEditor (#560)', () => {
     expect(wrapper.get('[data-test="sql-error"]').text()).toContain('A write runs on its own')
   })
 })
+
+describe('MysqlSqlEditor on MongoDB (#623)', () => {
+  beforeEach(() => { setActivePinia(createPinia()); settings.lang = 'en'; localStorage.clear() })
+  afterEach(() => { vi.restoreAllMocks(); document.body.innerHTML = '' })
+
+  const MONGO_DETAIL = { database: 'shop', collections: [{ name: 'orders', type: 'collection', structure: { fields: [{ path: 'status', types: { string: 20 } }, { path: 'customer.email', types: { string: 20 } }] } }] }
+  function respondMongo(handler) {
+    const calls = []
+    global.fetch = vi.fn((url, options = {}) => {
+      const call = { url: String(url), method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null, headers: options.headers || {} }
+      calls.push(call)
+      const [status, body] = call.url.includes('/schemas/') ? [200, MONGO_DETAIL] : handler(call)
+      return Promise.resolve({ ok: status < 400, status, headers: { get: () => 'application/json' }, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) })
+    })
+    return calls
+  }
+  const DOCS = { statement: 'find', database: 'shop', collection: 'orders', columns: [{ name: '_id' }, { name: 'status' }], rows: [['{"$oid":"65a1b2c3d4e5f60718293a4b"}', 'open']], documents: [{ _id: { $oid: '65a1b2c3d4e5f60718293a4b' }, status: 'open' }], rowCount: 1, truncated: false, elapsedMs: 3, limit: 100 }
+  const mountMongo = () => mount(MysqlSqlEditor, { props: { profileId: 'mg', engine: 'mongo', schemas: [{ name: 'admin' }, { name: 'shop' }], tables: [] }, attachTo: document.body })
+
+  it('runs the statement under the cursor in the chosen database, with a table and a JSON view', async () => {
+    const calls = respondMongo(() => [200, DOCS])
+    const wrapper = mountMongo()
+    await flushPromises()
+    // admin, config and local are system databases: the editor starts on the first other one.
+    expect(wrapper.get('[data-test="sql-schema"]').element.value).toBe('shop')
+    const input = wrapper.get('[data-test="sql-input"]')
+    await input.setValue('db.orders.countDocuments({})\ndb.orders.find({ status: "open" })\n  .limit(5)')
+    input.element.selectionStart = input.element.selectionEnd = 40
+    await input.trigger('keydown', { key: 'Enter', ctrlKey: true })
+    await flushPromises()
+    expect(queries(calls)[0].body).toEqual({ sql: 'db.orders.find({ status: "open" })\n  .limit(5)', schema: 'shop', limit: 100 })
+    expect(wrapper.get('[data-test="sql-rowcount"]').text()).toBe('1 documents')
+    expect(wrapper.get('[data-test="sql-grid"]').findAll('tbody td').map(cell => cell.text())).toEqual(['1', '{"$oid":"65a1b2c3d4e5f60718293a4b"}', 'open'])
+    await wrapper.get('[data-test="sql-view-json"]').trigger('click')
+    expect(JSON.parse(wrapper.get('[data-test="sql-json"]').text())).toEqual(DOCS.documents)
+    expect(wrapper.get('[data-test="sql-status"]').text()).toContain('Statement 2 of 2')
+  })
+
+  it('Explain sends the statement with explain and shows the plan as JSON; use switches the database', async () => {
+    const calls = respondMongo(call => {
+      if (call.body.explain) return [200, { statement: 'explain', database: 'shop', collection: 'orders', plan: { queryPlanner: { winningPlan: { stage: 'IXSCAN' } } }, documents: [{ queryPlanner: { winningPlan: { stage: 'IXSCAN' } } }], columns: [{ name: 'plan' }], rows: [['{}']], rowCount: 1, truncated: false, elapsedMs: 2, limit: 100 }]
+      if (call.body.sql.startsWith('use')) return [200, { statement: 'use', database: 'admin', columns: [], rows: [], documents: [], rowCount: 0, truncated: false, elapsedMs: 0, limit: 100 }]
+      return [200, DOCS]
+    })
+    const wrapper = mountMongo()
+    await flushPromises()
+    await wrapper.get('[data-test="sql-input"]').setValue('db.orders.find({ status: "open" })')
+    await wrapper.get('[data-test="sql-explain"]').trigger('click')
+    await flushPromises()
+    expect(queries(calls)[0].body).toMatchObject({ explain: true, schema: 'shop' })
+    expect(wrapper.get('[data-test="sql-plan"]').text()).toBe('Query plan')
+    expect(wrapper.get('[data-test="sql-json"]').text()).toContain('IXSCAN')
+    await wrapper.get('[data-test="sql-input"]').setValue('use admin')
+    await wrapper.get('[data-test="sql-run"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="sql-schema"]').element.value).toBe('admin')
+    expect(wrapper.get('[data-test="sql-use"]').text()).toBe('Now on database admin')
+  })
+
+  it('completes collections after db., methods after a collection, and the sampled fields', async () => {
+    respondMongo(() => [200, DOCS])
+    const wrapper = mountMongo()
+    await flushPromises()
+    const input = wrapper.get('[data-test="sql-input"]')
+    const type = async (value, data) => {
+      await input.setValue(value)
+      input.element.selectionStart = input.element.selectionEnd = value.length
+      await input.trigger('input', { data })
+      return wrapper.findAll('[data-test="sql-suggest"] li .sq-label').map(item => item.text())
+    }
+    expect(await type('db.', '.')).toContain('orders')
+    expect(await type('db.orders.', '.')).toEqual(expect.arrayContaining(['find', 'aggregate', 'countDocuments']))
+    expect(await type('db.orders.find({ cu', 'u')).toContain('customer.email')
+    expect(await type('db.orders.aggregate([{ $gr', 'r')).toContain('$group')
+    // A field with a dot goes in quotes as a key.
+    await type('db.orders.find({ cu', 'u')
+    await input.trigger('keydown', { key: 'Tab' })
+    await flushPromises()
+    expect(input.element.value).toBe("db.orders.find({ 'customer.email'")
+  })
+})
