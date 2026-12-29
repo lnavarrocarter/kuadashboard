@@ -70,6 +70,7 @@ const { readDocuments: readMongoDocuments } = require('../lib/mongo/documents');
 const { runMongoConsole } = require('../lib/mongo/console');
 const { runRedisConsole } = require('../lib/redis/console');
 const { runDynamoConsole } = require('../lib/dynamodb/console');
+const { runFirestoreConsole } = require('../lib/firestore/console');
 const { readItems: readDynamoItems } = require('../lib/dynamodb/items');
 const { evaluateMongoAdvisor, readMongoAdvisorFacts } = require('../lib/mongo/advisor');
 const { createSqliteClient } = require('../lib/sqlite/client');
@@ -113,7 +114,7 @@ function requireSqlEngine(profile, what) {
 }
 // Engines with a query editor (#560; MongoDB #623, epic #628): every SQL engine, and the others as
 // their own editor arrives.
-const CONSOLE_ENGINES = new Set(['mongo', 'redis', 'dynamodb']);
+const CONSOLE_ENGINES = new Set(['mongo', 'redis', 'dynamodb', 'firestore']);
 function requireConsoleEngine(profile) {
   if (!isSqlEngine(profile) && !CONSOLE_ENGINES.has(profile.engine)) throw Object.assign(new Error(`The query editor is not available for ${NOT_SQL[profile.engine]} connections yet`), { kind: 'unsupported_engine' });
 }
@@ -989,10 +990,14 @@ function createMysqlRouter({
           // DynamoDB (#625): one PartiQL SELECT; a scan runs only once the person confirms it.
           : profile.engine === 'dynamodb'
             ? await runDynamoConsole(client.consoleSession, req.body || {}, { now })
-            : await runConsoleQuery(client.viewerSession || client.session, engineName(client), req.body || {}, { now });
+            // Firestore (#626): one chained read, parsed (never evaluated), with its billed reads.
+            : profile.engine === 'firestore'
+              ? await runFirestoreConsole(client.documentSession, req.body || {}, { now })
+              : await runConsoleQuery(client.viewerSession || client.session, engineName(client), req.body || {}, { now });
       const where = profile.engine === 'mongo' ? { engine: 'mongo', database: answer.database || null, collection: answer.collection || null }
         : profile.engine === 'redis' ? { engine: 'redis', database: answer.database || null }
-          : profile.engine === 'dynamodb' ? { engine: 'dynamodb', table: answer.table, index: answer.index || null, operation: answer.operation, ...(answer.confirm ? { confirm: answer.confirm } : { readUnits: answer.cost?.readUnits ?? null, usd: answer.cost?.usd ?? null, billing: answer.cost?.billing || null }) } : {};
+          : profile.engine === 'dynamodb' ? { engine: 'dynamodb', table: answer.table, index: answer.index || null, operation: answer.operation, ...(answer.confirm ? { confirm: answer.confirm } : { readUnits: answer.cost?.readUnits ?? null, usd: answer.cost?.usd ?? null, billing: answer.cost?.billing || null }) }
+            : profile.engine === 'firestore' ? { engine: 'firestore', collection: answer.collection || null, path: answer.path || null, group: Boolean(answer.group), reads: answer.cost?.reads ?? null, usd: answer.cost?.usd ?? null, billing: answer.cost?.billing || null, needsIndex: Boolean(answer.needsIndex) } : {};
       record(req, 'Database query run', { statement: answer.statement, rows: answer.rowCount, truncated: answer.truncated, elapsedMs: answer.elapsedMs, ...where });
       res.set('Cache-Control', 'no-store');
       res.json({ ...answer, readAt: new Date(now()).toISOString() });

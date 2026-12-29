@@ -78,9 +78,10 @@ export function lex(text) {
 
 /**
  * The statements in the text: split at top-level semicolons, and where a new line starts with
- * db, use or show (as a person types them, one after another, without semicolons).
+ * db, use or show (as a person types them, one after another, without semicolons). Firestore's
+ * editor (#626) passes its own first words.
  */
-export function splitStatements(text) {
+export function splitStatements(text, starters = ['db', 'use', 'show']) {
   const out = []
   let start = 0
   let depth = 0
@@ -103,7 +104,7 @@ export function splitStatements(text) {
     if (token.type === 'punct' && '([{'.includes(token.text)) depth++
     else if (token.type === 'punct' && ')]}'.includes(token.text)) depth = Math.max(0, depth - 1)
     else if (token.type === 'punct' && token.text === ';' && depth === 0) { add(token.start); start = token.end; previous = null; sawNewline = false; continue }
-    else if (token.type === 'word' && depth === 0 && sawNewline && previous && previous.text !== '.' && ['db', 'use', 'show'].includes(token.text)) {
+    else if (token.type === 'word' && depth === 0 && sawNewline && previous && previous.text !== '.' && starters.includes(token.text)) {
       const at = commentStart ?? token.start
       add(at)
       start = at
@@ -117,8 +118,8 @@ export function splitStatements(text) {
 }
 
 /** The statement under the cursor; past the end of one (on blank lines after it) the one before. */
-export function statementAt(text, position) {
-  const statements = splitStatements(text)
+export function statementAt(text, position, starters) {
+  const statements = splitStatements(text, starters)
   if (!statements.length) return null
   const inside = statements.find(item => position >= item.start && position <= item.end)
   if (inside) return inside

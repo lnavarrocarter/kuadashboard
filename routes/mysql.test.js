@@ -1306,7 +1306,15 @@ test('Firestore connections (#550): a GCP profile or the local emulator, structu
   const calls = [];
   const subject = await serve({
     resolveProfile: async id => profileOf({ id, engine: 'firestore', gcp: { profile: 'gcp-1' }, policy: { level: id === 'off' ? 0 : 1, id: 'structure', production: false, writeApproval: 'kua-ui' } }),
-    createClient: profile => ({ engine: profile.engine, session: 'firestore-session' }),
+    createClient: profile => ({ engine: profile.engine, session: 'firestore-session',
+      // The person's editor (#626) reads through the document session, billed per document.
+      documentSession: async fn => {
+        let reads = 0;
+        const call = async (name, input) => { calls.push(`console ${name} ${input.parent ?? ''}`); return [{ document: { name: 'projects/p/databases/(default)/documents/orders/o1', fields: { status: { stringValue: 'open' } } } }]; };
+        call.bill = n => { reads += n; };
+        const result = await fn(call, { engine: 'firestore', emulator: false });
+        return { ...result, cost: { reads, usd: reads * 3e-7 } };
+      } }),
     firestore: {
       overview: async session => { calls.push(`overview ${session}`); return { server: { engine: 'firestore', project: 'shop-prod' }, collections: { available: true, items: [{ name: 'orders' }] }, cost: { reads: 1, usd: 3e-7 } }; },
       schema: async (_session, name) => { calls.push(`collection ${name}`); return { schema: name, collection: { name } }; },
@@ -1329,5 +1337,16 @@ test('Firestore connections (#550): a GCP profile or the local emulator, structu
     assert.equal((await subject.request('/overview', { 'X-Profile-Id': 'off', 'X-KUA-Actor': 'mcp' })).status, 403);
     const refused = await subject.request('/query', agent, { sql: 'SELECT 1' });
     assert.ok([400, 403].includes(refused.status));
+
+    // The person's editor (#626), desktop only: a chained read with its reads; writes send nothing.
+    const TOKEN = 'route-test-desktop-token-0123456789abcdef';
+    require('../lib/desktopGate').desktopGate.setToken(TOKEN);
+    const desktop = { 'X-Profile-Id': 'f', 'X-KUA-Desktop-Token': TOKEN };
+    const read = await subject.request('/data/query', desktop, { sql: 'collection("orders").where("status", "==", "open")' });
+    assert.deepEqual([read.status, read.body.rows, read.body.cost.reads, read.body.cost.billing], [200, [['o1', 'open']], 1, 'on-demand']);
+    const before = calls.length;
+    assert.equal((await subject.request('/data/query', desktop, { sql: 'doc("orders/o1").delete()' })).body.code, 'invalid_query');
+    assert.equal(calls.length, before, 'nothing sent');
+    assert.equal((await subject.request('/data/query', { 'X-Profile-Id': 'f' }, { sql: 'collection("orders")' })).body.code, 'DESKTOP_REQUIRED');
   } finally { await subject.close(); }
 });
