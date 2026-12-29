@@ -93,7 +93,7 @@
               :schemas="overviewOf(tab.profileId).schemas?.items || []" :tables="overviewOf(tab.profileId).tables?.items || []"
               :initial-schema="tab.schema" :initial-table="tab.table" locked @pending="count => setPending(tab.id, count)" />
             <MysqlSqlEditor v-else-if="tab.kind === 'sql'" :profile-id="tab.profileId" :engine="engineOf(tab.profileId)" :draft-id="tab.id"
-              :schemas="overviewOf(tab.profileId).schemas?.items || []" :tables="overviewOf(tab.profileId).tables?.items || []"
+              :schemas="editorSchemas(tab.profileId)" :tables="editorTables(tab.profileId)"
               :initial-schema="tab.schema || ''" :initial-text="tab.text || ''" />
             <!-- Redis, MongoDB, DynamoDB and Firestore (#547, #548, #550) open their own view: keys, collections or tables. -->
             <component :is="ENGINE_VIEWS[engineOf(tab.profileId)]" v-else-if="tab.kind === 'engine' || (tab.kind === 'health' && notSql(tab.profileId))"
@@ -167,6 +167,7 @@ import { useEnvStore } from '../../stores/useEnvStore'
 import MysqlDataViewer from './MysqlDataViewer.vue'
 import MysqlErDiagram from './MysqlErDiagram.vue'
 import MysqlSqlEditor from './MysqlSqlEditor.vue'
+import { collectionRef } from '../../utils/mongoText'
 import MysqlTableStructure from './MysqlTableStructure.vue'
 import MysqlView from './MysqlView.vue'
 import DynamoView from './DynamoView.vue'
@@ -220,6 +221,11 @@ const overviewOf = id => conns[id]?.overview || {}
 // The engine is known from the list of connections before (or without) an overview.
 const engineOf = id => overviewOf(id).server?.engine || databaseEngineOf(id) || 'mysql'
 const notSql = id => Boolean(ENGINE_VIEWS[engineOf(id)])
+// Connections with a query editor (#560; MongoDB #623): SQL engines and MongoDB.
+const hasEditor = id => !notSql(id) || engineOf(id) === 'mongo'
+// What the editor completes from: SQL schemas and tables; MongoDB databases and the collections read so far.
+const editorSchemas = id => (engineOf(id) === 'mongo' ? schemasOf(id).map(item => ({ name: item.name })) : overviewOf(id).schemas?.items || [])
+const editorTables = id => (engineOf(id) === 'mongo' ? schemasOf(id).flatMap(item => item.tables) : overviewOf(id).tables?.items || [])
 
 /**
  * The tree of one connection, the same shape for every engine: schemas and their items. SQL
@@ -258,7 +264,7 @@ const tablesOf = (id, schema) => schemasOf(id).find(item => item.name === schema
 const activeTab = computed(() => tabs.value.find(tab => tab.id === activeId.value) || null)
 const newQueryTarget = computed(() => {
   const id = activeTab.value?.profileId || (connections.value.length === 1 ? connections.value[0].id : '')
-  return id && !notSql(id) ? id : ''
+  return id && hasEditor(id) ? id : ''
 })
 
 // ── The tree ─────────────────────────────────────────────────────────────────
@@ -396,8 +402,8 @@ function activate(id) {
   if ((tab.kind === 'structure' || tab.kind === 'diagram') && !notSql(tab.profileId)) loadDetail(tab)
 }
 function newQuery(profileId, schema = '', text = '') {
-  // Redis (#547) and MongoDB (#548) have no SQL: their keys and collections have their own sections.
-  if (!profileId || notSql(profileId)) return
+  // Redis, DynamoDB and Firestore have no editor yet (epic #628): their own sections read them.
+  if (!profileId || !hasEditor(profileId)) return
   const count = tabs.value.filter(tab => tab.kind === 'sql' && tab.profileId === profileId).length
   openTab({ kind: 'sql', profileId, schema, text, number: count + 1 })
 }
@@ -458,6 +464,7 @@ function tableMenu(event, id, schema, table) {
   if (notSql(id)) {
     return openMenu(event, [
       { id: 'open', icon: 'layout-list', label: t('databases.workspace.open'), run: () => openItem(id, schema, table) },
+      ...(engineOf(id) === 'mongo' ? [{ id: 'query', icon: 'file-code', label: t('databases.workspace.queryCollection'), run: () => newQuery(id, schema, `${collectionRef(table)}.find({})\n  .limit(100)`) }] : []),
       { id: 'copy', icon: 'copy', label: t('databases.workspace.copyName'), run: () => copy(engineOf(id) === 'mongo' ? `${schema}.${table}` : table) },
     ])
   }
@@ -469,7 +476,12 @@ function tableMenu(event, id, schema, table) {
   ])
 }
 function schemaMenu(event, id, schema) {
-  if (notSql(id)) return openMenu(event, [{ id: 'copy', icon: 'copy', label: t('databases.workspace.copyName'), run: () => copy(schema) }])
+  if (notSql(id)) {
+    return openMenu(event, [
+      ...(hasEditor(id) ? [{ id: 'query', icon: 'file-code', label: t('databases.workspace.newQuery'), run: () => newQuery(id, schema) }] : []),
+      { id: 'copy', icon: 'copy', label: t('databases.workspace.copyName'), run: () => copy(schema) },
+    ])
+  }
   openMenu(event, [
     { id: 'query', icon: 'file-code', label: t('databases.workspace.newQuery'), run: () => newQuery(id, schema) },
     { id: 'diagram', icon: 'network', label: t('databases.workspace.openDiagram'), run: () => openTab({ kind: 'diagram', profileId: id, schema }) },
@@ -479,6 +491,7 @@ function schemaMenu(event, id, schema) {
 function connectionMenu(event, id) {
   if (notSql(id)) {
     return openMenu(event, [
+      ...(hasEditor(id) ? [{ id: 'query', icon: 'file-code', label: t('databases.workspace.newQuery'), run: () => newQuery(id) }] : []),
       { id: 'overview', icon: 'layout-dashboard', label: t('databases.workspace.openOverview'), run: () => openEngine(id, 'overview') },
       { id: 'health', icon: 'activity', label: t('databases.workspace.openHealth'), run: () => openTab({ kind: 'health', profileId: id }) },
       { id: 'advisor', icon: 'lightbulb', label: t('databases.workspace.openAdvisor'), run: () => openEngine(id, 'advisor') },

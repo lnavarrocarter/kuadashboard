@@ -2,7 +2,7 @@
   <div class="sq" data-test="sql-editor">
     <div class="sq-bar">
       <label class="sq-field">
-        <span>{{ t('databases.data.schema') }}</span>
+        <span>{{ isMongo ? t('databases.sql.database') : t('databases.data.schema') }}</span>
         <select v-model="schema" class="ctrl-select" data-test="sql-schema" @change="saveDraft">
           <option v-for="name in schemaNames" :key="name" :value="name">{{ name }}</option>
         </select>
@@ -12,6 +12,9 @@
       </button>
       <button class="btn sm" type="button" :disabled="running || !text.trim()" data-test="sql-run-all" :title="t('databases.sql.runAllHint')" @click="runAll">
         <i data-lucide="list-end"></i> {{ t('databases.sql.runAll') }}
+      </button>
+      <button v-if="isMongo" class="btn sm" type="button" :disabled="running || !text.trim()" data-test="sql-explain" :title="t('databases.sql.explainHint')" @click="explainCurrent">
+        <i data-lucide="route"></i> {{ t('databases.sql.explain') }}
       </button>
       <button class="btn sm" type="button" :disabled="!text.trim()" data-test="sql-format" :title="t('databases.sql.formatHint')" @click="format">
         <i data-lucide="sparkles"></i> {{ t('databases.sql.format') }}
@@ -56,7 +59,7 @@
           <span v-if="statements.length > 1">{{ t('databases.sql.statementOf', { n: currentIndex + 1, total: statements.length }) }} ·</span>
           <span>{{ t('databases.sql.keys') }}</span>
           <span class="sq-spacer"></span>
-          <span class="text-dim">{{ t('databases.sql.readOnly') }}</span>
+          <span class="text-dim">{{ isMongo ? t('databases.sql.mongoReadOnly') : t('databases.sql.readOnly') }}</span>
         </div>
 
         <!-- Results: one tab per statement run -->
@@ -72,9 +75,15 @@
               <code class="sq-sql" :title="result.sql">{{ firstLine(result.sql) }}</code>
               <span class="sq-spacer"></span>
               <template v-if="!result.error && result.answer">
-                <span data-test="sql-rowcount">{{ t('databases.sql.rows', { n: result.answer.rowCount }) }}</span>
+                <span v-if="result.answer.statement === 'use'" data-test="sql-use">{{ t('databases.sql.switched', { name: result.answer.database }) }}</span>
+                <span v-else-if="result.answer.plan" data-test="sql-plan">{{ t('databases.sql.plan') }}</span>
+                <span v-else data-test="sql-rowcount">{{ t(isMongo ? 'databases.sql.documents' : 'databases.sql.rows', { n: result.answer.rowCount }) }}</span>
                 <span class="text-dim">· {{ result.answer.elapsedMs }} ms</span>
                 <span v-if="result.answer.truncated" class="sq-cut" data-test="sql-truncated">· {{ result.answer.truncated === 'bytes' ? t('databases.sql.cutBytes') : t('databases.sql.cutRows', { n: result.answer.limit }) }}</span>
+                <div v-if="result.answer.documents" class="sq-view" role="group" :aria-label="t('databases.sql.view')">
+                  <button class="btn sm" type="button" :class="{ active: view === 'table' }" data-test="sql-view-table" @click="view = 'table'"><i data-lucide="table"></i> {{ t('databases.sql.viewTable') }}</button>
+                  <button class="btn sm" type="button" :class="{ active: view === 'json' }" data-test="sql-view-json" @click="view = 'json'"><i data-lucide="braces"></i> JSON</button>
+                </div>
                 <button class="btn sm" type="button" data-test="sql-export-csv" @click="exportResult('csv')"><i data-lucide="download"></i> CSV</button>
                 <button class="btn sm" type="button" data-test="sql-export-json" @click="exportResult('json')"><i data-lucide="download"></i> JSON</button>
               </template>
@@ -96,7 +105,8 @@
               <span v-else class="text-dim">{{ t('databases.sql.write.noUndo') }}</span>
               <p v-if="result.write.undoError" class="alert-error" role="alert">{{ result.write.undoError }}</p>
             </div>
-            <div v-else-if="result.answer" class="sq-grid-wrap">
+            <pre v-else-if="result.answer && result.answer.documents && (view === 'json' || result.answer.plan)" class="sq-json" data-test="sql-json">{{ jsonOf(result.answer) }}</pre>
+            <div v-else-if="result.answer && result.answer.statement !== 'use'" class="sq-grid-wrap">
               <table class="cloud-table sq-grid" data-test="sql-grid">
                 <thead><tr><th class="sq-num">#</th><th v-for="(column, index) in result.answer.columns" :key="index" :title="column.table ? `${column.table}.${column.name}` : column.name">{{ column.name }}</th></tr></thead>
                 <tbody>
@@ -193,6 +203,7 @@ import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
 import { prettyValue } from '../../utils/dataEdits'
 import { KEYWORDS, SNIPPETS, completionContext, expandSnippet, formatSql, highlight, splitStatements, statementAt, writeKind } from '../../utils/sqlText'
+import * as mongoText from '../../utils/mongoText'
 
 const props = defineProps({
   profileId: { type: String, required: true },
@@ -209,7 +220,7 @@ const { t } = useI18n()
 const { apiFetch } = useApi()
 
 const HISTORY_MAX = 100
-const SYSTEM = new Set(['information_schema', 'performance_schema', 'mysql', 'sys', 'pg_catalog'])
+const SYSTEM = new Set(['information_schema', 'performance_schema', 'mysql', 'sys', 'pg_catalog', 'admin', 'config', 'local'])
 const draftKey = () => `kua.sqlEditor.draft.${props.profileId}${props.draftId ? `.${props.draftId}` : ''}`
 const historyKey = () => `kua.sqlEditor.history.${props.profileId}`
 const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback } catch { return fallback } }
@@ -221,6 +232,8 @@ const limit = ref(100)
 const running = ref(false)
 const needsDesktop = ref(false)
 const results = ref([])
+// MongoDB (#623): documents as a table (one column per top-level field) or as JSON.
+const view = ref('table')
 const activeResult = ref(0)
 const cell = ref(null)
 const history = ref([])
@@ -229,6 +242,8 @@ const historyFilter = ref('')
 const cursor = ref(0)
 const editorHeight = ref(220)
 const columnsBySchema = reactive({})
+// MongoDB (#623): the collections of each database, read with its fields when it is chosen.
+const collectionsBySchema = reactive({})
 const suggest = reactive({ items: [], active: 0, start: 0, top: 0, left: 0 })
 
 const input = ref(null)
@@ -239,13 +254,21 @@ const editorBox = ref(null)
 
 // SQLite (#549) quotes names with double quotes, as PostgreSQL does.
 const engineLexer = computed(() => (['postgres', 'sqlite'].includes(props.engine) ? 'postgres' : 'mysql'))
+const isMongo = computed(() => props.engine === 'mongo')
+/**
+ * The language of the connection (#623): SQL for MySQL, MariaDB, PostgreSQL and SQLite; mongosh
+ * for MongoDB. Each one splits, highlights and formats its own text.
+ */
+const lang = computed(() => (isMongo.value
+  ? { split: value => mongoText.splitStatements(value), at: (value, position) => mongoText.statementAt(value, position), highlight: value => mongoText.highlight(value), format: value => mongoText.formatMongo(value), writeKind: () => null, comment: '//' }
+  : { split: value => splitStatements(value, engineLexer.value), at: (value, position) => statementAt(value, position, engineLexer.value), highlight: value => highlight(value, engineLexer.value), format: value => formatSql(value, engineLexer.value), writeKind, comment: '--' }))
 const schemaNames = computed(() => props.schemas.map(item => item.name))
-const highlighted = computed(() => highlight(text.value, engineLexer.value))
+const highlighted = computed(() => lang.value.highlight(text.value))
 const lineCount = computed(() => text.value.split('\n').length)
 const cursorLine = computed(() => text.value.slice(0, cursor.value).split('\n').length)
-const statements = computed(() => splitStatements(text.value, engineLexer.value))
+const statements = computed(() => lang.value.split(text.value))
 const currentIndex = computed(() => {
-  const current = statementAt(text.value, cursor.value, engineLexer.value)
+  const current = lang.value.at(text.value, cursor.value)
   return Math.max(0, statements.value.findIndex(item => item.start === current?.start))
 })
 const result = computed(() => results.value[activeResult.value] || null)
@@ -255,7 +278,10 @@ const shownHistory = computed(() => {
   return filter ? history.value.filter(item => item.sql.toLowerCase().includes(filter)) : history.value
 })
 const suggestStyle = computed(() => ({ top: `${suggest.top}px`, left: `${suggest.left}px` }))
-const tablesInSchema = computed(() => props.tables.filter(item => item.schema === schema.value))
+const tablesInSchema = computed(() => {
+  const listed = props.tables.filter(item => item.schema === schema.value)
+  return listed.length || !isMongo.value ? listed : collectionsBySchema[schema.value] || []
+})
 
 // ── Draft, schema and history, per connection ────────────────────────────────
 function defaultSchema() {
@@ -296,20 +322,30 @@ async function loadColumns(name) {
   columnsBySchema[name] = []
   try {
     const described = await apiFetch(`/api/cloud/mysql/schemas/${encodeURIComponent(name)}`, { headers: { 'X-Profile-Id': props.profileId } })
-    columnsBySchema[name] = described?.columns?.items || []
+    // MongoDB (#623): the field paths KUA sampled from each collection, with their types.
+    if (isMongo.value) collectionsBySchema[name] = (described?.collections || []).map(item => ({ schema: name, name: item.name, type: item.type || 'collection' }))
+    columnsBySchema[name] = isMongo.value
+      ? (described?.collections || []).flatMap(item => (item.structure?.fields || []).map(field => ({ table: item.name, name: field.path, type: Object.keys(field.types || {}).join(' | ') })))
+      : described?.columns?.items || []
   } catch { delete columnsBySchema[name] }
 }
 
 // ── Running ──────────────────────────────────────────────────────────────────
-async function runOne(sql) {
+async function runOne(sql, { explain = false } = {}) {
   const started = Date.now()
   try {
     const answer = await apiFetch('/api/cloud/mysql/data/query', {
       method: 'POST',
       headers: { 'X-Profile-Id': props.profileId, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sql, schema: schema.value, limit: limit.value }),
+      body: JSON.stringify({ sql, schema: schema.value, limit: limit.value, ...(explain ? { explain: true } : {}) }),
     })
     needsDesktop.value = false
+    // use <database> (MongoDB): the next statements run there.
+    if (answer.statement === 'use') {
+      if (!schemaNames.value.includes(answer.database)) return { sql, error: t('databases.sql.unknownDatabase', { name: answer.database }) }
+      schema.value = answer.database
+      saveDraft()
+    }
     remember({ sql, schema: schema.value, at: new Date().toISOString(), ok: true, rows: answer.rowCount, ms: answer.elapsedMs })
     return { sql, answer }
   } catch (err) {
@@ -319,17 +355,17 @@ async function runOne(sql) {
   }
 }
 
-async function run(list) {
+async function run(list, { explain = false } = {}) {
   if (!list.length || running.value) return
   // One write on its own opens its review; among several statements, it stops the run.
-  if (list.length === 1 && writeKind(list[0])) return previewWrite(list[0])
+  if (list.length === 1 && lang.value.writeKind(list[0])) return previewWrite(list[0])
   running.value = true
   cell.value = null
   closeSuggest()
   const out = []
   try {
     for (const sql of list) {
-      const one = writeKind(sql) ? { sql, error: t('databases.sql.write.alone') } : await runOne(sql)
+      const one = lang.value.writeKind(sql) ? { sql, error: t('databases.sql.write.alone') } : await runOne(sql, { explain })
       out.push(one)
       results.value = [...out]
       activeResult.value = out.length - 1
@@ -404,14 +440,20 @@ async function undoWrite(result) {
 function runCurrent() {
   const el = input.value
   const selected = el && el.selectionEnd > el.selectionStart ? text.value.slice(el.selectionStart, el.selectionEnd) : ''
-  if (selected.trim()) return run(splitStatements(selected, engineLexer.value).map(item => item.text))
-  const current = statementAt(text.value, cursor.value, engineLexer.value)
+  if (selected.trim()) return run(lang.value.split(selected).map(item => item.text))
+  const current = lang.value.at(text.value, cursor.value)
   return run(current ? [current.text] : [])
+}
+// MongoDB (#623): the plan the server would choose for the statement under the cursor.
+function explainCurrent() {
+  onCursor()
+  const current = lang.value.at(text.value, cursor.value)
+  return run(current ? [current.text] : [], { explain: true })
 }
 const runAll = () => run(statements.value.slice(0, 20).map(item => item.text))
 
 function format() {
-  text.value = formatSql(text.value, engineLexer.value)
+  text.value = lang.value.format(text.value)
   saveDraft()
   nextTick(() => setCursor(text.value.length))
 }
@@ -472,14 +514,53 @@ function toggleComment() {
   let to = text.value.indexOf('\n', el.selectionEnd)
   if (to < 0) to = text.value.length
   const lines = text.value.slice(from, to).split('\n')
-  const commented = lines.every(line => /^\s*--/.test(line) || !line.trim())
-  const next = lines.map(line => (commented ? line.replace(/^(\s*)-- ?/, '$1') : line.trim() ? `-- ${line}` : line)).join('\n')
+  const mark = lang.value.comment
+  const commented = lines.every(line => line.trimStart().startsWith(mark) || !line.trim())
+  const next = lines.map(line => (commented ? line.replace(mark === '//' ? /^(\s*)\/\/ ?/ : /^(\s*)-- ?/, '$1') : line.trim() ? `${mark} ${line}` : line)).join('\n')
   replaceRange(from, to, next, from + next.length)
 }
 
 // ── Completion ───────────────────────────────────────────────────────────────
+// MongoDB (#623): collections after db., methods after a collection or a call, operators after $,
+// and otherwise the sampled fields of the collection the statement reads.
+function mongoSuggestions(forced, position) {
+  const context = mongoText.completionContext(text.value, position)
+  const prefix = context.prefix.toLowerCase()
+  if (!forced && !prefix && !['db', 'collection', 'cursor'].includes(context.where)) return null
+  const match = label => !prefix || label.toLowerCase().startsWith(prefix)
+  const items = []
+  const fields = (columnsBySchema[schema.value] || []).filter(field => field.table === context.collection)
+  if (context.where === 'db') {
+    for (const table of tablesInSchema.value) if (match(table.name)) items.push({ kind: 'table', label: table.name, detail: t('databases.sql.kind.collection') })
+    for (const name of mongoText.DB_METHODS) if (match(name)) items.push({ kind: 'keyword', label: name, detail: '()' })
+  } else if (context.where === 'collection') {
+    for (const name of mongoText.COLLECTION_METHODS) if (match(name)) items.push({ kind: 'keyword', label: name, detail: '()' })
+  } else if (context.where === 'cursor') {
+    for (const name of mongoText.CURSOR_METHODS) if (match(name)) items.push({ kind: 'keyword', label: name, detail: '()' })
+  } else if (context.where === 'operator') {
+    for (const name of mongoText.OPERATORS) if (match(name)) items.push({ kind: 'keyword', label: name })
+    for (const field of fields) if (match(`$${field.name}`)) items.push({ kind: 'column', label: `$${field.name}`, detail: field.type })
+  } else {
+    if (prefix.length >= 2 || forced) for (const snippet of mongoText.SNIPPETS) if (match(snippet.label)) items.push({ kind: 'snippet', label: snippet.label, detail: snippet.detail, snippet })
+    for (const field of fields) if (match(field.name)) items.push({ kind: 'column', label: field.name, detail: field.type })
+    for (const name of mongoText.CONSTRUCTORS) if (prefix && match(name)) items.push({ kind: 'keyword', label: name, detail: '()' })
+    if (prefix && match('db')) items.push({ kind: 'keyword', label: 'db' })
+  }
+  return { items, start: context.start }
+}
+
 function refreshSuggest(forced) {
   const position = input.value?.selectionStart ?? 0
+  if (isMongo.value) {
+    const found = mongoSuggestions(forced, position)
+    const unique = (found?.items || []).filter((item, index, all) => all.findIndex(other => other.kind === item.kind && other.label === item.label) === index).slice(0, 12)
+    if (!unique.length) { closeSuggest(); return }
+    suggest.items = unique
+    suggest.active = 0
+    suggest.start = found.start
+    placeSuggest(position)
+    return
+  }
   const context = completionContext(text.value, position, engineLexer.value)
   const prefix = context.prefix.toLowerCase()
   if (!forced && !prefix && !context.qualifier) { closeSuggest(); return }
@@ -521,6 +602,25 @@ function accept(item) {
   if (!item) return
   const position = input.value?.selectionStart ?? cursor.value
   let value = item.label
+  if (isMongo.value) {
+    // A field with dots or dashes goes in quotes as a key; collections and methods as they are.
+    if (item.kind === 'snippet') {
+      const context = mongoText.completionContext(text.value, position)
+      const collection = context.collection || tablesInSchema.value[0]?.name
+      const field = (columnsBySchema[schema.value] || []).find(column => column.table === collection && column.name !== '_id')?.name
+      value = mongoText.expandSnippet(item.snippet, { collection, other: tablesInSchema.value.find(table => table.name !== collection)?.name, field })
+    } else if (item.kind === 'column' && !item.label.startsWith('$') && /[^\w$]/.test(item.label)) value = `'${item.label.replace(/'/g, "\\'")}'`
+    else if (item.kind === 'table' && /[^\w$]/.test(item.label)) {
+      // db.<collection> needs an identifier: other names go through getCollection('…').
+      const dot = text.value.lastIndexOf('db', suggest.start)
+      replaceRange(dot, position, mongoText.collectionRef(item.label))
+      closeSuggest()
+      return
+    }
+    replaceRange(suggest.start, position, value)
+    closeSuggest()
+    return
+  }
   if (item.kind === 'snippet') {
     const firstTable = tablesInSchema.value[0]?.name
     const columns = (columnsBySchema[schema.value] || []).filter(column => column.table === firstTable)
@@ -542,11 +642,13 @@ function csvField(value) {
   const shown = String(value)
   return /[",\n\r]/.test(shown) ? `"${shown.replace(/"/g, '""')}"` : shown
 }
+// The documents (or the plan) as the server gave them, in relaxed Extended JSON.
+const jsonOf = answer => JSON.stringify(answer.plan || answer.documents, null, 2)
 function exportResult(formatName) {
   const answer = result.value?.answer
   if (!answer) return
   const names = answer.columns.map(column => column.name)
-  const content = formatName === 'csv'
+  const content = formatName === 'json' && answer.documents ? jsonOf(answer) : formatName === 'csv'
     ? [names.map(csvField).join(','), ...answer.rows.map(row => row.map(csvField).join(','))].join('\n')
     : JSON.stringify(answer.rows.map(row => Object.fromEntries(names.map((name, index) => [name, row[index]]))), null, 2)
   const link = document.createElement('a')
@@ -568,7 +670,7 @@ function stopResize() { resizeFrom = null; window.removeEventListener('mousemove
 
 onMounted(loadDraft)
 onBeforeUnmount(() => { stopResize(); clearTimeout(draftTimer); write(draftKey(), { text: text.value, schema: schema.value }) })
-watch(() => props.profileId, () => { Object.keys(columnsBySchema).forEach(key => delete columnsBySchema[key]); loadDraft() })
+watch(() => props.profileId, () => { for (const kept of [columnsBySchema, collectionsBySchema]) Object.keys(kept).forEach(key => delete kept[key]); loadDraft() })
 watch(schemaNames, names => { if (!names.includes(schema.value)) schema.value = defaultSchema() })
 watch(schema, name => loadColumns(name), { immediate: true })
 watch([results, activeResult, historyOpen, () => history.value.length, needsDesktop, review], () => nextTick(() => createIcons({ icons })), { deep: true })
@@ -614,6 +716,9 @@ defineExpose({ text, run, runCurrent, runAll })
 :deep(.sx-num) { color: var(--yellow); }
 :deep(.sx-com) { color: var(--text-dim); font-style: italic; }
 :deep(.sx-id) { color: var(--purple, #c4a7ff); }
+.sq-view { display: inline-flex; gap: 2px; }
+.sq-view .btn.active { background: var(--bg-hover, rgba(255, 255, 255, 0.08)); }
+.sq-json { margin: 0; padding: 10px 12px; max-height: 520px; overflow: auto; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; white-space: pre; }
 .sq-suggest { position: absolute; z-index: 5; margin: 0; padding: 4px 0; list-style: none; min-width: 260px; max-width: 480px; max-height: 240px; overflow: auto; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px rgb(0 0 0 / 35%); font-size: 12px; }
 .sq-suggest li { display: flex; gap: 8px; align-items: center; padding: 3px 8px; cursor: pointer; }
 .sq-suggest li.active { background: color-mix(in srgb, var(--accent) 22%, transparent); }

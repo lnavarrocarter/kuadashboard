@@ -9,6 +9,10 @@ description: "What changed in each KUA release: new features, fixes and upgrade 
 
 <!-- @unreleased -->
 
+### Added
+
+- **MongoDB query editor (#623):** **New query** now opens on MongoDB, Atlas and DocumentDB connections, databases and collections ("New query on this collection" starts with `db.<collection>.find({}).limit(100)`), and on a double click of the connection. It runs one mongosh statement at a time: `find` with `sort`, `skip`, `limit`, projection, `hint` and `collation`; `findOne`; `aggregate`, including `$lookup`, `$graphLookup` and `$unionWith` across the collections the user may read; `countDocuments`, `estimatedDocumentCount` and `distinct`; `show dbs`, `show collections` and `use <database>`, with `ObjectId()`, `ISODate()`, `NumberLong()`, `NumberDecimal()`, `UUID()` and regular expressions. KUA parses the text and never evaluates it, in KUA or on the server: every write method, `$out`, `$merge`, `$where`, `$function` and `$accumulator` is refused before anything is sent, and the client checks again. Reads stop after the rows asked for (up to 500) with a 10 s time limit, and show as a table (one column per top-level field) or as relaxed Extended JSON; **Explain** shows the query planner's choice, and the server's own message explains a query it refused. Completion offers collections after `db.`, methods, `$` operators and stages, and the fields KUA sampled from the collection; Format lays out pipelines. The audit log records the kind of statement, the database, the collection and the document count, never the query or a value. Agents keep their own masked, level-2 reads. No cloud cost.
+
 ## v2.2.0 (2026-12-26)
 
 ### Added
