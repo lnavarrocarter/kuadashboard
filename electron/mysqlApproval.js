@@ -17,6 +17,11 @@ const MAX_SHOWN_SQL = 4000;
 // shows its start; KUA → MySQL → Requests shows all of it.
 const MAX_SHOWN_UNDO = 1500;
 
+// Approving several requests at once (#632): at most as many as one connection may keep pending,
+// and only as much SQL as one native dialog shows readably. Each statement is still shown whole.
+const MAX_BATCH = 20;
+const MAX_BATCH_SQL = 12000;
+
 const sha256 = text => crypto.createHash('sha256').update(text).digest('hex');
 const oneLine = text => String(text || '').replace(UNSAFE_TEXT_ALL, '').replace(/\s+/g, ' ').trim();
 
@@ -67,15 +72,100 @@ function approvalDialog(plan) {
   };
 }
 
+/** The warnings of one plan, in the batch dialog: the same facts as approvalDialog, on one line. */
+function batchFacts(plan) {
+  const redis = plan.engine === 'redis';
+  return [
+    plan.environment === 'production' ? 'PRODUCTION' : 'not production',
+    `risk ${plan.risk?.level || 'unknown'}`,
+    redis ? '1 key, unchanged since the request' : plan.kind === 'ddl' ? 'rows not counted (DDL)' : `rows ${plan.expectedRows ?? 'unknown'}`,
+    ...(plan.kind === 'ddl' ? ['DDL commits at once and cannot be rolled back'] : []),
+    ...(plan.cascades?.length ? [`foreign keys also change: ${plan.cascades.map(cascade => cascade.table).join(', ')}`] : []),
+    ...(plan.triggers?.length ? [`triggers run: ${plan.triggers.map(trigger => trigger.name).join(', ')}`] : []),
+    ...(redis && plan.notes?.includes('redis_set_drops_ttl') ? ['SET without EX removes the TTL'] : []),
+  ].join(' · ');
+}
+
+function batchDialog(plans) {
+  const requesters = new Set(plans.map(plan => (plan.requestedBy === 'mcp' ? 'an AI agent (MCP)' : 'a program using the KUA API')));
+  const detail = [
+    `KUA applies them one at a time, in this order, each only if it is unchanged since the request. It stops at the first one that fails: the ones after it stay pending.`,
+    '',
+    ...plans.flatMap((plan, index) => {
+      const reason = oneLine(plan.reason).slice(0, 200);
+      return [
+        `${index + 1}. ${(plan.ddl || plan.kind).toUpperCase()} on ${oneLine(plan.table.schema)}.${oneLine(plan.table.name)} — ${batchFacts(plan)}`,
+        plan.sql,
+        ...(reason ? [`Reason, not checked by KUA: "${reason}"`] : []),
+        '',
+      ];
+    }),
+    `Requested by ${[...requesters].join(' and ')}.`,
+  ];
+  return {
+    type: 'warning',
+    title: `Apply ${plans.length} database changes`,
+    message: `Apply these ${plans.length} changes, in this order?`,
+    detail: detail.join('\n'),
+    buttons: ['Cancel', `Apply ${plans.length} changes`],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  };
+}
+
+function trustedSender({ sender, senderUrl, backendUrl, window }) {
+  if (!window || sender !== window.webContents) return false;
+  try { return new URL(senderUrl).origin === new URL(backendUrl).origin; } catch { return false; }
+}
+
+/**
+ * Several pending requests behind one native confirmation (#632). Each plan is read again from the
+ * server, shown whole, and applied with the hash of what was shown, oldest first; the first one that
+ * does not apply stops the rest. Undos (KUA's own, shown cut) are approved one by one.
+ * Answers { results: [{ id, plan } | { id, error, code } | { id, skipped }], stopped }.
+ */
+async function approveMysqlChanges({ sender, senderUrl, backendUrl, window, planIds, askBackend, showMessageBox }) {
+  if (!trustedSender({ sender, senderUrl, backendUrl, window })) return { error: 'Not allowed', code: 'forbidden' };
+  if (!Array.isArray(planIds) || !planIds.length || planIds.length > MAX_BATCH || planIds.some(id => typeof id !== 'string' || !PLAN_ID.test(id)) || new Set(planIds).size !== planIds.length) {
+    return { error: `Choose between 1 and ${MAX_BATCH} changes`, code: 'invalid' };
+  }
+  const plans = [];
+  for (const planId of planIds) {
+    const found = await askBackend('mysql:get-change', planId);
+    if (found.error) return found;
+    const plan = found.plan;
+    if (plan.status !== 'pending') continue;
+    if (plan.revertOf) return { error: 'An undo is approved on its own: approve it from its card', code: 'invalid' };
+    if (typeof plan.sql !== 'string' || plan.sql.length > MAX_SHOWN_SQL || UNSAFE_TEXT.test(plan.sql.replace(/[\t\n\r]/g, ' '))) {
+      return { error: 'A change in the list cannot be shown whole: reject it', code: 'invalid', planId };
+    }
+    plans.push(plan);
+  }
+  if (!plans.length) return { results: [], stopped: false };
+  if (plans.reduce((sum, plan) => sum + plan.sql.length, 0) > MAX_BATCH_SQL) {
+    return { error: 'These statements are too long to show in one confirmation: approve the longest ones one by one', code: 'too_long' };
+  }
+  plans.sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+  const { response } = await showMessageBox(window, batchDialog(plans));
+  if (response !== 1) return { cancelled: true };
+  const results = [];
+  let stopped = false;
+  for (const plan of plans) {
+    if (stopped) { results.push({ id: plan.id, skipped: true }); continue; }
+    const outcome = await askBackend('mysql:apply-change', plan.id, { sqlHash: sha256(plan.sql) });
+    results.push(outcome.error ? { id: plan.id, error: outcome.error, code: outcome.code } : { id: plan.id, plan: outcome.plan });
+    if (outcome.error || outcome.plan?.status !== 'applied') stopped = true;
+  }
+  return { results, stopped };
+}
+
 /**
  * `window` is the KUA window and `backendUrl` the KUA server it shows; `askBackend(type, planId,
  * extra)` talks to the forked server; `showMessageBox(window, options)` is Electron's dialog.
  */
 async function approveMysqlChange({ sender, senderUrl, backendUrl, window, planId, askBackend, showMessageBox }) {
-  if (!window || sender !== window.webContents) return { error: 'Not allowed', code: 'forbidden' };
-  let sameOrigin = false;
-  try { sameOrigin = new URL(senderUrl).origin === new URL(backendUrl).origin; } catch { /* not a URL */ }
-  if (!sameOrigin) return { error: 'Not allowed', code: 'forbidden' };
+  if (!trustedSender({ sender, senderUrl, backendUrl, window })) return { error: 'Not allowed', code: 'forbidden' };
   if (typeof planId !== 'string' || !PLAN_ID.test(planId)) return { error: 'Invalid change', code: 'invalid' };
   const found = await askBackend('mysql:get-change', planId);
   if (found.error) return found;
@@ -91,4 +181,4 @@ async function approveMysqlChange({ sender, senderUrl, backendUrl, window, planI
   return askBackend('mysql:apply-change', planId, { sqlHash: sha256(plan.sql) });
 }
 
-module.exports = { approveMysqlChange, approvalDialog };
+module.exports = { MAX_BATCH, MAX_BATCH_SQL, approveMysqlChange, approveMysqlChanges, approvalDialog, batchDialog };

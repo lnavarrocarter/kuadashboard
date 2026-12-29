@@ -140,6 +140,53 @@ describe('MysqlChanges (#534)', () => {
     expect(wrapper.get('[role="alert"]').text()).toBe('KUA server did not answer')
   })
 
+  it('approve all (#632): one confirmation for the pending requests of this connection, oldest first', async () => {
+    const newer = { ...PLAN, id: '22222222-3333-4444-5555-666666666666', createdAt: '2026-12-23T13:00:00Z' }
+    const other = { ...PLAN, id: '33333333-4444-5555-6666-777777777777', profileId: 'm2' }
+    const undo = { ...PLAN, id: '44444444-5555-6666-7777-888888888888', revertOf: PLAN.id }
+    const noWriter = { ...PLAN, id: '55555555-6666-7777-8888-999999999999', canApply: false }
+    let stored = [newer, PLAN, other, undo, noWriter]
+    const calls = respond(() => [200, { changes: stored }])
+    window.kuaElectron = {
+      approveMysqlChange: vi.fn(),
+      approveMysqlChanges: vi.fn(async ids => {
+        stored = stored.map(plan => (plan.id === ids[0] ? { ...plan, status: 'applied', affectedRows: 2 } : plan))
+        return { results: [{ id: ids[0], plan: stored.find(plan => plan.id === ids[0]) }, { id: ids[1], error: 'Rows changed since the request', code: 'row_changed' }], stopped: true }
+      }),
+    }
+    const wrapper = mount(MysqlChanges, { props: { profileId: 'm1' } })
+    await flushPromises()
+    const button = wrapper.get('[data-test="mysql-changes-approve-all"]')
+    expect(button.text()).toBe('Approve all (2)…')
+    await button.trigger('click')
+    await flushPromises()
+    expect(window.kuaElectron.approveMysqlChanges).toHaveBeenCalledWith([PLAN.id, newer.id])
+    expect(calls.every(call => call.method === 'GET'), 'the approval never goes through fetch').toBe(true)
+    expect(wrapper.get('[data-test="mysql-changes-batch-outcome"]').text()).toBe('Applied 1, then stopped at shop.orders: Rows changed since the request. 0 more still wait for you.')
+  })
+
+  it('approve all: hidden with one request or in the browser; a batch too long to show says so', async () => {
+    respond(() => [200, { changes: [PLAN] }])
+    window.kuaElectron = { approveMysqlChange: vi.fn(), approveMysqlChanges: vi.fn() }
+    const single = mount(MysqlChanges, { props: { profileId: 'm1' } })
+    await flushPromises()
+    expect(single.find('[data-test="mysql-changes-approve-all"]').exists()).toBe(false)
+
+    const two = [PLAN, { ...PLAN, id: '22222222-3333-4444-5555-666666666666' }]
+    respond(() => [200, { changes: two }])
+    delete window.kuaElectron
+    const browser = mount(MysqlChanges, { props: { profileId: 'm1' } })
+    await flushPromises()
+    expect(browser.find('[data-test="mysql-changes-approve-all"]').exists()).toBe(false)
+
+    window.kuaElectron = { approveMysqlChange: vi.fn(), approveMysqlChanges: vi.fn(async () => ({ error: 'x', code: 'too_long' })) }
+    const desktop = mount(MysqlChanges, { props: { profileId: 'm1' } })
+    await flushPromises()
+    await desktop.get('[data-test="mysql-changes-approve-all"]').trigger('click')
+    await flushPromises()
+    expect(desktop.get('[role="alert"]').text()).toContain('too long to show in one confirmation')
+  })
+
   it('shows the online DDL estimate of a DDL request', async () => {
     const ddl = { ...PLAN, kind: 'ddl', ddl: 'alter table', sql: 'ALTER TABLE shop.orders MODIFY total DECIMAL(12,2)', dryRun: { available: false }, ddlImpact: { algorithm: 'copy', lock: 'shared', rebuild: false, enforced: null } }
     respond(() => [200, { changes: [ddl] }])

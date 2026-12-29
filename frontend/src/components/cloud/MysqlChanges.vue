@@ -7,9 +7,13 @@
           {{ t(`mysql.changes.filter.${filter}`) }}<span v-if="filter === 'pending' && pendingCount"> ({{ pendingCount }})</span>
         </button>
       </div>
+      <button v-if="canApproveAll && batchable.length > 1" type="button" class="btn btn-primary sm" :disabled="Boolean(busy)" data-test="mysql-changes-approve-all" @click="approveAll">
+        {{ t('mysql.changes.approveAll', { count: batchable.length }) }}
+      </button>
       <p class="text-dim my-hint">{{ t('mysql.changes.intro') }}</p>
     </div>
     <p v-if="error" class="alert-error" role="alert">{{ error }}</p>
+    <p v-if="batchOutcome" :class="batchOutcome.stopped ? 'alert-error' : 'my-outcome'" role="status" data-test="mysql-changes-batch-outcome">{{ batchOutcome.text }}</p>
     <p v-if="!loading && !visible.length" class="text-dim" data-test="mysql-changes-empty">{{ t(statusFilter === 'pending' ? 'mysql.changes.nonePending' : 'mysql.changes.none') }}</p>
 
     <article v-for="plan in visible" :key="plan.id" class="my-change" :class="[`risk-${plan.risk?.level}`, `status-${plan.status}`]" :data-test="`mysql-change-${plan.id}`">
@@ -111,6 +115,15 @@ const error = ref('')
 const busy = ref('')
 
 const canApprove = computed(() => typeof window !== 'undefined' && typeof window.kuaElectron?.approveMysqlChange === 'function')
+// Approve all (#632): one native confirmation for the pending requests shown, up to 20, oldest
+// first. Undos are approved from their own card, and a request with no write user cannot apply.
+const MAX_BATCH = 20
+const canApproveAll = computed(() => typeof window !== 'undefined' && typeof window.kuaElectron?.approveMysqlChanges === 'function')
+const batchable = computed(() => plans.value
+  .filter(plan => plan.status === 'pending' && plan.canApply && !plan.revertOf && (!props.profileId || plan.profileId === props.profileId))
+  .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')))
+  .slice(0, MAX_BATCH))
+const batchOutcome = ref(null)
 const visible = computed(() => plans.value.filter(plan => statusFilter.value === 'all' || plan.status === 'pending'))
 const pendingCount = computed(() => plans.value.filter(plan => plan.status === 'pending').length)
 const connectionName = id => envStore.mysqlProfiles?.find(profile => profile.id === id)?.name || id
@@ -163,6 +176,35 @@ async function approve(plan) {
   } finally {
     busy.value = ''
   }
+}
+
+async function approveAll() {
+  const ids = batchable.value.map(plan => plan.id)
+  busy.value = 'all'
+  error.value = ''
+  batchOutcome.value = null
+  try {
+    const result = await window.kuaElectron.approveMysqlChanges(ids)
+    if (result?.cancelled) return
+    if (result?.error) throw new Error(result.code === 'too_long' ? t('mysql.changes.approveAllTooLong') : result.error)
+    const results = result?.results || []
+    results.forEach(item => { if (item.plan) settle(item.plan) })
+    const applied = results.filter(item => item.plan?.status === 'applied').length
+    const failed = results.find(item => item.error || (item.plan && item.plan.status !== 'applied'))
+    const left = results.filter(item => item.skipped).length
+    batchOutcome.value = failed
+      ? { stopped: true, text: t('mysql.changes.approveAllStopped', { applied, table: tableOf(failed.id), error: failed.error || failed.plan?.error || t(`mysql.changes.status.${failed.plan.status}`), left }) }
+      : { stopped: false, text: t('mysql.changes.approveAllDone', { applied }) }
+    await load()
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    busy.value = ''
+  }
+}
+const tableOf = id => {
+  const plan = plans.value.find(item => item.id === id)
+  return plan ? `${plan.table.schema}.${plan.table.name}` : id
 }
 
 async function reject(plan) {
