@@ -610,7 +610,7 @@ function accept(item) {
       const collection = context.collection || tablesInSchema.value[0]?.name
       const field = (columnsBySchema[schema.value] || []).find(column => column.table === collection && column.name !== '_id')?.name
       value = mongoText.expandSnippet(item.snippet, { collection, other: tablesInSchema.value.find(table => table.name !== collection)?.name, field })
-    } else if (item.kind === 'column' && !item.label.startsWith('$') && /[^\w$]/.test(item.label)) value = `'${item.label.replace(/'/g, "\\'")}'`
+    } else if (item.kind === 'column' && !item.label.startsWith('$') && /[^\w$]/.test(item.label)) value = mongoText.quoteSingle(item.label)
     else if (item.kind === 'table' && /[^\w$]/.test(item.label)) {
       // db.<collection> needs an identifier: other names go through getCollection('…').
       const dot = text.value.lastIndexOf('db', suggest.start)

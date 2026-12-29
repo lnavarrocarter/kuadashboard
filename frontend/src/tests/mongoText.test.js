@@ -55,3 +55,12 @@ describe('mongoText (#623)', () => {
     expect(collectionRef('stats')).toBe("db.getCollection('stats')")
   })
 })
+
+describe('mongoText quoting (CodeQL js/incomplete-sanitization)', () => {
+  it('escapes backslashes before quotes in names it puts in strings', async () => {
+    const { quoteSingle, collectionRef, expandSnippet } = await import('../utils/mongoText')
+    expect(quoteSingle("a\\'b")).toBe("'a\\\\\\'b'")
+    expect(collectionRef('x\\')).toBe("db.getCollection('x\\\\')")
+    expect(expandSnippet({ body: 'db.${collection}.find()' }, { collection: "o'k\\" })).toBe("db.getCollection('o\\'k\\\\').find()")
+  })
+})
