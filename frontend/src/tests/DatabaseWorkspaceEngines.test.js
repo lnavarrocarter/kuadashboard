@@ -16,7 +16,7 @@ const PROFILES = [
 ]
 const OVERVIEWS = {
   mg: { server: { engine: 'mongo', version: '8.0.4' }, policy: { level: 1 }, databases: [{ name: 'shop', system: false }, { name: 'admin', system: true }] },
-  dy: { server: { engine: 'dynamodb', version: 'DynamoDB', region: 'eu-west-1' }, policy: { level: 1 }, tables: { available: true, items: [{ name: 'orders', items: 12 }, { name: 'users', items: 3 }] }, totals: { tables: 2, items: 15, sizeBytes: 0, onDemand: 2 } },
+  dy: { server: { engine: 'dynamodb', version: 'DynamoDB', region: 'eu-west-1' }, policy: { level: 1 }, tables: { available: true, items: [{ name: 'orders', items: 12, partition: { name: 'customer', type: 'S' }, sort: { name: 'at', type: 'S' }, globalIndexes: [{ name: 'byStatus', partition: { name: 'status', type: 'S' }, sort: null }], localIndexes: [] }, { name: 'users', items: 3 }] }, totals: { tables: 2, items: 15, sizeBytes: 0, onDemand: 2 } },
   rd: { server: { engine: 'redis', version: '7.4.1' }, policy: { level: 1 }, keyspace: [{ db: 0, keys: 40 }, { db: 3, keys: 2 }] },
 }
 const MONGO_DB = { schema: 'shop', database: 'shop', collections: [{ name: 'customers', type: 'collection', count: 5000, indexes: [], fields: [] }] }
@@ -87,7 +87,8 @@ describe('DatabaseWorkspace with MongoDB, DynamoDB and Redis', () => {
     await wrapper.get('[data-test="dbw-table-dy-eu-west-1-orders"]').trigger('click')
     await flushPromises()
     expect(wrapper.findComponent({ name: 'DynamoView' }).props()).toMatchObject({ profileId: 'dy', activeService: 'tables', focus: { table: 'orders' } })
-    expect(wrapper.find('[data-test="dbw-new-query"]').exists()).toBe(false)
+    // DynamoDB has a PartiQL editor (#625): the tab bar offers a new query on its connection.
+    expect(wrapper.find('[data-test="dbw-new-query"]').exists()).toBe(true)
 
     await wrapper.get('[data-test="dbw-schema-rd-keyspace"]').trigger('click')
     await wrapper.get('[data-test="dbw-table-rd-keyspace-db3"]').trigger('click')
@@ -96,7 +97,7 @@ describe('DatabaseWorkspace with MongoDB, DynamoDB and Redis', () => {
 
     await wrapper.get('[data-test="dbw-conn-mg"]').trigger('contextmenu')
     const items = wrapper.findAll('[data-test^="dbw-menu-"]').map(item => item.attributes('data-test'))
-    // MongoDB (#623) and Redis (#624) have a query editor; DynamoDB does not yet.
+    // MongoDB (#623), Redis (#624) and DynamoDB (#625) have a query editor.
     expect(items).toEqual(['dbw-menu-query', 'dbw-menu-overview', 'dbw-menu-health', 'dbw-menu-advisor', 'dbw-menu-refresh', 'dbw-menu-edit'])
     await wrapper.get('[data-test="dbw-menu-health"]').trigger('click')
     await flushPromises()
@@ -120,9 +121,22 @@ describe('DatabaseWorkspace with MongoDB, DynamoDB and Redis', () => {
     expect(editor.props('schemas').map(item => item.name).sort()).toEqual(['admin', 'shop'])
     expect(editor.props('tables')).toEqual([{ schema: 'shop', name: 'customers', type: 'collection', estimatedRows: 5000 }])
     expect(wrapper.get('[data-test="sql-schema"]').element.value).toBe('shop')
-    // DynamoDB still has no editor: no New query on its connection.
-    await wrapper.get('[data-test="dbw-conn-dy"]').trigger('contextmenu')
-    expect(wrapper.findAll('[data-test^="dbw-menu-"]').map(item => item.attributes('data-test'))).not.toContain('dbw-menu-query')
+  })
+
+  it('DynamoDB: "New query on this table" opens a PartiQL editor by the partition key (#625)', async () => {
+    respond()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    await openAll(wrapper)
+    await wrapper.get('[data-test="dbw-schema-dy-eu-west-1"]').trigger('click')
+    await wrapper.get('[data-test="dbw-table-dy-eu-west-1-orders"]').trigger('contextmenu')
+    expect(wrapper.findAll('[data-test^="dbw-menu-"]').map(item => item.attributes('data-test'))).toEqual(['dbw-menu-open', 'dbw-menu-query', 'dbw-menu-copy'])
+    await wrapper.get('[data-test="dbw-menu-query"]').trigger('click')
+    await flushPromises()
+    const editor = wrapper.findComponent({ name: 'MysqlSqlEditor' })
+    expect(editor.props()).toMatchObject({ profileId: 'dy', engine: 'dynamodb', initialSchema: 'eu-west-1', initialText: 'SELECT *\nFROM "orders"\nWHERE "customer" = \'\';' })
+    expect(editor.props('schemas')).toEqual([{ name: 'eu-west-1' }])
+    expect(editor.props('tables')[0]).toMatchObject({ schema: 'eu-west-1', name: 'orders', partition: { name: 'customer', type: 'S' } })
   })
 
   it('Redis: "New query on this database" opens a command editor in that database (#624)', async () => {

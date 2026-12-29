@@ -2,7 +2,7 @@
   <div class="sq" data-test="sql-editor">
     <div class="sq-bar">
       <label class="sq-field">
-        <span>{{ isMongo || isRedis ? t('databases.sql.database') : t('databases.data.schema') }}</span>
+        <span>{{ isDynamo ? t('databases.sql.region') : isMongo || isRedis ? t('databases.sql.database') : t('databases.data.schema') }}</span>
         <select v-model="schema" class="ctrl-select" data-test="sql-schema" @change="saveDraft">
           <option v-for="name in schemaNames" :key="name" :value="name">{{ name }}</option>
         </select>
@@ -59,7 +59,7 @@
           <span v-if="statements.length > 1">{{ t('databases.sql.statementOf', { n: currentIndex + 1, total: statements.length }) }} ·</span>
           <span>{{ t('databases.sql.keys') }}</span>
           <span class="sq-spacer"></span>
-          <span class="text-dim">{{ isRedis ? t('databases.sql.redisReadOnly') : isMongo ? t('databases.sql.mongoReadOnly') : t('databases.sql.readOnly') }}</span>
+          <span class="text-dim">{{ isDynamo ? t('databases.sql.dynamoReadOnly') : isRedis ? t('databases.sql.redisReadOnly') : isMongo ? t('databases.sql.mongoReadOnly') : t('databases.sql.readOnly') }}</span>
         </div>
 
         <!-- Results: one tab per statement run -->
@@ -77,14 +77,18 @@
               <template v-if="!result.error && result.answer">
                 <span v-if="switches(result.answer)" data-test="sql-use">{{ t('databases.sql.switched', { name: result.answer.database }) }}</span>
                 <span v-else-if="result.answer.plan" data-test="sql-plan">{{ t('databases.sql.plan') }}</span>
-                <span v-else data-test="sql-rowcount">{{ t(isMongo ? 'databases.sql.documents' : isRedis ? 'databases.sql.items' : 'databases.sql.rows', { n: result.answer.rowCount }) }}</span>
+                <span v-else-if="!result.answer.confirm" data-test="sql-rowcount">{{ t(isMongo ? 'databases.sql.documents' : isRedis || isDynamo ? 'databases.sql.items' : 'databases.sql.rows', { n: result.answer.rowCount }) }}</span>
+                <!-- DynamoDB (#625): whether DynamoDB ran it as a Query or a Scan, and what it cost -->
+                <span v-if="isDynamo && result.answer.operation" :class="['badge', `sq-op-${result.answer.operation}`]" data-test="sql-operation">{{ result.answer.operation === 'query' ? 'Query' : 'Scan' }}</span>
+                <span v-if="result.answer.cost" class="text-dim" data-test="sql-cost">· {{ costText(result.answer.cost) }}</span>
                 <span class="text-dim">· {{ result.answer.elapsedMs }} ms</span>
                 <span v-if="result.answer.truncated" class="sq-cut" data-test="sql-truncated">· {{ result.answer.truncated === 'bytes' ? t('databases.sql.cutBytes') : t('databases.sql.cutRows', { n: result.answer.limit }) }}</span>
                 <!-- Redis (#624): SCAN and its family answer a cursor; the next page asks again from it -->
-                <template v-if="result.answer.cursor !== undefined">
+                <template v-if="isRedis && result.answer.cursor !== undefined">
                   <span class="text-dim" data-test="sql-cursor">· {{ result.answer.cursor === '0' ? t('databases.sql.scanDone') : t('databases.sql.cursor', { cursor: result.answer.cursor }) }}</span>
-                  <button v-if="result.answer.cursor !== '0' && nextPage(result)" class="btn sm" type="button" :disabled="running" data-test="sql-next-page" @click="run([nextPage(result)])"><i data-lucide="chevron-right"></i> {{ t('databases.sql.nextPage') }}</button>
+                  <button v-if="result.answer.cursor !== '0' && nextPage(result)" class="btn sm" type="button" :disabled="running" data-test="sql-next-page" @click="runNext(result)"><i data-lucide="chevron-right"></i> {{ t('databases.sql.nextPage') }}</button>
                 </template>
+                <button v-if="isDynamo && result.answer.cursor" class="btn sm" type="button" :disabled="running" data-test="sql-next-page" @click="runNext(result)"><i data-lucide="chevron-right"></i> {{ t('databases.sql.nextPage') }}</button>
                 <div v-if="result.answer.documents" class="sq-view" role="group" :aria-label="t('databases.sql.view')">
                   <button class="btn sm" type="button" :class="{ active: view === 'table' }" data-test="sql-view-table" @click="view = 'table'"><i data-lucide="table"></i> {{ t('databases.sql.viewTable') }}</button>
                   <button class="btn sm" type="button" :class="{ active: view === 'json' }" data-test="sql-view-json" @click="view = 'json'"><i data-lucide="braces"></i> JSON</button>
@@ -94,6 +98,13 @@
               </template>
             </div>
             <p v-if="result.error" class="alert-error sq-error" role="alert" data-test="sql-error">{{ result.error }}</p>
+            <!-- DynamoDB (#625): a statement that scans the table runs only once the person says so -->
+            <div v-else-if="result.answer && result.answer.confirm === 'scan'" class="gcloud-info-box sq-scan" data-test="sql-scan-confirm">
+              <p><strong>{{ t('databases.sql.scan.title', { table: result.answer.index ? `${result.answer.table}.${result.answer.index}` : result.answer.table }) }}</strong></p>
+              <p>{{ t(`databases.sql.scan.reason.${result.answer.reason}`, { key: result.answer.partitionKey || '' }) }}</p>
+              <p data-test="sql-scan-estimate">{{ scanEstimate(result.answer) }}</p>
+              <button class="btn sm" type="button" :disabled="running" data-test="sql-scan-run" @click="run([result.sql], { extra: { confirmScan: true } })"><i data-lucide="play"></i> {{ t('databases.sql.scan.run') }}</button>
+            </div>
             <div v-else-if="result.write" class="sq-written" data-test="sql-written">
               <i data-lucide="check"></i>
               <span data-test="sql-written-text">{{ t(`databases.sql.write.done.${result.write.op}`, { n: result.write.rows, table: `${result.write.schema}.${result.write.table}` }) }}</span>
@@ -259,10 +270,13 @@ const measure = ref(null)
 const editorBox = ref(null)
 
 // SQLite (#549) quotes names with double quotes, as PostgreSQL does; SQL Server (#627) has its own.
-const engineLexer = computed(() => (props.engine === 'mssql' ? 'mssql' : ['postgres', 'sqlite'].includes(props.engine) ? 'postgres' : 'mysql'))
+// DynamoDB's PartiQL (#625) quotes names with double quotes too.
+const engineLexer = computed(() => (props.engine === 'mssql' ? 'mssql' : ['postgres', 'sqlite', 'dynamodb'].includes(props.engine) ? 'postgres' : 'mysql'))
 const isMongo = computed(() => props.engine === 'mongo')
 // Redis and Valkey (#624): one read command per line, in the tab's database.
 const isRedis = computed(() => ['redis', 'valkey'].includes(props.engine))
+// DynamoDB (#625): PartiQL SELECT, with its cost, and a scan only once confirmed.
+const isDynamo = computed(() => props.engine === 'dynamodb')
 // A database a SELECT moved to that the tree does not list (it holds no keys yet).
 const extraSchemas = ref([])
 /**
@@ -271,6 +285,9 @@ const extraSchemas = ref([])
  */
 const lang = computed(() => (isRedis.value
   ? { split: value => redisText.splitStatements(value), at: (value, position) => redisText.statementAt(value, position), highlight: value => redisText.highlight(value), format: value => redisText.formatRedis(value), writeKind: () => null, comment: '#' }
+  : isDynamo.value
+  // PartiQL quotes names like PostgreSQL ("table"."index"); its writes go to the server, which refuses them.
+  ? { split: value => splitStatements(value, engineLexer.value), at: (value, position) => statementAt(value, position, engineLexer.value), highlight: value => highlight(value, engineLexer.value), format: value => formatSql(value, engineLexer.value), writeKind: () => null, comment: '--' }
   : isMongo.value
   ? { split: value => mongoText.splitStatements(value), at: (value, position) => mongoText.statementAt(value, position), highlight: value => mongoText.highlight(value), format: value => mongoText.formatMongo(value), writeKind: () => null, comment: '//' }
   : { split: value => splitStatements(value, engineLexer.value), at: (value, position) => statementAt(value, position, engineLexer.value), highlight: value => highlight(value, engineLexer.value), format: value => formatSql(value, engineLexer.value), writeKind, comment: '--' }))
@@ -279,6 +296,29 @@ const schemaNames = computed(() => [...props.schemas.map(item => item.name), ...
 // A SQL answer says 'select' for its rows: only on Redis does select name a database.
 const switches = answer => answer?.statement === 'use' || (isRedis.value && answer?.statement === 'select')
 const nextPage = item => (isRedis.value ? redisText.withCursor(item.sql, item.answer.cursor) : null)
+// The next page: Redis asks again from the cursor in the command; DynamoDB sends its NextToken.
+function runNext(item) {
+  if (isDynamo.value) return run([item.sql], { extra: { cursor: item.answer.cursor } })
+  const sql = nextPage(item)
+  return sql ? run([sql]) : undefined
+}
+const usd = value => `$${Number(value).toFixed(10).replace(/\.?0+$/, '') || '0'}`
+function costText(cost) {
+  if (cost.billing === 'local') return t('databases.sql.cost.local', { units: cost.readUnits })
+  if (cost.billing === 'on-demand') return t('databases.sql.cost.onDemand', { units: cost.readUnits, usd: usd(cost.usd) })
+  return t('databases.sql.cost.provisioned', { units: cost.readUnits })
+}
+function scanEstimate(answer) {
+  const size = answer.tableBytes === null || answer.tableBytes === undefined ? '—' : answer.tableBytes >= 1048576 ? `${(answer.tableBytes / 1048576).toFixed(1)} MiB` : `${Math.ceil(answer.tableBytes / 1024)} KiB`
+  const facts = { items: answer.tableItems ?? '—', size }
+  if (!answer.estimate) return t('databases.sql.scan.size', facts)
+  return t('databases.sql.scan.estimate', { ...facts, cost: costText(answer.estimate) })
+}
+// DynamoDB (#625): tables and their indexes ("table"."index") for completion, with their key attributes.
+const dynamoTables = computed(() => props.tables.flatMap(table => [
+  { ...table, ref: `"${table.name.replace(/"/g, '""')}"` },
+  ...[...(table.globalIndexes || []), ...(table.localIndexes || [])].map(index => ({ schema: table.schema, name: `${table.name}.${index.name}`, type: 'index', ref: `"${table.name.replace(/"/g, '""')}"."${index.name.replace(/"/g, '""')}"` })),
+]))
 const highlighted = computed(() => lang.value.highlight(text.value))
 const lineCount = computed(() => text.value.split('\n').length)
 const cursorLine = computed(() => text.value.slice(0, cursor.value).split('\n').length)
@@ -296,6 +336,7 @@ const shownHistory = computed(() => {
 const suggestStyle = computed(() => ({ top: `${suggest.top}px`, left: `${suggest.left}px` }))
 const tablesInSchema = computed(() => {
   const listed = props.tables.filter(item => item.schema === schema.value)
+  if (isDynamo.value) return dynamoTables.value.filter(item => item.schema === schema.value)
   return listed.length || !isMongo.value ? listed : collectionsBySchema[schema.value] || []
 })
 
@@ -337,6 +378,13 @@ function loadHistory(item) {
 async function loadColumns(name) {
   // Redis (#624): completion offers command names; the databases have no catalog to read.
   if (!name || columnsBySchema[name] || isRedis.value) return
+  // DynamoDB (#625): the key attributes of each table and index, from the overview already read.
+  if (isDynamo.value) {
+    columnsBySchema[name] = props.tables.filter(table => table.schema === name).flatMap(table => [table, ...(table.globalIndexes || []), ...(table.localIndexes || [])]
+      .flatMap(item => [item.partition, item.sort]).filter(Boolean).map(key => ({ table: table.name, name: key.name, type: { S: 'string', N: 'number', B: 'bytes' }[key.type] || key.type || '' })))
+      .filter((column, index, all) => all.findIndex(other => other.table === column.table && other.name === column.name) === index)
+    return
+  }
   columnsBySchema[name] = []
   try {
     const described = await apiFetch(`/api/cloud/mysql/schemas/${encodeURIComponent(name)}`, { headers: { 'X-Profile-Id': props.profileId } })
@@ -349,13 +397,13 @@ async function loadColumns(name) {
 }
 
 // ── Running ──────────────────────────────────────────────────────────────────
-async function runOne(sql, { explain = false } = {}) {
+async function runOne(sql, { explain = false, extra = {} } = {}) {
   const started = Date.now()
   try {
     const answer = await apiFetch('/api/cloud/mysql/data/query', {
       method: 'POST',
       headers: { 'X-Profile-Id': props.profileId, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sql, schema: schema.value, limit: limit.value, ...(explain ? { explain: true } : {}) }),
+      body: JSON.stringify({ sql, schema: schema.value, limit: limit.value, ...(explain ? { explain: true } : {}), ...extra }),
     })
     needsDesktop.value = false
     // use <database> (MongoDB) and SELECT n (Redis): the next statements run there.
@@ -374,7 +422,7 @@ async function runOne(sql, { explain = false } = {}) {
   }
 }
 
-async function run(list, { explain = false } = {}) {
+async function run(list, { explain = false, extra = {} } = {}) {
   if (!list.length || running.value) return
   // One write on its own opens its review; among several statements, it stops the run.
   if (list.length === 1 && lang.value.writeKind(list[0])) return previewWrite(list[0])
@@ -384,12 +432,13 @@ async function run(list, { explain = false } = {}) {
   const out = []
   try {
     for (const sql of list) {
-      const one = lang.value.writeKind(sql) ? { sql, error: t('databases.sql.write.alone') } : await runOne(sql, { explain })
+      const one = lang.value.writeKind(sql) ? { sql, error: t('databases.sql.write.alone') } : await runOne(sql, { explain, extra })
       out.push(one)
       results.value = [...out]
       activeResult.value = out.length - 1
-      // A failed statement stops the rest, as the person would want before reading on.
-      if (one.error) break
+      // A failed statement stops the rest, as the person would want before reading on; so does a
+      // DynamoDB scan waiting for the person to confirm it.
+      if (one.error || one.answer?.confirm) break
     }
   } finally { running.value = false }
 }
@@ -619,9 +668,9 @@ function refreshSuggest(forced) {
     for (const column of columns.filter(item => item.table === table)) if (match(column.name)) items.push({ kind: 'column', label: column.name, detail: column.type })
   } else {
     const used = new Set(Object.values(context.tables))
-    if (prefix.length >= 2 || forced) for (const snippet of (props.engine === 'mssql' ? MSSQL_SNIPPETS : SNIPPETS)) if (match(snippet.label)) items.push({ kind: 'snippet', label: snippet.label, detail: snippet.detail, snippet })
+    if (prefix.length >= 2 || forced) for (const snippet of (props.engine === 'mssql' ? MSSQL_SNIPPETS : isDynamo.value ? [] : SNIPPETS)) if (match(snippet.label)) items.push({ kind: 'snippet', label: snippet.label, detail: snippet.detail, snippet })
     for (const column of columns.filter(item => used.has(item.table))) if (match(column.name)) items.push({ kind: 'column', label: column.name, detail: `${column.table} · ${column.type}` })
-    for (const table of tablesInSchema.value) if (match(table.name)) items.push({ kind: 'table', label: table.name, detail: table.type === 'view' ? t('databases.data.view') : '' })
+    for (const table of tablesInSchema.value) if (match(table.name)) items.push({ kind: 'table', label: table.name, detail: table.type === 'view' ? t('databases.data.view') : table.type === 'index' ? t('databases.sql.index') : '', ...(table.ref ? { ref: table.ref } : {}) })
     for (const keyword of KEYWORDS) if (prefix && match(keyword) && keyword.toLowerCase() !== prefix) items.push({ kind: 'keyword', label: keyword })
   }
   const unique = items.filter((item, index) => items.findIndex(other => other.kind === item.kind && other.label === item.label) === index).slice(0, 12)
@@ -677,7 +726,10 @@ function accept(item) {
     const firstTable = tablesInSchema.value[0]?.name
     const columns = (columnsBySchema[schema.value] || []).filter(column => column.table === firstTable)
     value = expandSnippet(item.snippet, { table: firstTable, other: tablesInSchema.value[1]?.name, column: columns[1]?.name || columns[0]?.name })
-  } else if (item.kind === 'keyword') value = `${item.label} `
+  } else if (item.ref) value = item.ref
+  else if (item.kind === 'keyword') value = `${item.label} `
+  // DynamoDB (#625): attribute names are quoted, so a reserved word or a dash never breaks the statement.
+  else if (isDynamo.value && item.kind === 'column') value = `"${item.label.replace(/"/g, '""')}"`
   else if (/[^A-Za-z0-9_]/.test(item.label)) value = props.engine === 'mssql' ? `[${item.label.replace(/]/g, ']]')}]` : props.engine === 'postgres' ? `"${item.label.replace(/"/g, '""')}"` : `\`${item.label.replace(/`/g, '``')}\``
   replaceRange(suggest.start, position, value)
   closeSuggest()
@@ -793,6 +845,9 @@ defineExpose({ text, run, runCurrent, runAll })
 .sq-meta { display: flex; gap: 8px; align-items: center; font-size: 12px; }
 .sq-sql { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; color: var(--text-dim); }
 .sq-cut { color: var(--yellow); }
+.sq-op-query { color: #3fb950; }
+.sq-op-scan { color: var(--yellow); }
+.sq-scan p { margin: 0 0 6px; }
 .sq-error { white-space: pre-wrap; font-family: var(--font-mono, monospace); font-size: 12px; }
 .sq-grid-wrap { overflow: auto; max-height: 50vh; border: 1px solid var(--border); border-radius: 6px; }
 .sq-grid { margin: 0; font-size: 12px; }

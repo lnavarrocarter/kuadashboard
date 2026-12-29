@@ -757,7 +757,14 @@ test('DynamoDB connections (#550): an AWS profile and region, level 1 reads, lev
     resolveProfile: async id => profileOf({ id, engine: 'dynamodb', aws: { profile: 'aws-1' }, maskColumns: [], policy: { level: { off: 0, two: 2 }[id] ?? 1, id: 'structure', production: false, writeApproval: 'kua-ui' } }),
     createClient: profile => ({ engine: profile.engine, session: profile.id === 'two'
       ? (fn, options) => fn(async name => (name === 'DescribeTable' ? { Table: { BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' } } } : { Item: { pk: { S: 'o1' }, email: { S: 'ana@example.com' } }, ConsumedCapacity: { CapacityUnits: 0.5 }, itemReads: options?.itemReads }), { local: false })
-      : 'dynamo-session' }),
+      : 'dynamo-session',
+    // The person's PartiQL editor (#625): DescribeTable, then ExecuteStatement.
+    consoleSession: fn => fn(async (name, input) => {
+      calls.push(`console ${name}${input.Statement ? ` ${input.Statement}` : ''}`);
+      return name === 'DescribeTable'
+        ? { Table: { TableName: 'orders', ItemCount: 10, TableSizeBytes: 8192, BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' }, KeySchema: [{ AttributeName: 'pk', KeyType: 'HASH' }], AttributeDefinitions: [{ AttributeName: 'pk', AttributeType: 'S' }] } }
+        : { Items: [{ pk: { S: 'o1' }, total: { N: '5' } }], ConsumedCapacity: { CapacityUnits: 0.5 } };
+    }, { engine: 'dynamodb', local: false }) }),
     dynamodb: {
       overview: async session => { calls.push(`overview ${session}`); return { server: { engine: 'dynamodb', region: 'eu-west-1' }, tables: { available: true, items: [{ name: 'orders' }] } }; },
       schema: async (_session, name) => { calls.push(`table ${name}`); return { schema: name, table: { name } }; },
@@ -782,6 +789,20 @@ test('DynamoDB connections (#550): an AWS profile and region, level 1 reads, lev
     assert.equal((await subject.request('/items', agent, { table: 'orders', key: { pk: 'o1' } })).status, 403);
     const items = await subject.request('/items', { 'X-Profile-Id': 'two', 'X-KUA-Actor': 'mcp' }, { table: 'orders', key: { pk: 'o1' } });
     assert.deepEqual([items.status, items.body.items, items.body.cost.readUnits, items.body.cost.billing], [200, [{ pk: 'o1', email: '[masked]' }], 0.5, 'on-demand']);
+
+    // The person's PartiQL editor (#625), in the desktop app: a query runs, a scan waits, writes never reach AWS.
+    const TOKEN = 'route-test-desktop-token-0123456789abcdef';
+    require('../lib/desktopGate').desktopGate.setToken(TOKEN);
+    const desktop = { 'X-Profile-Id': 'd', 'X-KUA-Desktop-Token': TOKEN };
+    const read = await subject.request('/data/query', desktop, { sql: "SELECT * FROM orders WHERE pk = 'o1'" });
+    assert.deepEqual([read.status, read.body.operation, read.body.rows, read.body.cost.readUnits], [200, 'query', [['o1', 5]], 0.5]);
+    assert.equal(calls.at(-1), "console ExecuteStatement SELECT * FROM orders WHERE pk = 'o1'");
+    const scan = await subject.request('/data/query', desktop, { sql: 'SELECT * FROM orders' });
+    assert.deepEqual([scan.body.confirm, calls.at(-1)], ['scan', 'console DescribeTable']);
+    const before = calls.length;
+    assert.equal((await subject.request('/data/query', desktop, { sql: "DELETE FROM orders WHERE pk = 'o1'" })).body.code, 'invalid_query');
+    assert.equal(calls.length, before, 'nothing sent');
+    assert.equal((await subject.request('/data/query', { 'X-Profile-Id': 'd' }, { sql: 'SELECT * FROM orders' })).body.code, 'DESKTOP_REQUIRED');
   } finally { await subject.close(); }
 });
 

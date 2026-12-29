@@ -223,13 +223,26 @@ const engineOf = id => overviewOf(id).server?.engine || databaseEngineOf(id) || 
 const notSql = id => Boolean(ENGINE_VIEWS[engineOf(id)])
 // Connections with a query editor (#560; MongoDB #623; Redis and Valkey #624).
 const isRedisEngine = id => ['redis', 'valkey'].includes(engineOf(id))
-const hasEditor = id => !notSql(id) || engineOf(id) === 'mongo' || isRedisEngine(id)
+const hasEditor = id => !notSql(id) || ['mongo', 'dynamodb'].includes(engineOf(id)) || isRedisEngine(id)
 // What the editor completes from: SQL schemas and tables; MongoDB databases and the collections read
 // so far; Redis its numbered databases (db0, db1…), with no tables.
 const editorSchemas = id => (engineOf(id) === 'mongo' ? schemasOf(id).map(item => ({ name: item.name }))
   : isRedisEngine(id) ? tablesOf(id, 'keyspace').map(item => ({ name: item.name }))
-    : overviewOf(id).schemas?.items || [])
-const editorTables = id => (engineOf(id) === 'mongo' ? schemasOf(id).flatMap(item => item.tables) : isRedisEngine(id) ? [] : overviewOf(id).tables?.items || [])
+    : engineOf(id) === 'dynamodb' ? schemasOf(id).map(item => ({ name: item.name }))
+      : overviewOf(id).schemas?.items || [])
+// DynamoDB (#625): each table of the region with its key and indexes, for completion and the scan check.
+const dynamoEditorTables = id => {
+  const region = schemasOf(id)[0]?.name || ''
+  return (overviewOf(id).tables?.items || []).filter(item => item.available !== false)
+    .map(item => ({ schema: region, name: item.name, type: 'dynamodb', partition: item.partition || null, sort: item.sort || null, globalIndexes: item.globalIndexes || [], localIndexes: item.localIndexes || [] }))
+}
+const editorTables = id => (engineOf(id) === 'mongo' ? schemasOf(id).flatMap(item => item.tables) : isRedisEngine(id) ? [] : engineOf(id) === 'dynamodb' ? dynamoEditorTables(id) : overviewOf(id).tables?.items || [])
+/** The first query of a DynamoDB table: by its partition key, so it runs as a Query. */
+function dynamoQueryText(id, table) {
+  const key = (overviewOf(id).tables?.items || []).find(item => item.name === table)?.partition?.name
+  const name = `"${table.replace(/"/g, '""')}"`
+  return key ? `SELECT *\nFROM ${name}\nWHERE "${key.replace(/"/g, '""')}" = '';` : `SELECT *\nFROM ${name};`
+}
 
 /**
  * The tree of one connection, the same shape for every engine: schemas and their items. SQL
@@ -406,7 +419,7 @@ function activate(id) {
   if ((tab.kind === 'structure' || tab.kind === 'diagram') && !notSql(tab.profileId)) loadDetail(tab)
 }
 function newQuery(profileId, schema = '', text = '') {
-  // DynamoDB and Firestore have no editor yet (epic #628): their own sections read them.
+  // Firestore has no editor yet (epic #628): its own sections read it.
   if (!profileId || !hasEditor(profileId)) return
   const count = tabs.value.filter(tab => tab.kind === 'sql' && tab.profileId === profileId).length
   openTab({ kind: 'sql', profileId, schema, text, number: count + 1 })
@@ -471,6 +484,8 @@ function tableMenu(event, id, schema, table) {
       ...(engineOf(id) === 'mongo' ? [{ id: 'query', icon: 'file-code', label: t('databases.workspace.queryCollection'), run: () => newQuery(id, schema, `${collectionRef(table)}.find({})\n  .limit(100)`) }] : []),
       // Redis (#624): a database of the keyspace opens a query tab in that database.
       ...(isRedisEngine(id) ? [{ id: 'query', icon: 'file-code', label: t('databases.workspace.queryKeyspace'), run: () => newQuery(id, table, 'SCAN 0 MATCH * COUNT 100') }] : []),
+      // DynamoDB (#625): a PartiQL SELECT on the table, by its partition key.
+      ...(engineOf(id) === 'dynamodb' ? [{ id: 'query', icon: 'file-code', label: t('databases.workspace.queryTable'), run: () => newQuery(id, schema, dynamoQueryText(id, table)) }] : []),
       { id: 'copy', icon: 'copy', label: t('databases.workspace.copyName'), run: () => copy(engineOf(id) === 'mongo' ? `${schema}.${table}` : table) },
     ])
   }
