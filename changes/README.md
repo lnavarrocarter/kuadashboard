@@ -22,5 +22,5 @@ A change of two kinds (something added and something fixed) is two files.
 - The documentation site shows these files under "Unreleased" in the changelog.
 - `node scripts/changelog.js check` validates them (it also runs in `npm test`).
 - `node scripts/changelog.js preview [en|es]` prints the section as the site will show it.
-- At release time, `node scripts/changelog.js release 2.2.1` writes `## v2.2.1 (date)` in both changelogs
+- At release time, `node scripts/changelog.js release 2.2.2` writes `## v2.2.2 (date)` in both changelogs
   and deletes the files.

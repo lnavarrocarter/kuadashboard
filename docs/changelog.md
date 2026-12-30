@@ -9,6 +9,21 @@ description: "What changed in each KUA release: new features, fixes and upgrade 
 
 <!-- @unreleased -->
 
+## v2.2.2 (2026-12-30)
+
+### Added
+
+- **Data viewer for DynamoDB and Firestore (#608):** clicking a table or a collection in the Databases workspace now shows its data, as a grid or as JSON, with filters, order, pages, indexes, subcollections and CSV or JSON export. Each page shows what it cost. It is read only.
+
+### Changed
+
+- **Databases: Health and Advisor inside the overview:** each connection has one overview with three tabs (Summary, Health, Advisor), in its sections and in the workspace. Links to the old sections still open the right tab.
+- **Databases: the value of a cell:** in the SQL editor it opens beside the rows instead of in the bottom right corner, and in the table viewer it no longer falls below the window. Column names keep their own case, the workspace fills the window, and wide health tables fit. Tables in the light theme no longer have black headers and lines.
+
+### Fixed
+
+- **Firestore in Datastore mode (#608):** these databases failed with "This database is in Datastore mode". KUA now connects to them, lists their kinds by namespace and shows their entities in the data viewer. The query editor and AI agents still read Firestore native databases only.
+
 ## v2.2.1 (2026-12-30)
 
 ### Added
