@@ -159,6 +159,11 @@ jobs:
           --health-cmd="/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Kua-it-Root1!' -Q 'SELECT 1' -b"
           --health-interval=10s --health-timeout=10s --health-retries=30 --health-start-period=30s
     steps:
+      # The test ports sit in the range Linux hands to outgoing connections, and one could take a port first.
+      # 46390-46392 are the bus ports of the Redis Cluster nodes (port + 10000).
+      - name: Keep the test ports free
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=33000-39000,46390-46392
+
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
@@ -196,6 +201,8 @@ jobs:
       - name: Start a Redis master and a Sentinel
         run: |
           docker run -d --name kua-it-sentinel-master --network host redis:7 redis-server --port 36381 --requirepass kua-it-root
+          # The Sentinel names the master before the master answers: wait for the master itself.
+          for i in $(seq 1 30); do docker exec kua-it-sentinel-master redis-cli -p 36381 -a kua-it-root --no-auth-warning PING 2>/dev/null | grep -q PONG && break; sleep 1; done
           docker run -d --name kua-it-sentinel --network host redis:7 sh -c 'printf "port 36382\nsentinel monitor kuamaster 127.0.0.1 36381 1\nsentinel auth-pass kuamaster kua-it-root\nrequirepass kua-sentinel-pass\n" > /tmp/s.conf && redis-sentinel /tmp/s.conf'
           for i in $(seq 1 30); do docker exec kua-it-sentinel redis-cli -p 36382 -a kua-sentinel-pass --no-auth-warning SENTINEL get-master-addr-by-name kuamaster | grep -q 36381 && break; sleep 1; done
 
@@ -215,6 +222,7 @@ jobs:
           for p in 36390 36391 36392; do
             for i in $(seq 1 30); do docker exec kua-it-cluster-$p redis-cli -p $p -a kua-it-root --no-auth-warning PING 2>/dev/null | grep -q PONG && break; sleep 1; done
           done
+          for p in 36390 36391 36392; do [ "$(docker inspect -f '{{.State.Running}}' kua-it-cluster-$p)" = true ] || docker logs kua-it-cluster-$p; done
           docker exec kua-it-cluster-36390 redis-cli -a kua-it-root --no-auth-warning --cluster create 127.0.0.1:36390 127.0.0.1:36391 127.0.0.1:36392 --cluster-replicas 0 --cluster-yes
           for i in $(seq 1 30); do docker exec kua-it-cluster-36390 redis-cli -p 36390 -a kua-it-root --no-auth-warning CLUSTER INFO | grep -q 'cluster_state:ok' && break; sleep 1; done
 
@@ -239,18 +247,20 @@ jobs:
             node -e "fetch(process.env.KUA_DYNAMO_IT).then(() => process.exit(0), () => process.exit(1))" && break
             sleep 2
           done
-          node --test lib/dynamodb/reads.integration.test.js lib/dynamodb/changes.integration.test.js lib/dynamodb/console.integration.test.js
+          node --test lib/dynamodb/reads.integration.test.js lib/dynamodb/changes.integration.test.js lib/dynamodb/console.integration.test.js lib/dynamodb/viewer.integration.test.js
 
       # The Firestore emulator needs its own command, so it runs here rather than as a service (#550).
-      - name: Start the Firestore emulator
+      - name: Start the Firestore emulator, native and in Datastore mode
         run: |
+          docker run -d --name kua-it-datastore -p 127.0.0.1:38081:8080 gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators gcloud emulators firestore start --host-port=0.0.0.0:8080 --database-mode=datastore-mode
           docker run -d --name kua-it-firestore -p 127.0.0.1:38080:8080 gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators gcloud emulators firestore start --host-port=0.0.0.0:8080
-          for i in $(seq 1 60); do curl -sf http://127.0.0.1:38080/ >/dev/null && break; sleep 2; done
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:38080/ >/dev/null && curl -sf http://127.0.0.1:38081/ >/dev/null && break; sleep 2; done
 
       - name: Run the Firestore integration tests
         env:
           KUA_FIRESTORE_IT: 127.0.0.1:38080
-        run: node --test lib/firestore/reads.integration.test.js lib/firestore/documents.integration.test.js lib/firestore/changes.integration.test.js lib/firestore/console.integration.test.js
+          KUA_DATASTORE_IT: 127.0.0.1:38081
+        run: node --test lib/firestore/reads.integration.test.js lib/firestore/documents.integration.test.js lib/firestore/changes.integration.test.js lib/firestore/console.integration.test.js lib/firestore/viewer.integration.test.js
 
       - name: Run the data viewer integration tests
         env:

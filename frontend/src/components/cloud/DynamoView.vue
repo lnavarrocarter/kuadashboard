@@ -100,7 +100,9 @@
               </tr>
             </tbody>
           </table>
-          <p class="text-dim dy-hint">{{ t('databases.dynamo.noItemsHint') }}</p>
+          <button class="btn sm" type="button" data-test="dynamo-view-data" @click="showData = !showData"><i data-lucide="table"></i> {{ t(showData ? 'databases.documents.hide' : 'databases.documents.show') }}</button>
+          <DocumentViewer v-if="showData" :key="current.name" :profile-id="profileId" engine="dynamodb" :collection="current.name" />
+          <p v-else class="text-dim dy-hint">{{ t('databases.dynamo.noItemsHint') }}</p>
         </section>
       </template>
     </div>
@@ -134,12 +136,13 @@
 <script setup>
 // The view of a DynamoDB connection (#550, epic #552): the tables of an AWS profile in one region,
 // their keys, indexes, capacity and protection, the account's limits and the advisor. Level 1
-// only, from calls DynamoDB does not bill: nothing here reads an item.
+// only, from calls DynamoDB does not bill: only the data the person asks to see reads items.
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { createIcons, icons } from 'lucide'
 import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
 import { useEnvStore } from '../../stores/useEnvStore'
+import DocumentViewer from './DocumentViewer.vue'
 import MysqlAdvisor from './MysqlAdvisor.vue'
 import MysqlChanges from './MysqlChanges.vue'
 
@@ -173,6 +176,7 @@ const healthError = ref('')
 const savingLevel = ref(false)
 const levelError = ref('')
 const selected = ref('')
+const showData = ref(false)
 let sequence = 0
 
 const headers = () => ({ headers: { 'X-Profile-Id': props.profileId } })
@@ -206,6 +210,7 @@ const onOff = state => (!state?.available ? '—' : state.enabled ? t('databases
 
 function select(name) {
   selected.value = selected.value === name ? '' : name
+  showData.value = false
   nextTick(() => createIcons({ icons }))
 }
 

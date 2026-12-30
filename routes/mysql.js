@@ -71,6 +71,8 @@ const { runMongoConsole } = require('../lib/mongo/console');
 const { runRedisConsole } = require('../lib/redis/console');
 const { runDynamoConsole } = require('../lib/dynamodb/console');
 const { runFirestoreConsole } = require('../lib/firestore/console');
+const { viewItems: viewDynamoItems } = require('../lib/dynamodb/viewer');
+const { viewDocuments: viewFirestoreDocuments } = require('../lib/firestore/viewer');
 const { readItems: readDynamoItems } = require('../lib/dynamodb/items');
 const { evaluateMongoAdvisor, readMongoAdvisorFacts } = require('../lib/mongo/advisor');
 const { createSqliteClient } = require('../lib/sqlite/client');
@@ -949,6 +951,25 @@ function createMysqlRouter({
       res.set('Cache-Control', 'no-store');
       res.json({ ...page, engine: profile.engine, keyKind: table.keyKind, editable: Boolean(table.keyKind && profile.writer?.user), writer: profile.writer?.user || null, production: Boolean(profile.policy?.production), readAt: new Date(now()).toISOString() });
     } catch (error) { fail(res, viewerError(error)); }
+  });
+
+  // Items of a DynamoDB table and documents of a Firestore collection (entities, in Datastore mode)
+  // for the person's viewer. Each page is billed: the answer and the audit log carry its cost, and
+  // the log names the table and the number of filters, never a key or a value.
+  router.post('/data/documents', async (req, res) => {
+    if (!viewerGate(req, res, 'read documents')) return;
+    try {
+      const profile = await resolveProfile(req.get('X-Profile-Id') || '');
+      if (!['dynamodb', 'firestore'].includes(profile.engine)) throw Object.assign(new Error('The document viewer reads DynamoDB and Firestore connections'), { kind: 'unsupported_engine' });
+      const client = createClient(profile);
+      const answer = profile.engine === 'dynamodb' ? await viewDynamoItems(client.session, req.body || {}) : await viewFirestoreDocuments(client.documentSession, req.body || {});
+      record(req, 'Database documents viewed', {
+        engine: profile.engine, collection: answer.collection || null, ...(answer.collections ? { operation: 'collections' } : { operation: answer.operation, documents: answer.documents.length, filters: Array.isArray(req.body?.filters) ? req.body.filters.length : 0 }),
+        ...(answer.cost.reads !== undefined ? { reads: answer.cost.reads } : { readUnits: answer.cost.readUnits }), usd: answer.cost.usd, billing: answer.cost.billing,
+      });
+      res.set('Cache-Control', 'no-store');
+      res.json({ ...answer, engine: profile.engine, readAt: new Date(now()).toISOString() });
+    } catch (error) { fail(res, readError(error)); }
   });
 
   // The whole value of a cell the grid cut, to read or edit it.
