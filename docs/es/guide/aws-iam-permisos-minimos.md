@@ -63,6 +63,12 @@ Mutacion opcional:
 
 ---
 
+## SageMaker AI
+
+Las 22 acciones de lectura y la política lista para copiar están en [IA en AWS](/es/features/aws-ai#permisos-iam-minimos).
+
+---
+
 ## ECS
 
 ARN recomendados:

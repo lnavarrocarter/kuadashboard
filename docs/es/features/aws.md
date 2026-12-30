@@ -346,6 +346,8 @@ Gestiona pipelines de datos programados:
 
 ### SageMaker AI
 
+Mira [IA en AWS: SageMaker](./aws-ai.md) para la política IAM mínima, cómo leer datos incompletos, qué deja fuera la estimación de costo y solución de problemas. Esta pestaña está en la versión de desarrollo, no en KUA 2.2.3.
+
 Inventario de solo lectura de la región, en cuatro grupos:
 
 - **Inferencia** — endpoints con sus instancias, límites de escalado automático y captura de datos; **Detalles** muestra la configuración, cada variante (modelo, instancias o capacidad serverless, políticas de escalado) y la inferencia asíncrona. Componentes de inferencia, con sus copias y los aceleradores que reserva cada una
@@ -354,7 +356,6 @@ Inventario de solo lectura de la región, en cuatro grupos:
 - **Modelos** — modelos y paquetes de modelos, con su versión y aprobación
 - **Límites** — KUA lee los detalles de los primeros 50 de cada lista; el resto dice **No leído**. La actualización automática lee esta pestaña como máximo cada 5 minutos
 - **Costo** — las llamadas `List*` y `Describe*` no tienen costo. **Consultar precios públicos** estima el costo de cómputo por hora de los endpoints, notebooks y apps de Studio en servicio. Solo se ejecuta al hacer clic, y descarga la [lista pública de precios de AWS](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/using-the-aws-price-list-bulk-api-fetching-price-list-files-manually.html) de la región: no usa credenciales, solo envía la región y no tiene costo. KUA guarda los precios 24 horas y muestra la fecha en que AWS los publicó
-- **Lo que la estimación deja fuera** — trabajos, almacenamiento, tráfico, otros cargos y tus descuentos. Las variantes serverless, los recursos que están cambiando de estado y todo lo que no tenga un precio, cantidad o tipo claro dicen **Desconocido**, y el total indica que está incompleto. Los componentes de inferencia no tienen costo propio: usan las instancias de su endpoint. En Studio Classic, hasta cuatro apps de kernel del mismo usuario y tipo de instancia [pueden compartir una instancia](https://docs.aws.amazon.com/whitepapers/latest/sagemaker-studio-admin-best-practices/multiple-domains-and-shared-spaces.html), que [se cobra una sola vez](https://docs.aws.amazon.com/sagemaker/latest/dg/notebooks-usage-metering.html). KUA no puede saber cuáles la comparten, así que pone precio a una y las demás dicen **Desconocido**
 - **Métricas** — cuando abres AWS desde una aplicación, **Detalles** permite agregarle el endpoint y muestra antes el costo de sus métricas. Consulta [Endpoints de SageMaker](./observability.md#endpoints-de-sagemaker)
 - Requiere los permisos de lectura `sagemaker:List*` y `sagemaker:Describe*`, y `application-autoscaling:Describe*` para el escalado automático; un permiso que falta oculta solo su sección y ofrece una solicitud de acceso. Nunca se muestran variables de entorno, hiperparámetros ni el texto de los motivos de fallo
 

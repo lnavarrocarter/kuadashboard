@@ -15,6 +15,36 @@ Cada hallazgo muestra su severidad, los recursos afectados (hasta 10, con el tot
 
 Para pasarle los hallazgos a un agente de código, consulta [Agentes IA](./ai-agents).
 
+## Chequeos de SageMaker AI
+
+::: warning Versión de desarrollo
+Estos chequeos no son parte de KUA 2.2.3. El [changelog](/es/changelog) dice en qué versión se publican.
+:::
+
+El Advisor de AWS también revisa los recursos de SageMaker AI de la región, con llamadas `List*` y `Describe*`, que no tienen costo:
+
+| Categoría | Chequeo | Severidad |
+| --- | --- | --- |
+| Seguridad | Notebooks con [acceso root](https://docs.aws.amazon.com/sagemaker/latest/dg/nbi-root-access.html) | Media |
+| Seguridad | Notebooks con [acceso directo a internet](https://docs.aws.amazon.com/sagemaker/latest/dg/appendix-notebook-and-internet-access.html) | Media |
+| Seguridad | Dominios cuyo tráfico de Studio no pasa solo por tu VPC | Baja |
+| Seguridad | Notebooks y dominios sin una clave KMS propia (no significa sin cifrar) | Baja |
+| Infraestructura | Apps de Studio en servicio cuya última actividad del usuario fue hace 7 días o más | Media |
+| Arquitectura | Endpoints con una sola instancia y sin escalado automático | Media |
+| Arquitectura | Endpoints cuya captura de datos se configuró y está desactivada | Baja |
+| Desarrollo | Al menos 3 trabajos de entrenamiento fallidos, y la mitad o más de los terminados en los últimos 30 días, con 5 o más terminados | Media |
+
+Un chequeo pasa solo cuando KUA leyó todo lo que necesita. Lee los detalles de los primeros 20 recursos de cada lista y deja de consultar a los 10 segundos; si falta algo, muestra lo que encontró y lista la fuente en **Sin revisar, o solo en parte**. Un hallazgo que no se pudo volver a revisar no se informa como corregido. KUA lee los 100 trabajos de entrenamiento más recientes: cuando hay más, pueden mostrar fallos repetidos, pero el chequeo nunca pasa.
+
+**No evaluado:**
+
+- **Endpoints sin invocaciones.** Necesita una métrica de CloudWatch, que se cobra, y KUA no la lee sin tu permiso.
+- **Notebooks sin uso.** AWS informa su creación y su último cambio, no su último uso.
+- **Apps de Studio con una fecha reciente.** SageMaker también mueve la [última actividad del usuario](https://docs.aws.amazon.com/sagemaker/latest/APIReference/API_DescribeApp.html) con sus chequeos de salud, así que una fecha reciente no prueba que alguien use la app.
+- **Los privilegios de los roles de ejecución**, y **las GPU demasiado grandes para un modelo**, cuyo tamaño no se conoce.
+
+KUA no cambia nada en SageMaker: cada hallazgo dice qué revisar.
+
 ## Aceptar o silenciar un hallazgo
 
 Abre un hallazgo y elige:

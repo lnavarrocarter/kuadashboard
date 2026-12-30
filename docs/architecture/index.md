@@ -68,6 +68,7 @@ kuadashboard/
 
 ## Product Architecture
 
+- [Accelerator Detection](./accelerators)
 - [Desktop Background Task Isolation Evaluation](./desktop-background-workers)
 - [KUA Unified Management Plan](./kua-unified-management-plan)
 - [Architecture Workspace Phase 3](./workspace-phase-3)

@@ -15,6 +15,36 @@ Each finding shows its severity, the affected resources (up to 10, with the tota
 
 To hand the findings to a coding agent, see [AI Agents](./ai-agents).
 
+## SageMaker AI checks
+
+::: warning Development version
+These checks are not part of KUA 2.2.3. The [changelog](/changelog) says in which version they are released.
+:::
+
+The AWS Advisor also reviews the SageMaker AI resources of the region, with `List*` and `Describe*` calls, which have no charge:
+
+| Category | Check | Severity |
+| --- | --- | --- |
+| Security | Notebooks with [root access](https://docs.aws.amazon.com/sagemaker/latest/dg/nbi-root-access.html) | Medium |
+| Security | Notebooks with [direct internet access](https://docs.aws.amazon.com/sagemaker/latest/dg/appendix-notebook-and-internet-access.html) | Medium |
+| Security | Domains whose Studio traffic does not go only through your VPC | Low |
+| Security | Notebooks and domains without a KMS key of your own (it does not mean unencrypted) | Low |
+| Infrastructure | Studio apps in service whose last user activity was 7 days ago or more | Medium |
+| Architecture | Endpoints with one instance and no auto scaling | Medium |
+| Architecture | Endpoints whose data capture was set up and is turned off | Low |
+| Development | At least 3 failed training jobs, and half or more of the ones finished in the last 30 days, with 5 or more finished | Medium |
+
+A check passes only when KUA read everything it needs. It reads the details of the first 20 resources of each list and stops asking after 10 seconds; with something missing, it shows what it found and lists the source under **Not checked, or only in part**. A finding that could not be checked again is not reported as fixed. KUA reads the 100 most recent training jobs: when there are more, they can show repeated failures, but the check never passes.
+
+**Not evaluated:**
+
+- **Endpoints without invocations.** It needs a CloudWatch metric, which is billed, and KUA does not read it without your permission.
+- **Notebooks without use.** AWS reports their creation and last change, not their last use.
+- **Studio apps with a recent date.** SageMaker also moves the [last user activity](https://docs.aws.amazon.com/sagemaker/latest/APIReference/API_DescribeApp.html) with its health checks, so a recent date does not prove that someone uses the app.
+- **Privileges of the execution roles**, and **GPUs too large for a model**, whose size is not known.
+
+KUA changes nothing in SageMaker: each finding says what to review.
+
 ## Accept or silence a finding
 
 Open a finding and choose:
