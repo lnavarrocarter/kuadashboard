@@ -41,6 +41,7 @@
  *   POST /lambda/:name/invoke               → invoke a Lambda function (sync)
  *   GET  /apigateway                        → list REST + HTTP API Gateway APIs
  *   GET  /bedrock                           → list Bedrock foundation models
+ *   GET  /sagemaker?sources=a,b             → SageMaker AI inventory: endpoints, auto scaling, models, jobs, notebooks, Studio
  *   GET  /lex                               → list Amazon Lex V2 bots
  *   GET  /cloudformation/stacks             → list CloudFormation stacks
  *   GET  /rds                               → list RDS instances
@@ -4396,6 +4397,20 @@ router.get('/public-endpoints', async (req, res) => {
   try {
     const cfg = await resolveAwsConfig(profileId);
     res.json(await require('../lib/awsPublicEndpoints').readAwsPublicEndpoints(cfg));
+  } catch (err) { handleErr(res, err); }
+});
+
+// GET /sagemaker?sources=endpoints,models → SageMaker AI inventory of the region (lib/awsSagemaker.js).
+// List/Describe calls only, no per-call charge. Without `sources`, every source is read.
+router.get('/sagemaker', async (req, res) => {
+  const profileId = requireProfileId(req, res);
+  if (!profileId) return;
+  try {
+    const sources = req.query.sources
+      ? String(req.query.sources).split(',').map(name => name.trim()).filter(Boolean)
+      : undefined;
+    const cfg = await resolveAwsConfig(profileId);
+    res.json({ region: cfg.region || null, ...(await require('../lib/awsSagemaker').listSagemaker(cfg, { sources })) });
   } catch (err) { handleErr(res, err); }
 });
 
