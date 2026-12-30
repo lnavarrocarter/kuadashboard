@@ -45,7 +45,7 @@ let mounted = []
 const mountWorkspace = () => {
   useEnvStore().profiles = PROFILES
   // The engine views have their own tests: here, what the workspace hands them.
-  const wrapper = mount(DatabaseWorkspace, { attachTo: document.body, global: { stubs: { DynamoView: true, MongoView: true, RedisView: true, FirestoreView: true } } })
+  const wrapper = mount(DatabaseWorkspace, { attachTo: document.body, global: { stubs: { DocumentViewer: true, DynamoView: true, MongoView: true, RedisView: true, FirestoreView: true } } })
   mounted.push(wrapper)
   return wrapper
 }
@@ -89,6 +89,11 @@ describe('DatabaseWorkspace with MongoDB, DynamoDB and Redis', () => {
     await wrapper.get('[data-test="dbw-schema-dy-eu-west-1"]').trigger('click')
     await wrapper.get('[data-test="dbw-table-dy-eu-west-1-orders"]').trigger('click')
     await flushPromises()
+    // A DynamoDB table opens on its items; its structure is the engine's own view.
+    expect(wrapper.findComponent({ name: 'DocumentViewer' }).props()).toMatchObject({ profileId: 'dy', engine: 'dynamodb', collection: 'orders' })
+    await wrapper.get('[data-test="dbw-table-dy-eu-west-1-orders"]').trigger('contextmenu')
+    await wrapper.get('[data-test="dbw-menu-structure"]').trigger('click')
+    await flushPromises()
     expect(wrapper.findComponent({ name: 'DynamoView' }).props()).toMatchObject({ profileId: 'dy', activeService: 'tables', focus: { table: 'orders' } })
     // DynamoDB has a PartiQL editor (#625): the tab bar offers a new query on its connection.
     expect(wrapper.find('[data-test="dbw-new-query"]').exists()).toBe(true)
@@ -105,7 +110,7 @@ describe('DatabaseWorkspace with MongoDB, DynamoDB and Redis', () => {
     await wrapper.get('[data-test="dbw-menu-health"]').trigger('click')
     await flushPromises()
     expect(wrapper.findComponent({ name: 'MongoView' }).props()).toMatchObject({ profileId: 'mg', activeService: 'health' })
-    expect(wrapper.findAll('.dbw-tab-label').map(tab => tab.text())).toEqual(['orders', 'db3', 'Health · Shop Mongo'])
+    expect(wrapper.findAll('.dbw-tab-label').map(tab => tab.text())).toEqual(['orders', 'orders', 'db3', 'Health · Shop Mongo'])
   })
 
   it('MongoDB: "New query on this collection" opens a mongosh editor on its database (#623)', async () => {
@@ -133,7 +138,7 @@ describe('DatabaseWorkspace with MongoDB, DynamoDB and Redis', () => {
     await openAll(wrapper)
     await wrapper.get('[data-test="dbw-schema-dy-eu-west-1"]').trigger('click')
     await wrapper.get('[data-test="dbw-table-dy-eu-west-1-orders"]').trigger('contextmenu')
-    expect(wrapper.findAll('[data-test^="dbw-menu-"]').map(item => item.attributes('data-test'))).toEqual(['dbw-menu-open', 'dbw-menu-query', 'dbw-menu-copy'])
+    expect(wrapper.findAll('[data-test^="dbw-menu-"]').map(item => item.attributes('data-test'))).toEqual(['dbw-menu-data', 'dbw-menu-structure', 'dbw-menu-query', 'dbw-menu-copy'])
     await wrapper.get('[data-test="dbw-menu-query"]').trigger('click')
     await flushPromises()
     const editor = wrapper.findComponent({ name: 'MysqlSqlEditor' })
@@ -157,6 +162,25 @@ describe('DatabaseWorkspace with MongoDB, DynamoDB and Redis', () => {
     expect(editor.props()).toMatchObject({ profileId: 'fs', engine: 'firestore', initialSchema: '(default)', initialText: 'collection("orders")\n  .limit(20)' })
     expect(editor.props('schemas')).toEqual([{ name: '(default)' }])
     expect(editor.props('tables')).toEqual([{ schema: '(default)', name: 'orders', type: 'collection', fields: ['status', 'created', 'expires'] }])
+  })
+
+  it('Firestore in Datastore mode: a kind of a namespace opens its entities, with no query editor', async () => {
+    const native = OVERVIEWS.fs
+    OVERVIEWS.fs = { ...native, mode: 'datastore', collections: { available: true, items: [{ name: 'Order (eu)', kind: 'Order', namespace: 'eu', indexes: 0, ttl: [] }] } }
+    try {
+      respond()
+      const wrapper = mountWorkspace()
+      await flushPromises()
+      await wrapper.get('[data-test="dbw-conn-fs"]').trigger('click')
+      await flushPromises()
+      await wrapper.get('[data-test="dbw-schema-fs-(default)"]').trigger('click')
+      await wrapper.get('[data-test="dbw-table-fs-(default)-Order (eu)"]').trigger('contextmenu')
+      expect(wrapper.findAll('[data-test^="dbw-menu-"]').map(item => item.attributes('data-test'))).toEqual(['dbw-menu-data', 'dbw-menu-structure', 'dbw-menu-copy'])
+      await wrapper.get('[data-test="dbw-menu-data"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.findComponent({ name: 'DocumentViewer' }).props()).toMatchObject({ collection: 'Order', namespace: 'eu', mode: 'datastore', title: 'Order (eu)' })
+      expect(wrapper.find('[data-test="dbw-new-query"]').exists()).toBe(false)
+    } finally { OVERVIEWS.fs = native }
   })
 
   it('Redis: "New query on this database" opens a command editor in that database (#624)', async () => {

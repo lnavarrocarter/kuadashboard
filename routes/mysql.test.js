@@ -1348,5 +1348,13 @@ test('Firestore connections (#550): a GCP profile or the local emulator, structu
     assert.equal((await subject.request('/data/query', desktop, { sql: 'doc("orders/o1").delete()' })).body.code, 'invalid_query');
     assert.equal(calls.length, before, 'nothing sent');
     assert.equal((await subject.request('/data/query', { 'X-Profile-Id': 'f' }, { sql: 'collection("orders")' })).body.code, 'DESKTOP_REQUIRED');
+
+    // The document viewer: the person in the desktop app only, never an agent or another program.
+    const page = await subject.request('/data/documents', desktop, { collection: 'orders' });
+    assert.deepEqual([page.status, page.body.documents[0].fields, page.body.cost.reads, page.body.engine], [200, { status: 'open' }, 1, 'firestore']);
+    const sentBefore = calls.length;
+    assert.equal((await subject.request('/data/documents', { 'X-Profile-Id': 'f' }, { collection: 'orders' })).body.code, 'DESKTOP_REQUIRED');
+    assert.equal((await subject.request('/data/documents', { ...desktop, 'X-KUA-Actor': 'mcp' }, { collection: 'orders' })).status, 403);
+    assert.equal(calls.length, sentBefore, 'nothing read');
   } finally { await subject.close(); }
 });

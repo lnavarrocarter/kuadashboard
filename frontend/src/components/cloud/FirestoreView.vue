@@ -30,6 +30,7 @@
             <div class="fs-card" :class="{ warn: !overview.database.deleteProtection }"><span>{{ t('databases.firestore.deleteProtection') }}</span><strong class="fs-small">{{ onOff(overview.database.deleteProtection) }}</strong></div>
           </template>
         </div>
+        <p v-if="overview.mode === 'datastore'" class="text-dim fs-hint" data-test="firestore-datastore">{{ t('databases.firestore.datastoreHint') }}</p>
         <p v-if="!overview.database.available" class="fs-warn" data-test="firestore-admin-unavailable">{{ t('mysql.sectionUnavailable', { section: t('databases.firestore.settings'), reason: t(`mysql.error.${overview.database.reason || 'failed'}`) }) }}</p>
         <p class="text-dim fs-hint" data-test="firestore-cost">{{ overview.cached ? t('databases.firestore.costCached') : t('databases.firestore.costLine', { reads: overview.cost?.reads ?? 0, usd: usd(overview.cost?.usd) }) }}</p>
         <button v-if="overview.collections.items.length" class="btn sm" type="button" data-test="firestore-browse" @click="emit('navigate', 'collections')"><i data-lucide="folder-tree"></i> {{ t('databases.firestore.browse') }}</button>
@@ -84,7 +85,9 @@
               </tr>
             </tbody>
           </table>
-          <p class="text-dim fs-hint">{{ t('databases.firestore.noDocumentsHint') }}</p>
+          <button class="btn sm" type="button" data-test="firestore-view-data" @click="showData = !showData"><i data-lucide="table"></i> {{ t(showData ? 'databases.documents.hide' : 'databases.documents.show') }}</button>
+          <DocumentViewer v-if="showData" :key="selected" :profile-id="profileId" engine="firestore" :mode="overview.mode || ''" :collection="current?.kind || selected" :namespace="current?.namespace || ''" />
+          <p v-else class="text-dim fs-hint">{{ t('databases.firestore.noDocumentsHint') }}</p>
         </section>
       </template>
     </div>
@@ -116,13 +119,14 @@
 <script setup>
 // The view of a Firestore connection (#550, epic #552): the database of a GCP profile (or the local
 // emulator), its settings, root collections, composite indexes and TTL policies, and the advisor.
-// Level 1 only: nothing here reads a document. listCollectionIds is billed as one read per page,
+// Level 1 only: just the data the person asks to see reads documents. listCollectionIds is billed as one read per page,
 // and the overview says what it cost.
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { createIcons, icons } from 'lucide'
 import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
 import { useEnvStore } from '../../stores/useEnvStore'
+import DocumentViewer from './DocumentViewer.vue'
 import MysqlAdvisor from './MysqlAdvisor.vue'
 
 const props = defineProps({
@@ -151,6 +155,7 @@ const healthError = ref('')
 const savingLevel = ref(false)
 const levelError = ref('')
 const selected = ref('')
+const showData = ref(false)
 let sequence = 0
 
 const headers = () => ({ headers: { 'X-Profile-Id': props.profileId } })
@@ -160,12 +165,14 @@ const serverLine = computed(() => {
   if (!server) return ''
   return [server.project, server.database, server.emulator ? t('databases.firestore.emulator') : null].filter(Boolean).join(' · ')
 })
-const currentIndexes = computed(() => (overview.value?.indexes?.items || []).filter(index => index.group === selected.value))
+const currentIndexes = computed(() => (overview.value?.indexes?.items || []).filter(index => index.group === (current.value?.kind || selected.value)))
+const current = computed(() => overview.value?.collections?.items.find(item => item.name === selected.value) || null)
 const onOff = value => (value ? t('databases.dynamo.on') : t('databases.dynamo.off'))
 const usd = value => `$${Number(value || 0).toFixed(7).replace(/0+$/, '').replace(/\.$/, '')}`
 
 function select(name) {
   selected.value = selected.value === name ? '' : name
+  showData.value = false
   nextTick(() => createIcons({ icons }))
 }
 

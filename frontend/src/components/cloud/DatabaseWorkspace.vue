@@ -89,7 +89,10 @@
           <p v-else-if="connOf(tab.profileId).status === 'error'" class="alert-error" role="alert">{{ connOf(tab.profileId).error }}</p>
           <p v-else-if="connOf(tab.profileId).status !== 'ready'" class="text-dim">{{ t('common.loading') }}</p>
           <template v-else>
-            <MysqlDataViewer v-if="tab.kind === 'data'" :ref="el => setViewer(tab.id, el)" :profile-id="tab.profileId" :engine="engineOf(tab.profileId)"
+            <DocumentViewer v-if="tab.kind === 'data' && hasDocuments(tab.profileId)" :profile-id="tab.profileId" :engine="engineOf(tab.profileId)"
+              :collection="tableInfo(tab)?.kind || tab.table" :namespace="tableInfo(tab)?.namespace || ''" :mode="overviewOf(tab.profileId).mode || ''" :title="tab.table"
+              @structure="openStructure(tab.profileId, tab.schema, tab.table)" />
+            <MysqlDataViewer v-else-if="tab.kind === 'data'" :ref="el => setViewer(tab.id, el)" :profile-id="tab.profileId" :engine="engineOf(tab.profileId)"
               :schemas="overviewOf(tab.profileId).schemas?.items || []" :tables="overviewOf(tab.profileId).tables?.items || []"
               :initial-schema="tab.schema" :initial-table="tab.table" locked @pending="count => setPending(tab.id, count)" />
             <MysqlSqlEditor v-else-if="tab.kind === 'sql'" :profile-id="tab.profileId" :engine="engineOf(tab.profileId)" :draft-id="tab.id"
@@ -165,6 +168,7 @@ import { createIcons, icons } from 'lucide'
 import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
 import { useEnvStore } from '../../stores/useEnvStore'
+import DocumentViewer from './DocumentViewer.vue'
 import MysqlDataViewer from './MysqlDataViewer.vue'
 import MysqlErDiagram from './MysqlErDiagram.vue'
 import MysqlSqlEditor from './MysqlSqlEditor.vue'
@@ -222,9 +226,11 @@ const overviewOf = id => conns[id]?.overview || {}
 // The engine is known from the list of connections before (or without) an overview.
 const engineOf = id => overviewOf(id).server?.engine || databaseEngineOf(id) || 'mysql'
 const notSql = id => Boolean(ENGINE_VIEWS[engineOf(id)])
+// Engines whose items open in the document viewer: a grid and JSON, paged, with what each page cost.
+const hasDocuments = id => ['dynamodb', 'firestore'].includes(engineOf(id))
 // Connections with a query editor (#560; MongoDB #623; Redis and Valkey #624).
 const isRedisEngine = id => ['redis', 'valkey'].includes(engineOf(id))
-const hasEditor = id => !notSql(id) || ['mongo', 'dynamodb', 'firestore'].includes(engineOf(id)) || isRedisEngine(id)
+const hasEditor = id => overviewOf(id).mode !== 'datastore' && (!notSql(id) || ['mongo', 'dynamodb', 'firestore'].includes(engineOf(id)) || isRedisEngine(id))
 // What the editor completes from: SQL schemas and tables; MongoDB databases and the collections read
 // so far; Redis its numbered databases (db0, db1…), with no tables.
 const editorSchemas = id => (engineOf(id) === 'mongo' ? schemasOf(id).map(item => ({ name: item.name }))
@@ -275,7 +281,7 @@ function schemasOf(id) {
   }
   if (engine === 'firestore') {
     const database = overview.server?.database || '(default)'
-    return [{ name: database, system: false, loaded: true, tables: (overview.collections?.items || []).map(item => ({ schema: database, name: item.name, type: 'collection', estimatedRows: null })) }]
+    return [{ name: database, system: false, loaded: true, tables: (overview.collections?.items || []).map(item => ({ schema: database, name: item.name, type: 'collection', estimatedRows: null, kind: item.kind, namespace: item.namespace })) }]
   }
   if (ENGINE_VIEWS[engine]) {
     // Redis: the databases that hold keys, and the connection's own even when it is empty.
@@ -362,8 +368,13 @@ function toggleSchema(id, schema) {
 }
 /** An item of the tree: rows of a table, or the engine's own view on a collection, table or Redis database. */
 function openItem(id, schema, table) {
-  if (notSql(id)) openTab({ kind: 'engine', profileId: id, service: ENGINE_SERVICE[engineOf(id)], schema, table })
+  if (notSql(id) && !hasDocuments(id)) openStructure(id, schema, table)
   else openTab({ kind: 'data', profileId: id, schema, table })
+}
+/** The structure of an item: its own tab in SQL, the engine's view on it otherwise. */
+function openStructure(id, schema, table) {
+  if (notSql(id)) openTab({ kind: 'engine', profileId: id, service: ENGINE_SERVICE[engineOf(id)], schema, table })
+  else openTab({ kind: 'structure', profileId: id, schema, table })
 }
 function openEngine(id, service) {
   openTab({ kind: 'engine', profileId: id, service })
@@ -489,14 +500,17 @@ const SECTION_LABELS = { overview: 'sidebar.overview', health: 'mysql.section.he
 function tableMenu(event, id, schema, table) {
   if (notSql(id)) {
     return openMenu(event, [
-      { id: 'open', icon: 'layout-list', label: t('databases.workspace.open'), run: () => openItem(id, schema, table) },
+      ...(hasDocuments(id) ? [
+        { id: 'data', icon: 'table', label: t('databases.workspace.openData'), run: () => openItem(id, schema, table) },
+        { id: 'structure', icon: 'columns-3', label: t('databases.workspace.openStructure'), run: () => openStructure(id, schema, table) },
+      ] : [{ id: 'open', icon: 'layout-list', label: t('databases.workspace.open'), run: () => openItem(id, schema, table) }]),
       ...(engineOf(id) === 'mongo' ? [{ id: 'query', icon: 'file-code', label: t('databases.workspace.queryCollection'), run: () => newQuery(id, schema, `${collectionRef(table)}.find({})\n  .limit(100)`) }] : []),
       // Redis (#624): a database of the keyspace opens a query tab in that database.
       ...(isRedisEngine(id) ? [{ id: 'query', icon: 'file-code', label: t('databases.workspace.queryKeyspace'), run: () => newQuery(id, table, 'SCAN 0 MATCH * COUNT 100') }] : []),
       // DynamoDB (#625): a PartiQL SELECT on the table, by its partition key.
       ...(engineOf(id) === 'dynamodb' ? [{ id: 'query', icon: 'file-code', label: t('databases.workspace.queryTable'), run: () => newQuery(id, schema, dynamoQueryText(id, table)) }] : []),
       // Firestore (#626): a chained read of the collection.
-      ...(engineOf(id) === 'firestore' ? [{ id: 'query', icon: 'file-code', label: t('databases.workspace.queryCollection'), run: () => newQuery(id, schema, collectionQuery(table)) }] : []),
+      ...(engineOf(id) === 'firestore' && overviewOf(id).mode !== 'datastore' ? [{ id: 'query', icon: 'file-code', label: t('databases.workspace.queryCollection'), run: () => newQuery(id, schema, collectionQuery(table)) }] : []),
       { id: 'copy', icon: 'copy', label: t('databases.workspace.copyName'), run: () => copy(engineOf(id) === 'mongo' ? `${schema}.${table}` : table) },
     ])
   }
@@ -574,8 +588,8 @@ function pickFinder(entry, structure = false) {
   if (entry.load) { loadConnection(entry.profileId); return }
   finder.open = false
   expanded.add(entry.profileId)
-  if (notSql(entry.profileId)) openItem(entry.profileId, entry.schema, entry.table)
-  else openTab({ kind: structure ? 'structure' : 'data', profileId: entry.profileId, schema: entry.schema, table: entry.table })
+  if (structure) openStructure(entry.profileId, entry.schema, entry.table)
+  else openItem(entry.profileId, entry.schema, entry.table)
 }
 watch(() => finder.query, () => { finder.active = 0 })
 
