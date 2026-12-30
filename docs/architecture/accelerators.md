@@ -7,8 +7,8 @@ description: "How KUA's base for detecting GPUs and other accelerators treats EC
 
 This page explains the rules KUA uses to say which accelerators a resource has: GPUs, and AWS chips such as Trainium and Inferentia.
 
-::: warning Base only
-What exists is an internal base module (#653), with no screen of its own. The view that joins EC2, Kubernetes and SageMaker (#658) and the usage metrics (#219) are upcoming work, not available features.
+::: warning Development version, without a screen
+What exists is the base that detects accelerators (#653) and a read-only [inventory in KUA's local API](#accelerated-inventory) (#658). Neither is part of KUA 2.2.3, and no screen uses them yet. The view in the app, EC2 prices, checks in the Advisor and usage metrics (#219) are upcoming work.
 :::
 
 ## Where the data comes from
@@ -61,6 +61,55 @@ The number a node publishes is therefore not enough to know how many physical GP
 - **Usage** is how busy the device is, and it needs metrics, for example from [DCGM Exporter](https://docs.nvidia.com/datacenter/cloud-native/gpu-telemetry/latest/dcgm-exporter.html). KUA does not read them through this base: that is #219.
 
 In the same way, the **Accelerators per copy** of a SageMaker inference component is what each copy reserves, not what it uses.
+
+## Accelerated inventory
+
+`GET /api/cloud/aws/accelerators` lists what the region of a profile has with accelerators. Like the other AWS routes, it needs the KUA session and the `X-Profile-Id` header. `?sources=ec2,eks` reads only some of the sources; without it, KUA reads the four.
+
+| Source | What it is | What it is not |
+|---|---|---|
+| `ec2` | Instances that exist now, with their state. The summary counts the running ones | Usage of the accelerator |
+| `reservations` | Capacity held by [Capacity Reservations](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_CapacityReservation.html) and Capacity Blocks | Running instances |
+| `eks` | Instance types and sizes that [managed node groups](https://docs.aws.amazon.com/eks/latest/APIReference/API_Nodegroup.html) declare | Running nodes: the desired size is a setting |
+| `sagemaker` | Endpoints, notebooks, Studio apps and training jobs that have not finished | EC2 instances of your account |
+
+**There is no grand total.** A node of a node group is also an EC2 instance, and it may use a reservation. When KUA reads EC2 in full in the same request, each node group and reservation says in `ec2Instances` how many of those instances are its own.
+
+**Reservations**
+
+- `type` is `default` or `capacity-block`, as AWS reports it.
+- `usedInstances` is the total minus the available ones, only for an active reservation with both counts. Otherwise it is `null`. In a shared reservation, it can include instances of other accounts.
+- `expiration.alert` is `expires_soon` when less than 7 days are left, and `ended` when the date has passed and AWS still reports the reservation as current. Canceled and expired reservations are left out.
+
+**Node groups**
+
+- `possible` means that only some of the declared types have an accelerator.
+- When only the launch template says the type, the accelerator is `unknown`: KUA does not guess it from the name or the AMI.
+- Karpenter and self-managed nodes have no managed node group. They appear in `ec2`, with their cluster when their tags say it. KUA does not read the Kubernetes nodes here yet.
+
+**Incomplete data**
+
+| `status` | Meaning |
+|---|---|
+| `ok` | The source was read in full. An empty list means there is nothing with accelerators |
+| `partial` | A limit was reached or a part failed. There may be more than what is listed |
+| `unavailable` | Nothing could be read: `items` is `null`, not an empty list |
+
+Resources whose accelerator is unknown stay in the list, and `summary.complete` is `false` when the total may be higher. If every source fails, the request fails.
+
+**Limits.** Up to 20 pages per list, 50 clusters and 100 node groups. For SageMaker, the details of the first 50 resources of each list and the 100 most recent training jobs.
+
+**Permissions.** Each source needs only its own actions, all of them read only. `actions` lists them in the answer, and a denied call brings the policy to request:
+
+| Source | Actions |
+|---|---|
+| `ec2` | `ec2:DescribeInstances` |
+| `reservations` | `ec2:DescribeCapacityReservations` |
+| `eks` | `eks:ListClusters`, `eks:ListNodegroups`, `eks:DescribeNodegroup` |
+| `sagemaker` | `ListEndpoints`, `DescribeEndpoint`, `DescribeEndpointConfig`, `ListNotebookInstances`, `DescribeNotebookInstance`, `ListApps`, `DescribeApp`, `ListTrainingJobs` and `DescribeTrainingJob`, with the `sagemaker:` prefix |
+| All of them | `ec2:DescribeInstanceTypes`, optional: without it, KUA uses its own table and does not know the memory |
+
+These calls have no charge. The inventory does not include prices or download them, and it does not start, stop, buy or cancel anything.
 
 ## Rules for the next changes
 

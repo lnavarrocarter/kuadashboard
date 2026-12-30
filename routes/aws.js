@@ -43,6 +43,7 @@
  *   GET  /bedrock                           → list Bedrock foundation models
  *   GET  /sagemaker?sources=a,b             → SageMaker AI inventory: endpoints, auto scaling, models, jobs, notebooks, Studio
  *   GET  /sagemaker/prices?region=          → public SageMaker on-demand prices of the region (no credentials)
+ *   GET  /accelerators?sources=a,b          → GPU, Trainium and Inferentia: EC2, capacity reservations, EKS node groups, SageMaker
  *   GET  /lex                               → list Amazon Lex V2 bots
  *   GET  /cloudformation/stacks             → list CloudFormation stacks
  *   GET  /rds                               → list RDS instances
@@ -4412,6 +4413,20 @@ router.get('/sagemaker', async (req, res) => {
       : undefined;
     const cfg = await resolveAwsConfig(profileId);
     res.json({ region: cfg.region || null, ...(await require('../lib/awsSagemaker').listSagemaker(cfg, { sources })) });
+  } catch (err) { handleErr(res, err); }
+});
+
+// GET /accelerators?sources=ec2,reservations,eks,sagemaker → what the region has with GPU, Trainium or
+// Inferentia, one view per source (lib/awsAcceleratedInventory.js). List/Describe calls only, no per-call charge.
+router.get('/accelerators', async (req, res) => {
+  const profileId = requireProfileId(req, res);
+  if (!profileId) return;
+  try {
+    const sources = req.query.sources
+      ? String(req.query.sources).split(',').map(name => name.trim()).filter(Boolean)
+      : undefined;
+    const cfg = await resolveAwsConfig(profileId);
+    res.json({ region: cfg.region || null, ...(await require('../lib/awsAcceleratedInventory').listAcceleratedInventory(cfg, { sources })) });
   } catch (err) { handleErr(res, err); }
 });
 

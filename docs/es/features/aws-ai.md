@@ -178,7 +178,7 @@ aws sagemaker list-endpoints --max-results 1 --region us-east-1 --profile PERFIL
 ## Todavía no disponible
 
 - **Iniciar, detener o eliminar** recursos de SageMaker desde KUA (#655, #656 y #657). La pestaña no tiene botones para eso; usa la consola o el CLI de AWS.
-- **Los aceleradores en una sola vista** para EC2, Kubernetes y SageMaker (#658), y sus **métricas de uso** (#219). Mira [cómo se detectan los aceleradores](/es/architecture/accelerators).
+- **Una pantalla con los aceleradores** de EC2, EKS y SageMaker (#658), y sus **métricas de uso** (#219). La versión de desarrollo solo tiene un [inventario de solo lectura en la API local](/es/architecture/accelerators#inventario-de-aceleradores).
 - **SageMaker en el Advisor y en las herramientas MCP** (#216). Un agente de IA conectado a KUA no lee este inventario.
 - **Los endpoints de SageMaker en APM y en log intelligence** (#217). KUA todavía no muestra métricas ni logs de los endpoints.
 

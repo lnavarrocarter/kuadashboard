@@ -743,5 +743,22 @@
     "sagemaker:ListSpaces",
     "sagemaker:ListTrainingJobs",
     "sagemaker:ListTransformJobs"
+  ],
+  "GET /accelerators": [
+    "ec2:DescribeCapacityReservations",
+    "ec2:DescribeInstanceTypes",
+    "ec2:DescribeInstances",
+    "eks:DescribeNodegroup",
+    "eks:ListClusters",
+    "eks:ListNodegroups",
+    "sagemaker:DescribeApp",
+    "sagemaker:DescribeEndpoint",
+    "sagemaker:DescribeEndpointConfig",
+    "sagemaker:DescribeNotebookInstance",
+    "sagemaker:DescribeTrainingJob",
+    "sagemaker:ListApps",
+    "sagemaker:ListEndpoints",
+    "sagemaker:ListNotebookInstances",
+    "sagemaker:ListTrainingJobs"
   ]
 }
