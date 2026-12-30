@@ -346,6 +346,8 @@ Manage scheduled data pipelines:
 
 ### SageMaker AI
 
+See [AWS AI: SageMaker](./aws-ai.md) for the minimum IAM policy, how to read incomplete data, what the cost estimate leaves out and troubleshooting. This tab is in the development version, not in KUA 2.2.3.
+
 Read-only inventory of the region, in four groups:
 
 - **Inference** — endpoints with their instances, auto scaling limits and data capture; **Details** shows the configuration, each variant (model, instances or serverless capacity, scaling policies) and asynchronous inference. Inference components, with their copies and the accelerators each copy reserves
@@ -354,7 +356,6 @@ Read-only inventory of the region, in four groups:
 - **Models** — models and model packages, with their version and approval
 - **Limits** — KUA reads the details of the first 50 of each list; the rest say **Not read**. The automatic refresh reads this tab at most every 5 minutes
 - **Cost** — `List*` and `Describe*` calls have no charge. **Look up public prices** estimates the compute cost per hour of the endpoints, notebooks and Studio apps in service. It runs only when you click it, and downloads the [public AWS price list](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/using-the-aws-price-list-bulk-api-fetching-price-list-files-manually.html) of the region: it uses no credentials, sends only the region and has no charge. KUA keeps the prices for 24 hours and shows the date AWS published them
-- **What the estimate leaves out** — jobs, storage, traffic, other charges and your discounts. Serverless variants, resources that are changing state and anything without one clear price, count or type say **Unknown**, and the total says it is incomplete. Inference components have no cost of their own: they run on the instances of their endpoint. In Studio Classic, up to four kernel apps of the same user and instance type [can share an instance](https://docs.aws.amazon.com/whitepapers/latest/sagemaker-studio-admin-best-practices/multiple-domains-and-shared-spaces.html), which is [billed once](https://docs.aws.amazon.com/sagemaker/latest/dg/notebooks-usage-metering.html). KUA cannot tell which ones share it, so it prices one and the others say **Unknown**
 - Needs the `sagemaker:List*` and `sagemaker:Describe*` read permissions, and `application-autoscaling:Describe*` for auto scaling; a missing permission hides only its section and offers an access request. Environment variables, hyperparameters and the text of failure reasons are never shown
 
 ---

@@ -60,6 +60,7 @@ kuadashboard/
 
 ## Arquitectura del producto
 
+- [Detección de aceleradores](./accelerators)
 - [Evaluación de aislamiento de tareas de escritorio](./desktop-background-workers)
 - [Plan de Gestion Unificada de KUA](./kua-unified-management-plan)
 - [Architecture Workspace Fase 3](./workspace-phase-3)
