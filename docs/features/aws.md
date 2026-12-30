@@ -342,6 +342,22 @@ Manage scheduled data pipelines:
 
 ---
 
+## AI
+
+### SageMaker AI
+
+Read-only inventory of the region, in four groups:
+
+- **Inference** — endpoints with their instances, auto scaling limits and data capture; **Details** shows the configuration, each variant (model, instances or serverless capacity, scaling policies) and asynchronous inference. Inference components, with their copies and the accelerators each copy reserves
+- **Notebooks and Studio** — notebook instances, Studio apps, spaces and domains; what is in service goes first. The dates are the creation, the last change and the last user activity AWS reports: AWS does not say since when something has been on
+- **Jobs** — the 100 most recent training, processing and batch transform jobs of each type
+- **Models** — models and model packages, with their version and approval
+- **Limits** — KUA reads the details of the first 50 of each list; the rest say **Not read**. The automatic refresh reads this tab at most every 5 minutes
+- **Cost** — `List*` and `Describe*` calls have no charge. The cost per hour of what is on is not shown yet: KUA has no verified SageMaker prices
+- Needs the `sagemaker:List*` and `sagemaker:Describe*` read permissions, and `application-autoscaling:Describe*` for auto scaling; a missing permission hides only its section and offers an access request. Environment variables, hyperparameters and the text of failure reasons are never shown
+
+---
+
 ## Security & Identity
 
 ### Cognito

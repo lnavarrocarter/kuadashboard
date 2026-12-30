@@ -949,6 +949,11 @@
         </table>
       </div>
 
+      <!-- ══ SageMaker AI ══════════════════════════════════════════════════ -->
+      <div v-show="activeTab === 'sagemaker'" class="tab-panel">
+        <AwsSagemakerTab :search="search.sagemaker" />
+      </div>
+
       <!-- ══ Bedrock ═══════════════════════════════════════════════════════ -->
       <div v-show="activeTab === 'bedrock'" class="tab-panel">
         <div v-if="awsStore.loading" class="empty-row">{{ t('state.loading') }}</div>
@@ -3881,6 +3886,8 @@ import { settings as appSettings } from '../../composables/useSettings'
 import { createRefreshGate } from '../../composables/refreshGate'
 import AwsSqsTab from './messaging/AwsSqsTab.vue'
 import AwsEbsTab from './AwsEbsTab.vue'
+import AwsSagemakerTab from './sagemaker/AwsSagemakerTab.vue'
+import { allRows as sagemakerRows } from './sagemaker/inventory'
 import AwsLoadBalancersTab from './networking/AwsLoadBalancersTab.vue'
 import AwsPublicEndpointsTab from './networking/AwsPublicEndpointsTab.vue'
 import AwsSnsTab from './messaging/AwsSnsTab.vue'
@@ -3969,6 +3976,7 @@ const TABS = [
   { id: 'athena',       label: 'Athena'         },
   { id: 'datapipeline', label: 'Data Pipeline'  },
   { id: 'bedrock',      label: 'Bedrock'        },
+  { id: 'sagemaker',    label: 'SageMaker AI'   },
   { id: 'lex',          label: 'Amazon Lex'     },
   { id: 'agentcorecfn', label: 'AgentCore CFN'  },
   { id: 'elb',          label: 'Load Balancers' },
@@ -4320,6 +4328,7 @@ const tabFilteredMap = {
   cwdashboards: filteredCwDashboards,
   sqs: computed(() => filterRows(awsStore.sqsQueues, search.sqs)),
   ebs: computed(() => filterRows(awsStore.ebsVolumes?.volumes || [], search.ebs)),
+  sagemaker: computed(() => sagemakerRows(awsStore.sagemaker, search.sagemaker)),
   sns: computed(() => filterRows(awsStore.snsTopics, search.sns)),
   ses: computed(() => filterRows(awsStore.sesData?.identities || [], search.ses)),
 }
@@ -4344,6 +4353,7 @@ function tabCount(id) {
     cwdashboards: awsStore.cwDashboards,
     sqs: awsStore.sqsQueues, sns: awsStore.snsTopics, ses: awsStore.sesData?.identities,
     ebs: awsStore.ebsVolumes?.volumes,
+    sagemaker: sagemakerRows(awsStore.sagemaker),
   }
   return map[id]?.length ?? 0
 }
@@ -4374,6 +4384,7 @@ const fetchMap = {
   athena:       () => Promise.all([awsStore.fetchAthenaWorkgroups(), loadAthenaCatalogs()]),
   datapipeline: () => awsStore.fetchDataPipelines(),
   bedrock:      () => awsStore.fetchBedrockModels(),
+  sagemaker:    () => awsStore.fetchSagemaker(),
   lex:          () => awsStore.fetchLexBots(),
   agentcorecfn: () => awsStore.fetchCloudformationStacks(true),
   elb:          () => awsStore.fetchLoadBalancers(),
@@ -4461,10 +4472,13 @@ function loadTab(id, options = {}) {
 // Auto-refresh reloads a table at most every `awsListRefreshSec` (Options):
 // some list APIs are billed per call (SQS). Manual refreshes always load.
 const refreshGate = createRefreshGate()
+// SageMaker describes every resource, up to hundreds of calls that share the account's API rate.
+const MIN_REFRESH_SEC = { sagemaker: 300 }
 
 async function reloadActiveTab(options = {}) {
   const gateKey = `${selectedProfileId.value}|${activeTab.value}`
-  if (options.background && refreshGate.fresh(gateKey, appSettings.awsListRefreshSec)) return
+  const refreshSec = Math.max(Number(appSettings.awsListRefreshSec) || 0, MIN_REFRESH_SEC[activeTab.value] || 0)
+  if (options.background && refreshGate.fresh(gateKey, refreshSec)) return
   refreshGate.mark(gateKey)
   loaded[activeTab.value] = false
   await loadTab(activeTab.value, options)
