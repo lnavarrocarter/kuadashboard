@@ -49,6 +49,7 @@ KuaDashboard provides a unified interface for managing Kubernetes clusters and c
 - **CloudWatch** — Logs with a local cache, Logs Insights queries and dashboards
 - **Networking & storage** — VPC, Load Balancers, CloudFront, Route 53, EBS volumes, DynamoDB, ECR
 - **Messaging & data** — SQS, SNS, SES, Glue, Athena, DocumentDB
+- **[AI](./aws-ai.md)** — SageMaker AI inventory, read-only, with an estimated cost per hour (development version, not in 2.2.3)
 - **Costs** — Cost Explorer per profile, with what each read costs
 
 See [AWS Integration](./aws.md) for every service.
