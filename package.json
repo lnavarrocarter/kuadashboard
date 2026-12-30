@@ -254,7 +254,7 @@
     "beforePack": "electron/beforePack.js"
   },
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.24.0"
   },
   "overrides": {
     "qs": "^6.17.1"
