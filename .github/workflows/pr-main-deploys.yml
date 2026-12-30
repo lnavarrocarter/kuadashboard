@@ -160,8 +160,9 @@ jobs:
           --health-interval=10s --health-timeout=10s --health-retries=30 --health-start-period=30s
     steps:
       # The test ports sit in the range Linux hands to outgoing connections, and one could take a port first.
+      # 46390-46392 are the bus ports of the Redis Cluster nodes (port + 10000).
       - name: Keep the test ports free
-        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=33000-39000
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=33000-39000,46390-46392
 
       - uses: actions/checkout@v7
 
@@ -221,6 +222,7 @@ jobs:
           for p in 36390 36391 36392; do
             for i in $(seq 1 30); do docker exec kua-it-cluster-$p redis-cli -p $p -a kua-it-root --no-auth-warning PING 2>/dev/null | grep -q PONG && break; sleep 1; done
           done
+          for p in 36390 36391 36392; do [ "$(docker inspect -f '{{.State.Running}}' kua-it-cluster-$p)" = true ] || docker logs kua-it-cluster-$p; done
           docker exec kua-it-cluster-36390 redis-cli -a kua-it-root --no-auth-warning --cluster create 127.0.0.1:36390 127.0.0.1:36391 127.0.0.1:36392 --cluster-replicas 0 --cluster-yes
           for i in $(seq 1 30); do docker exec kua-it-cluster-36390 redis-cli -p 36390 -a kua-it-root --no-auth-warning CLUSTER INFO | grep -q 'cluster_state:ok' && break; sleep 1; done
 
