@@ -79,7 +79,7 @@ function renderEntries(fragments, lang) {
 function withUnreleased(page, fragments, lang) {
   if (!page.includes(MARKER)) return page;
   const entries = renderEntries(fragments, lang);
-  return page.replace(MARKER, entries || (lang === 'es' ? '_Sin cambios todavía._' : '_No changes yet._'));
+  return page.replace(MARKER, () => entries || (lang === 'es' ? '_Sin cambios todavía._' : '_No changes yet._'));
 }
 
 /** A committed changelog keeps Unreleased empty: only the marker, entries live in changes/. */
@@ -97,7 +97,8 @@ function releasePage(page, fragments, lang, version, date) {
   if (!entries) throw new Error('No fragments in changes/: nothing to release');
   const heading = `## v${String(version).replace(/^v/, '')} (${date})`;
   if (page.includes(`\n${heading.split(' (')[0]} `)) throw new Error(`${lang}: ${heading.split(' (')[0]} is already in the changelog`);
-  return page.replace(MARKER, `${MARKER}\n\n${heading}\n\n${entries}`);
+  // A function, not a string: an entry may hold "$`", which replace() would expand to the text before the marker.
+  return page.replace(MARKER, () => `${MARKER}\n\n${heading}\n\n${entries}`);
 }
 
 function check({ dir = CHANGES_DIR, pages = PAGES } = {}) {

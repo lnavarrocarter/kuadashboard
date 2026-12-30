@@ -52,3 +52,15 @@ test('a release writes the version in both languages and deletes the fragments',
   assert.deepEqual(check({ dir, pages }), []);
   assert.throws(() => release('1.1.0', '2026-12-12', { dir, pages }), /No fragments/);
 });
+
+test('an entry holding "$`" or "$&" is written as it is, in the release and in the preview', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kua-changelog-'));
+  const text = '- Suggests `$match` and `$`, $& and $1 (#10)';
+  fs.writeFileSync(path.join(dir, '10-dollar.md'), `---\ntype: added\n---\n\n${text}\n\n<!-- es -->\n\n${text}\n`);
+  const pages = { en: path.join(dir, 'en.txt'), es: path.join(dir, 'es.txt') };
+  for (const file of Object.values(pages)) fs.writeFileSync(file, `# Changelog\n\n## Unreleased\n\n${MARKER}\n`);
+  const fragments = [parseFragment('10-dollar.md', fs.readFileSync(path.join(dir, '10-dollar.md'), 'utf8'))];
+  assert.equal(withUnreleased(`${MARKER}\n`, fragments, 'en'), `### Added\n\n${text}\n`);
+  release('1.1.0', '2026-12-11', { dir, pages });
+  assert.equal(fs.readFileSync(pages.en, 'utf8'), `# Changelog\n\n## Unreleased\n\n${MARKER}\n\n## v1.1.0 (2026-12-11)\n\n### Added\n\n${text}\n`);
+});
