@@ -159,6 +159,10 @@ jobs:
           --health-cmd="/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Kua-it-Root1!' -Q 'SELECT 1' -b"
           --health-interval=10s --health-timeout=10s --health-retries=30 --health-start-period=30s
     steps:
+      # The test ports sit in the range Linux hands to outgoing connections, and one could take a port first.
+      - name: Keep the test ports free
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=33000-39000
+
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
@@ -196,6 +200,8 @@ jobs:
       - name: Start a Redis master and a Sentinel
         run: |
           docker run -d --name kua-it-sentinel-master --network host redis:7 redis-server --port 36381 --requirepass kua-it-root
+          # The Sentinel names the master before the master answers: wait for the master itself.
+          for i in $(seq 1 30); do docker exec kua-it-sentinel-master redis-cli -p 36381 -a kua-it-root --no-auth-warning PING 2>/dev/null | grep -q PONG && break; sleep 1; done
           docker run -d --name kua-it-sentinel --network host redis:7 sh -c 'printf "port 36382\nsentinel monitor kuamaster 127.0.0.1 36381 1\nsentinel auth-pass kuamaster kua-it-root\nrequirepass kua-sentinel-pass\n" > /tmp/s.conf && redis-sentinel /tmp/s.conf'
           for i in $(seq 1 30); do docker exec kua-it-sentinel redis-cli -p 36382 -a kua-sentinel-pass --no-auth-warning SENTINEL get-master-addr-by-name kuamaster | grep -q 36381 && break; sleep 1; done
 
