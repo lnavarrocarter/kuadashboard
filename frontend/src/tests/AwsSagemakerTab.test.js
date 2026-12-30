@@ -7,6 +7,7 @@ import { createPinia, setActivePinia } from 'pinia'
 vi.mock('lucide', () => ({ createIcons: vi.fn(), icons: {} }))
 
 import AwsSagemakerTab from '../components/cloud/sagemaker/AwsSagemakerTab.vue'
+import SagemakerEndpointDetail from '../components/cloud/sagemaker/SagemakerEndpointDetail.vue'
 import { allRows, inServiceCount, scalingOf, sectionRows, statusClass } from '../components/cloud/sagemaker/inventory'
 import { estimateCost } from '../components/cloud/sagemaker/pricing'
 import { useAwsStore } from '../stores/useAwsStore'
@@ -60,6 +61,67 @@ beforeEach(() => {
   settings.lang = 'en'
   store = useAwsStore()
   store.activeProfileId = 'p1'
+})
+
+describe('SageMaker endpoint in an application', () => {
+  const ARN = 'arn:aws:sagemaker:us-east-1:123456789012:endpoint/chat'
+  const SCOPE = { applicationId: 'app-1', profileId: 'p1', region: 'us-east-1' }
+  const detail = (endpoint, props = {}) => mount(SagemakerEndpointDetail, { props: { endpoint, data: inventory({ endpoints: [endpoint] }), ...SCOPE, ...props } })
+
+  it('shows the CloudWatch cost and asks to accept it before adding', async () => {
+    const endpoint = { ...CHAT, arn: ARN }
+    const wrapper = detail(endpoint)
+    const add = wrapper.get('[data-test="sagemaker-apm-add"]')
+    expect(wrapper.get('[data-test="sagemaker-apm-cost"]').text()).toContain('22 metrics per collection')
+    expect(add.element.disabled).toBe(true)
+    await wrapper.get('[data-test="sagemaker-apm-consent"]').setValue(true)
+    await add.trigger('click')
+    expect(wrapper.emitted('add-to-application')).toEqual([[{
+      endpoint,
+      consent: { applicationId: 'app-1', arn: ARN, region: 'us-east-1', variants: ['main', 'burst'], metricsPerCollection: 22 },
+    }]])
+
+    // Another variant is another cost.
+    await wrapper.setProps({ endpoint: { ...endpoint, variants: [...CHAT.variants, { ...VARIANT, name: 'canary' }] } })
+    expect(wrapper.get('[data-test="sagemaker-apm-add"]').element.disabled).toBe(true)
+  })
+
+  it('asks again when the scope or the variants change, even at the same cost', async () => {
+    const endpoint = { ...CHAT, arn: ARN }
+    const renamed = { ...endpoint, variants: [CHAT.variants[0], { ...CHAT.variants[1], name: 'canary' }] }
+    for (const change of [{ applicationId: 'app-2' }, { profileId: 'p2' }, { region: 'eu-west-1' }, { endpoint: renamed }]) {
+      const wrapper = detail(endpoint)
+      await wrapper.get('[data-test="sagemaker-apm-consent"]').setValue(true)
+      // The same inventory read again is the same consent.
+      await wrapper.setProps({ endpoint: { ...endpoint, variants: CHAT.variants.map(variant => ({ ...variant })) } })
+      expect(wrapper.get('[data-test="sagemaker-apm-add"]').element.disabled).toBe(false)
+      await wrapper.setProps(change)
+      expect(wrapper.get('[data-test="sagemaker-apm-cost"]').text()).toContain('22 metrics per collection')
+      expect(wrapper.get('[data-test="sagemaker-apm-add"]').element.disabled).toBe(true)
+    }
+  })
+
+  it('has no cost to accept while the endpoint was not read in full', () => {
+    for (const state of ['partial', 'unavailable', 'not_read', undefined]) {
+      const wrapper = detail({ ...CHAT, arn: ARN, detail: state })
+      expect(wrapper.find('[data-test="sagemaker-apm-cost"]').exists()).toBe(false)
+      expect(wrapper.find('[data-test="sagemaker-apm-add"]').exists()).toBe(false)
+    }
+  })
+
+  it('gets its scope from the tab', async () => {
+    store.sagemaker = inventory({ endpoints: [{ ...CHAT, arn: ARN }] })
+    const wrapper = render({ applicationId: 'app-1', profileId: 'p1' })
+    await wrapper.findAll('button').find(button => button.text() === 'Details').trigger('click')
+    expect(wrapper.getComponent(SagemakerEndpointDetail).props()).toMatchObject(SCOPE)
+  })
+
+  it('offers nothing without an application or without known variants', () => {
+    expect(detail({ ...CHAT, arn: ARN }, { applicationId: '' }).find('[data-test="sagemaker-apm"]').exists()).toBe(false)
+    const unknown = detail({ ...CHAT, arn: ARN, variants: [] })
+    expect(unknown.find('[data-test="sagemaker-apm-add"]').exists()).toBe(false)
+    expect(unknown.get('[data-test="sagemaker-apm"]').text()).toContain('not known')
+  })
 })
 
 describe('SageMaker inventory helpers', () => {

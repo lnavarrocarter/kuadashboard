@@ -951,7 +951,10 @@
 
       <!-- ══ SageMaker AI ══════════════════════════════════════════════════ -->
       <div v-show="activeTab === 'sagemaker'" class="tab-panel">
-        <AwsSagemakerTab :search="search.sagemaker" />
+        <AwsSagemakerTab
+          :search="search.sagemaker" :application-id="applicationId" :profile-id="selectedProfileId || ''" :adding-resource-id="addingEndpointArn"
+          @add-to-application="addSagemakerEndpointToApplication"
+        />
       </div>
 
       <!-- ══ Bedrock ═══════════════════════════════════════════════════════ -->
@@ -3887,6 +3890,7 @@ import { createRefreshGate } from '../../composables/refreshGate'
 import AwsSqsTab from './messaging/AwsSqsTab.vue'
 import AwsEbsTab from './AwsEbsTab.vue'
 import AwsSagemakerTab from './sagemaker/AwsSagemakerTab.vue'
+import { sagemakerEndpointResource } from './apm/metricCatalog'
 import { allRows as sagemakerRows } from './sagemaker/inventory'
 import AwsLoadBalancersTab from './networking/AwsLoadBalancersTab.vue'
 import AwsPublicEndpointsTab from './networking/AwsPublicEndpointsTab.vue'
@@ -3995,6 +3999,7 @@ const apmViewRef = ref(null)
 const overviewRef = ref(null)
 const accessModalOpen = ref(false)
 const addingLoadBalancerId = ref('')
+const addingEndpointArn = ref('')
 const { t } = useI18n()
 // Tabs that render their own header, loading and error states.
 const SELF_LOADING_TABS = new Set(['apm', 'overview', 'cwlogs', 'cloudformation', 'public-endpoints'])
@@ -4428,6 +4433,23 @@ async function addLoadBalancerToApplication(loadBalancer) {
     toast(error.message || String(error), 'error')
   } finally {
     addingLoadBalancerId.value = ''
+  }
+}
+
+// Adding an endpoint never reads CloudWatch; adding it again refreshes its variants.
+// `consent` is the cost accepted in its details, which the server requires.
+async function addSagemakerEndpointToApplication({ endpoint, consent }) {
+  if (!props.applicationId || !selectedProfileId.value || !endpoint?.arn || addingEndpointArn.value) return
+  addingEndpointArn.value = endpoint.arn
+  try {
+    apmStore.setActiveProfile(selectedProfileId.value, 'aws')
+    await apmStore.addResource(props.applicationId, { ...sagemakerEndpointResource(endpoint), collectionCostConsent: consent })
+    await apmStore.selectApplication(props.applicationId)
+    toast(t('kuapps.add.done'), 'success')
+  } catch (error) {
+    toast(error.message || String(error), 'error')
+  } finally {
+    addingEndpointArn.value = ''
   }
 }
 

@@ -28,6 +28,7 @@ Activa **Mostrar request/response sanitizados** para inspeccionar entradas, par�
 - **Topología GCP**: los servicios Cloud Run y Cloud Functions pueden asociarse con aplicaciones GCP. De Cloud Run, KUA también recolecta solicitudes, errores 5xx y latencia p95 desde Cloud Monitoring. Los contextos GKE se detectan desde kubeconfig y sus workloads usan el colector Kubernetes.
 - **Topología Vercel**: los proyectos Vercel pueden asociarse con aplicaciones Vercel. Como Vercel no ofrece un Kubernetes administrado, enlazar un contexto Kubernetes siempre es explícito.
 - **Métricas de plataforma**: los recursos de plataforma GCP y Vercel permanecen sólo como topología hasta habilitar un colector específico. KUA no presenta el estado del inventario como métrica APM.
+- **Endpoints de SageMaker AI**: por cada variante de producción, KUA lee de [CloudWatch](https://docs.aws.amazon.com/sagemaker/latest/dg/monitoring-cloudwatch.html) las invocaciones, los errores 4xx y 5xx, la latencia del modelo y la que agrega SageMaker, y el uso de CPU, memoria y GPU. Consulta [Endpoints de SageMaker](#endpoints-de-sagemaker).
 - **Buckets**: las mediciones se reducen a buckets UTC de 30 minutos que contienen sólo valores `count`, `sum`, `min`, `max` y `last`.
 - **Tasas históricas de logs**: los grupos de logs cacheados explícitamente que se asocian con recursos de una aplicación aportan tasas de errores y warnings en buckets de 30 minutos, desde agregados locales sanitizados que se conservan hasta 30 días. Los gráficos muestran la última sincronización e identifican scopes sin caché o no disponibles; nunca incluyen líneas de log crudas.
 
@@ -50,6 +51,19 @@ El análisis de candidatos es manual y nunca lo ejecuta el scheduler de 30 minut
 El polling está deshabilitado por defecto. Cuando se habilita, se ejecuta cada 30 minutos, sin ejecuciones solapadas ni solicitudes de recuperación. La recolección manual muestra una confirmación antes de leer datos cloud.
 
 KUA reserva las solicitudes AWS iniciadas por APM contra un límite local de **100.000 solicitudes por perfil y mes UTC** antes de realizarlas. El límite es una protección, no una garantía de facturación: las lecturas de CloudWatch Logs pueden tener coste según los precios y el free tier de la cuenta AWS. Las lecturas de topología GCP/Vercel, las lecturas Kubernetes y la captura oportunista no consumen el ledger AWS.
+
+### Endpoints de SageMaker
+
+Abre AWS desde una aplicación, ve a **SageMaker AI**, abre **Detalles** en un endpoint, acepta el costo y pulsa **Agregar a la aplicación**. Agregarlo no lee CloudWatch: las métricas se leen con **Recolectar ahora** o con la recolección programada, si la activaste.
+
+- **Costo**: cada recolección pide 11 métricas por variante en una sola llamada `GetMetricData`: 9 métricas, más el número de muestras de las dos latencias. A USD 0.01 por cada 1.000 métricas y una recolección cada 30 minutos, una variante cuesta unos USD 0.16 al mes. CloudWatch también cobra las métricas que vuelven sin datos. La llamada cuenta para el límite local de solicitudes y necesita el permiso `cloudwatch:GetMetricData`.
+- **Variantes**: KUA admite hasta 10 variantes de producción por endpoint. Si no conoce las variantes, no pide métricas. Cuando cambien, agrega de nuevo el endpoint para actualizarlas. Las variantes sombra no se incluyen.
+- **Salud**: cada variante se compara por separado con los umbrales de tasa de error (solo 5xx) y de duración promedio (latencia del modelo). KUA muestra la peor. Si una variante no tiene tráfico o le falta alguna de estas métricas, la salud del endpoint es desconocida, salvo que otra variante supere un umbral.
+- **Región**: una aplicación con perfil propio solo lee su región. KUA no agrega las métricas de un endpoint de otra región.
+- **Consentimiento**: el servidor de KUA también exige el costo aceptado, así que la API local no puede agregar métricas sin él. Una solicitud que agrega un endpoint con variantes necesita `collectionCostConsent` con `applicationId`, `arn`, `region`, `variants` y `metricsPerCollection`; si falta o no coincide, responde 400 con el código `COLLECTION_COST_CONSENT_REQUIRED`. Las variantes nuevas o cambiadas necesitan otro consentimiento; las mismas, no. Un endpoint agregado sin variantes, por ejemplo por un agente mediante MCP, entra a la aplicación sin métricas.
+- **CPU y GPU**: AWS suma el uso de todos los núcleos o GPU, así que el valor puede pasar de 100%. KUA lo muestra tal como se publica.
+- **Datos que faltan**: una métrica sin datos no aparece, y nunca se muestra como cero. Si CloudWatch responde de forma incompleta, KUA no guarda esa lectura y la repite en la siguiente recolección.
+- **Logs**: los logs de los endpoints y de los trabajos de entrenamiento todavía no se leen desde la aplicación.
 
 KUA nunca invoca una Lambda, modifica un workload, crea una métrica ni provisiona un recurso AWS durante la recolección APM.
 

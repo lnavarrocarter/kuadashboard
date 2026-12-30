@@ -163,7 +163,7 @@ const lambdaCount = computed(() => resources.value.filter(resource => resource.t
 const kubernetesCount = computed(() => resources.value.filter(resource => resource.type === 'kubernetes' && resource.enabled !== false).length)
 const lambdaMonthlyMaximum = computed(() => lambdaCount.value * 48 * 30 * 2)
 const cloudWatchEstimate = computed(() => estimateCloudWatchMonthlyCost(resources.value))
-const cloudWatchResourceCount = computed(() => resources.value.filter(resource => resource.enabled !== false && ['elb', 'ec2', 's3'].includes(resource.type)).length)
+const cloudWatchResourceCount = computed(() => resources.value.filter(resource => resource.enabled !== false && ['elb', 'ec2', 's3', 'sagemaker-endpoint'].includes(resource.type)).length)
 watch([lambdaCount, cloudWatchEstimate], () => emit('collection-estimate', {
   lambdaCount: lambdaCount.value,
   lambdaMonthlyMaximum: lambdaMonthlyMaximum.value,

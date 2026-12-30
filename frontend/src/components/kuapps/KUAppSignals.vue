@@ -208,7 +208,7 @@ const groups = computed(() => {
 // What collecting now reads, what comes from the local cache, and what costs (#239).
 const plan = computed(() => {
   const enabled = (data.value?.resources || []).filter(resource => resource.enabled !== false && !resource.access?.error)
-  const cloudWatchResources = enabled.filter(resource => ['elb', 'ec2', 's3'].includes(resource.type))
+  const cloudWatchResources = enabled.filter(resource => ['elb', 'ec2', 's3', 'sagemaker-endpoint'].includes(resource.type))
   return {
     lambdas: enabled.filter(resource => resource.type === 'lambda').length,
     kubernetes: enabled.filter(resource => resource.type === 'kubernetes' && resource.capabilities.metrics).length,

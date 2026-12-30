@@ -32,20 +32,70 @@
         </tr>
       </tbody>
     </table>
+
+    <!-- CloudWatch is not read here: the application's own collection does it, once it is on. -->
+    <section v-if="canAdd" class="sm-apm" data-test="sagemaker-apm">
+      <p v-if="!estimate.metricsPerCollection" class="text-dim">{{ t('sagemaker.apm.unknown') }}</p>
+      <template v-else>
+        <p>{{ t('sagemaker.apm.explain') }}</p>
+        <p data-test="sagemaker-apm-cost">
+          {{ t('apm.cloudWatchMonthlyEstimate', {
+            metrics: formatNumber(estimate.metricsPerCollection),
+            requests: formatNumber(estimate.requestsPerMonth),
+            usd: formatNumber(estimate.monthlyUsd, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+          }) }}
+          {{ t('sagemaker.apm.price') }}
+        </p>
+        <label><input v-model="accepted" type="checkbox" data-test="sagemaker-apm-consent" /> {{ t('kuapps.collectionCostConsent') }}</label>
+        <button type="button" class="btn sm" data-test="sagemaker-apm-add" :disabled="!accepted || adding" @click="add">
+          {{ t('sagemaker.apm.add') }}
+        </button>
+      </template>
+    </section>
   </div>
 </template>
 
 <script setup>
-import { computed } from 'vue'
-import { useI18n } from '../../../composables/useI18n'
+import { computed, ref, watch } from 'vue'
+import { formatNumber, useI18n } from '../../../composables/useI18n'
+import { estimateCloudWatchMonthlyCost, sagemakerEndpointResource } from '../apm/metricCatalog'
 import { useSagemakerText } from './useSagemakerText'
 import { scalingOf } from './inventory'
 
 const props = defineProps({
   endpoint: { type: Object, required: true },
   data: { type: Object, required: true },
+  // Opened from a KUA Application: the endpoint can join it, read with this profile and region.
+  applicationId: { type: String, default: '' },
+  profileId: { type: String, default: '' },
+  region: { type: String, default: '' },
+  adding: { type: Boolean, default: false },
 })
+const emit = defineEmits(['add-to-application'])
 const { t } = useI18n()
+
+const canAdd = computed(() => !!(props.applicationId && props.profileId && props.region && props.endpoint.arn))
+const resource = computed(() => sagemakerEndpointResource(props.endpoint))
+const estimate = computed(() => estimateCloudWatchMonthlyCost([resource.value]))
+// The consent is for this application, account, region, endpoint and variants: any other asks
+// again, even at the same cost. Reading the same inventory again keeps it.
+const consentScope = computed(() => JSON.stringify([
+  props.applicationId, props.profileId, props.region, resource.value.arn, resource.value.metadata,
+]))
+// What was accepted, as the server checks it before it stores the variants.
+function add() {
+  if (!accepted.value) return
+  emit('add-to-application', {
+    endpoint: props.endpoint,
+    consent: {
+      applicationId: props.applicationId, arn: resource.value.arn, region: props.region,
+      variants: resource.value.metadata.variants, metricsPerCollection: estimate.value.metricsPerCollection,
+    },
+  })
+}
+const accepted = ref(false)
+watch(consentScope, () => { accepted.value = false }, { flush: 'sync' })
+
 const { flagText, orUnknown, scalingText } = useSagemakerText()
 
 const variants = computed(() => [
@@ -80,6 +130,8 @@ const isSuspended = target => Object.values(target.suspended || {}).some(Boolean
 
 <style scoped>
 .sm-endpoint { padding: 6px 0; }
+.sm-apm { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 10px; font-size: 12px; }
+.sm-apm p { margin: 0; }
 .sm-endpoint dl { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 0 0 10px; font-size: 12px; }
 .sm-endpoint dt { color: var(--text-dim); font-size: 11px; }
 .sm-endpoint dd { margin: 0; overflow-wrap: anywhere; }

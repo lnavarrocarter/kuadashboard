@@ -151,6 +151,36 @@ describe('metricCatalog', () => {
     expect(estimate.monthlyUsd).toBeCloseTo(0.1584)
   })
 
+  it('counts the SageMaker metrics of known variants only', () => {
+    const arn = 'arn:aws:sagemaker:us-east-1:123456789012:endpoint/chat'
+    const count = variants => estimateCloudWatchMonthlyCost([{ type: 'sagemaker-endpoint', name: 'Chat', arn, metadata: { endpointName: 'Chat', variants } }])
+    expect(count(['main', 'canary']).metricsPerCollection).toBe(22)
+    expect(count(['main', 'canary']).monthlyUsd).toBeCloseTo(0.3168)
+    expect(count([]).metricsPerCollection).toBe(0)
+    expect(count(['main', 'main']).metricsPerCollection).toBe(0)
+    expect(count(['a'.repeat(63)]).metricsPerCollection).toBe(11)
+    expect(count(['a'.repeat(64)]).metricsPerCollection).toBe(0)
+    expect(count([`a${'-'.repeat(62)}b`]).metricsPerCollection).toBe(0)
+  })
+
+  it('shows SageMaker metrics per variant, without an error rate when errors were not measured', () => {
+    const metric = (metricName, sum, samples = 1) => ({ resourceType: 'sagemaker-endpoint', kind: '', metricName, sum, count: samples })
+    const [section] = buildResourceMetricSections({
+      resources: [{ type: 'sagemaker-endpoint' }],
+      metricsByResourceType: [
+        metric('sagemaker_invocations:chat/main', 100), metric('sagemaker_5xx_errors:chat/main', 4),
+        metric('sagemaker_model_latency_ms:chat/main', 2000, 4), metric('sagemaker_invocations:chat/canary', 10),
+      ],
+    })
+    const values = Object.fromEntries(section.kpis.map(kpi => [kpi.id, kpi.value]))
+    expect(section.collectsMetrics).toBe(true)
+    expect(values['rate:chat/main']).toBe('4.0%')
+    expect(values['sagemaker_model_latency_ms:chat/main']).toBe('500 ms')
+    expect(values['sagemaker_invocations:chat/canary']).toBe('10')
+    expect(values).not.toHaveProperty('rate:chat/canary')
+    expect(section.charts.map(chart => chart.params.variant)).toEqual(['chat/canary', 'chat/main', 'chat/main', 'chat/main'])
+  })
+
   it('shows ELB request, error, latency and per-target-group health metrics', () => {
     const [section] = buildResourceMetricSections({
       resources: [{ type: 'elb' }],
