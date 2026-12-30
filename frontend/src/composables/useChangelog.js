@@ -11,9 +11,20 @@ export function localized(value, lang = 'en') {
   return value[lang] || value.en || ''
 }
 
-export const CHANGELOG_VERSION = '2.2.0'
+export const CHANGELOG_VERSION = '2.2.1'
 
 export const CHANGELOG = [
+  {
+    version: '2.2.1',
+    date: { en: 'December 2026', es: 'Diciembre 2026' },
+    items: [
+      { type: 'new', text: { en: 'SQL Server in Databases — SQL Server 2016 and later, Azure SQL, Amazon RDS and Cloud SQL, with structure, health, a T-SQL editor, reviewed edits with undo, and access levels for AI agents', es: 'SQL Server en Databases — SQL Server 2016 y posteriores, Azure SQL, Amazon RDS y Cloud SQL, con estructura, salud, un editor T-SQL, ediciones revisadas que se pueden deshacer y niveles de acceso para agentes IA' } },
+      { type: 'new', text: { en: 'Query editors for MongoDB, Redis and Valkey, DynamoDB (PartiQL) and Firestore — read only, with limits; DynamoDB and Firestore show what each read costs', es: 'Editores de consultas para MongoDB, Redis y Valkey, DynamoDB (PartiQL) y Firestore — solo lectura y con límites; DynamoDB y Firestore muestran lo que cuesta cada lectura' } },
+      { type: 'new', text: { en: 'Approve all requests at once — Databases → Requests shows every pending statement in one confirmation of the desktop app, applies them in order and stops at the first one that fails', es: 'Aprobar todas las solicitudes a la vez — Databases → Solicitudes muestra cada sentencia pendiente en una sola confirmación de la app de escritorio, las aplica en orden y se detiene en la primera que falle' } },
+      { type: 'new', text: { en: 'Docker hosts linked to their Proxmox VE guest in Architecture — also database connections that point to a guest by its address', es: 'Hosts Docker enlazados a su guest de Proxmox VE en Architecture — también las conexiones de bases de datos que apuntan a un guest por su dirección' } },
+      { type: 'fix', text: { en: 'A Docker socket KUA may not open now says which group owns it and shows the commands that give access', es: 'Un socket de Docker que KUA no puede abrir ahora indica a qué grupo pertenece y muestra los comandos que dan acceso' } },
+    ],
+  },
   {
     version: '2.2.0',
     date: { en: 'December 2026', es: 'Diciembre 2026' },
