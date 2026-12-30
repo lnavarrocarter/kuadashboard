@@ -17,6 +17,8 @@
       <span>{{ error }}</span>
     </div>
 
+    <DatabaseOverviewTabs :active="activeService" @select="emit('navigate', $event)" />
+
     <!-- Overview -->
     <div v-show="activeService === 'overview'" class="tab-panel" data-test="redis-overview">
       <template v-if="overview">
@@ -232,6 +234,7 @@ import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
 import { useEnvStore } from '../../stores/useEnvStore'
 import MysqlAdvisor from './MysqlAdvisor.vue'
+import DatabaseOverviewTabs from './DatabaseOverviewTabs.vue'
 import MysqlChanges from './MysqlChanges.vue'
 import PlanNote from '../PlanNote.vue'
 import { usePlan } from '../../composables/usePlan'

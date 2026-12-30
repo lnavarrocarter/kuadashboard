@@ -36,9 +36,9 @@ Databases es un plugin propio, apagado por defecto. Abre **Plugins / Conexiones*
 
 ## Espacio de trabajo
 
-**Databases → Espacio de trabajo** muestra todas las conexiones en un árbol (grupo → conexión → esquema o base → tablas, colecciones o claves) con su motor, una marca de producción y si respondió. Los elementos se abren en pestañas: datos, estructura, diagrama ER, salud, consultas o la vista propia del motor. Las pestañas y el árbol expandido vuelven cuando KUA se abre otra vez. Ctrl+P busca una tabla en cualquier conexión cargada, Ctrl+W cierra una pestaña y Ctrl+Tab pasa a la siguiente.
+**Databases → Espacio de trabajo** muestra todas las conexiones en un árbol (grupo → conexión → esquema o base → tablas, colecciones o claves) con su motor, una marca de producción y si respondió. Los elementos se abren en pestañas: datos, estructura, diagrama ER, el resumen de la conexión, consultas o la vista propia del motor. Las pestañas y el árbol expandido vuelven cuando KUA se abre otra vez. Ctrl+P busca una tabla en cualquier conexión cargada, Ctrl+W cierra una pestaña y Ctrl+Tab pasa a la siguiente.
 
-Cada conexión tiene además sus secciones: **Resumen**, **Esquemas** (o colecciones, claves, tablas), **Diagrama ER** a partir de las claves foráneas, **Salud**, **Advisor** y **Solicitudes**.
+Cada conexión tiene además sus secciones: **Resumen**, **Esquemas** (o colecciones, claves, tablas), **Diagrama ER** a partir de las claves foráneas, y **Solicitudes**. El resumen tiene tres pestañas: **Resumen**, **Salud** y **Advisor**.
 
 ## Visor de datos y editor SQL
 

@@ -36,9 +36,9 @@ Databases is a first-party plugin, off by default. Open **Plugins/Connections** 
 
 ## Workspace
 
-**Databases → Workspace** shows every connection in one tree (group → connection → schema or database → tables, collections or keys) with its engine, a production badge and whether it answered. Items open in tabs: data, structure, ER diagram, health, queries, or the engine's own view. The tabs and the expanded tree come back when KUA opens again. Ctrl+P finds a table in any loaded connection, Ctrl+W closes a tab and Ctrl+Tab moves to the next.
+**Databases → Workspace** shows every connection in one tree (group → connection → schema or database → tables, collections or keys) with its engine, a production badge and whether it answered. Items open in tabs: data, structure, ER diagram, the connection's overview, queries, or the engine's own view. The tabs and the expanded tree come back when KUA opens again. Ctrl+P finds a table in any loaded connection, Ctrl+W closes a tab and Ctrl+Tab moves to the next.
 
-Each connection also has its own sections: **Overview**, **Schemas** (or collections, keys, tables), **ER diagram** from the foreign keys, **Health**, **Advisor** and **Requests**.
+Each connection also has its own sections: **Overview**, **Schemas** (or collections, keys, tables), **ER diagram** from the foreign keys, and **Requests**. The overview has three tabs: **Summary**, **Health** and **Advisor**.
 
 ## Data viewer and SQL editor
 

@@ -135,6 +135,10 @@ describe('MysqlView (#532)', () => {
     expect(wrapper.get('[data-test="mysql-lock-waits"]').text()).toContain('shop.orders')
     expect(wrapper.findAll('[data-test="mysql-processes"] tbody tr')).toHaveLength(1)
     expect(wrapper.get('[data-test="mysql-health"]').text()).toContain('performance_schema is off')
+    // Health is a tab of the overview, next to the summary and the advisor.
+    expect(wrapper.get('[data-test="db-overview-tab-health"]').attributes('aria-selected')).toBe('true')
+    await wrapper.get('[data-test="db-overview-tab-advisor"]').trigger('click')
+    expect(wrapper.emitted('navigate')).toEqual([['advisor']])
   })
 
   it('says why a connection failed', async () => {

@@ -42,6 +42,9 @@ describe('MysqlSqlEditor (#560)', () => {
     expect(queries(calls)[0].body).toEqual({ sql: 'SELECT id, email FROM customers', schema: 'tienda', limit: 100 })
     expect(wrapper.get('[data-test="sql-rowcount"]').text()).toBe('2 rows')
     const cells = wrapper.get('[data-test="sql-grid"]').findAll('tbody tr')[1].findAll('td')
+    // The value of a cell opens beside the rows.
+    await cells[1].trigger('click')
+    expect(wrapper.get('.sq-out.with-cell > [data-test="sql-cell"]').exists()).toBe(true)
     expect(cells.map(cell => cell.text())).toEqual(['2', '2', 'NULL'])
     expect(wrapper.get('[data-test="sql-status"]').text()).toContain('Statement 2 of 2')
   })

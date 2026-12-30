@@ -331,8 +331,8 @@
           <div class="sidebar-section">
             <div class="sidebar-section-title">{{ t('databases.tab') }}</div>
             <button type="button" v-for="r in databaseSidebar" :key="r.id"
-               :class="['sidebar-item', { active: mysqlTab === r.id }]"
-               @click="closeGlobalView(); mysqlTab = r.id" :aria-current="(mysqlTab === r.id) ? 'page' : undefined">{{ t(r.labelKey) }}<span v-if="r.id === 'changes' && mysqlChanges.state.pending.length" class="badge-count" data-test="mysql-changes-badge">{{ mysqlChanges.state.pending.length }}</span></button>
+               :class="['sidebar-item', { active: databaseSection === r.id }]"
+               @click="closeGlobalView(); mysqlTab = r.id" :aria-current="(databaseSection === r.id) ? 'page' : undefined">{{ t(r.labelKey) }}<span v-if="r.id === 'changes' && mysqlChanges.state.pending.length" class="badge-count" data-test="mysql-changes-badge">{{ mysqlChanges.state.pending.length }}</span></button>
           </div>
         </nav>
 
@@ -503,7 +503,7 @@
           <MongoView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace' && mysqlProfileId && isMongoEngine(databaseEngineOf(mysqlProfileId))" :key="mysqlProfileId" :profile-id="mysqlProfileId" :active-service="mysqlTab" @navigate="tab => { mysqlTab = tab }" />
           <DynamoView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace' && mysqlProfileId && isDynamoEngine(databaseEngineOf(mysqlProfileId))" :key="mysqlProfileId" :profile-id="mysqlProfileId" :active-service="mysqlTab" @navigate="tab => { mysqlTab = tab }" />
           <FirestoreView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace' && mysqlProfileId && isFirestoreEngine(databaseEngineOf(mysqlProfileId))" :key="mysqlProfileId" :profile-id="mysqlProfileId" :active-service="mysqlTab" @navigate="tab => { mysqlTab = tab }" />
-          <MysqlView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace' && !(mysqlProfileId && !databaseEngineOf(mysqlProfileId))" :profile-id="mysqlProfileId" :active-service="mysqlTab" @add-connection="openDatabaseConnect('')" />
+          <MysqlView v-else-if="activeProvider === 'mysql' && mysqlTab !== 'workspace' && !(mysqlProfileId && !databaseEngineOf(mysqlProfileId))" :profile-id="mysqlProfileId" :active-service="mysqlTab" @add-connection="openDatabaseConnect('')" @navigate="tab => { mysqlTab = tab }" />
           <KUAppsView
             v-else-if="activeProvider === 'kuapps'"
             ref="kuappsViewRef"
@@ -643,6 +643,7 @@ import { useProviders } from './composables/useProviders'
 import { api }                 from './composables/useApi'
 import { settings, applySettings } from './composables/useSettings'
 import { syncServerCacheSettings } from './composables/serverCacheSettings'
+import { OVERVIEW_SECTIONS, inOverview } from './utils/databaseSections'
 import { useI18n } from './composables/useI18n'
 import { applicationContextFromView, useArchitectureContext } from './composables/useArchitectureContext'
 import { useAdvisorAlerts } from './composables/useAdvisorAlerts'
@@ -824,8 +825,6 @@ const MYSQL_SIDEBAR = [
   { id: 'diagram', labelKey: 'mysql.section.diagram' },
   { id: 'data', labelKey: 'databases.data.section' },
   { id: 'sql', labelKey: 'databases.sql.section' },
-  { id: 'health', labelKey: 'mysql.section.health' },
-  { id: 'advisor', labelKey: 'mysql.section.advisor' },
   { id: 'changes', labelKey: 'mysql.section.changes' },
 ]
 
@@ -1163,8 +1162,6 @@ const REDIS_SIDEBAR = [
   { id: 'workspace', labelKey: 'databases.workspace.section' },
   { id: 'overview', labelKey: 'sidebar.overview' },
   { id: 'keys', labelKey: 'databases.redis.keysSection' },
-  { id: 'health', labelKey: 'mysql.section.health' },
-  { id: 'advisor', labelKey: 'mysql.section.advisor' },
   { id: 'changes', labelKey: 'mysql.section.changes' },
 ]
 // MongoDB (#548): collections instead of tables, no SQL; requests are the changes agents ask for (level 3).
@@ -1172,8 +1169,6 @@ const MONGO_SIDEBAR = [
   { id: 'workspace', labelKey: 'databases.workspace.section' },
   { id: 'overview', labelKey: 'sidebar.overview' },
   { id: 'collections', labelKey: 'databases.mongo.collectionsSection' },
-  { id: 'health', labelKey: 'mysql.section.health' },
-  { id: 'advisor', labelKey: 'mysql.section.advisor' },
   { id: 'changes', labelKey: 'mysql.section.changes' },
 ]
 // SQLite files (#549): the SQL sections, read-only for now (no requests to change rows).
@@ -1184,8 +1179,6 @@ const DYNAMO_SIDEBAR = [
   { id: 'workspace', labelKey: 'databases.workspace.section' },
   { id: 'overview', labelKey: 'sidebar.overview' },
   { id: 'tables', labelKey: 'databases.dynamo.tablesSection' },
-  { id: 'health', labelKey: 'mysql.section.health' },
-  { id: 'advisor', labelKey: 'mysql.section.advisor' },
   { id: 'changes', labelKey: 'mysql.section.changes' },
 ]
 // Firestore (#550): collections and indexes, level 1 for now (no requests yet).
@@ -1193,16 +1186,16 @@ const FIRESTORE_SIDEBAR = [
   { id: 'workspace', labelKey: 'databases.workspace.section' },
   { id: 'overview', labelKey: 'sidebar.overview' },
   { id: 'collections', labelKey: 'databases.mongo.collectionsSection' },
-  { id: 'health', labelKey: 'mysql.section.health' },
-  { id: 'advisor', labelKey: 'mysql.section.advisor' },
 ]
 const databaseSidebar = computed(() => {
   const engine = mysqlProfileId.value ? databaseEngineOf(mysqlProfileId.value) : ''
   return isRedisEngine(engine) ? REDIS_SIDEBAR : isMongoEngine(engine) ? MONGO_SIDEBAR : isSqliteEngine(engine) ? SQLITE_SIDEBAR : isDynamoEngine(engine) ? DYNAMO_SIDEBAR : isFirestoreEngine(engine) ? FIRESTORE_SIDEBAR : MYSQL_SIDEBAR
 })
 // A section the other engine lacks falls back to the overview.
-watch(databaseSidebar, items => { if (!items.some(item => item.id === mysqlTab.value)) mysqlTab.value = 'overview' })
-const MYSQL_TABS = new Set([...MYSQL_SIDEBAR, ...REDIS_SIDEBAR, ...MONGO_SIDEBAR, ...DYNAMO_SIDEBAR].map(item => item.id))
+watch(databaseSidebar, items => { if (!items.some(item => item.id === databaseSection.value)) mysqlTab.value = 'overview' })
+// Health and the advisor are tabs of the overview: the sidebar marks the overview for the three.
+const databaseSection = computed(() => (inOverview(mysqlTab.value) ? 'overview' : mysqlTab.value))
+const MYSQL_TABS = new Set([...MYSQL_SIDEBAR, ...REDIS_SIDEBAR, ...MONGO_SIDEBAR, ...DYNAMO_SIDEBAR].map(item => item.id).concat(OVERVIEW_SECTIONS))
 // MySQL (#532): its tab and connection from a link or the history. The profile id stays local.
 function applyMysqlLink(linked) {
   if (MYSQL_TABS.has(linked.service)) mysqlTab.value = linked.service

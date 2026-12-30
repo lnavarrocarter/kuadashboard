@@ -65,7 +65,7 @@ New high findings and expired acceptances also raise a **system notification** (
 
 ## MySQL advisor
 
-**Databases → Advisor** reviews a MySQL or MariaDB connection with deterministic checks, each with its evidence:
+**Databases → Overview → Advisor** reviews a MySQL or MariaDB connection with deterministic checks, each with its evidence:
 
 | Category | Checks |
 | --- | --- |
@@ -82,7 +82,7 @@ Each finding can carry the statements that would fix it, such as `ALTER TABLE �
 
 ## PostgreSQL advisor
 
-For a PostgreSQL connection, **Databases → Advisor** runs its own checks on the database's catalogs and statistics. The read user only needs `pg_monitor`. To see how far a sequence has gone, it also needs `USAGE` or `SELECT` on that sequence.
+For a PostgreSQL connection, **Databases → Overview → Advisor** runs its own checks on the database's catalogs and statistics. The read user only needs `pg_monitor`. To see how far a sequence has gone, it also needs `USAGE` or `SELECT` on that sequence.
 
 | Category | Checks |
 | --- | --- |
@@ -96,7 +96,7 @@ For a PostgreSQL connection, **Databases → Advisor** runs its own checks on th
 
 ## SQL Server advisor
 
-For a SQL Server connection, **Databases → Advisor** reads the catalogs and dynamic management views of the database. The read user needs `VIEW SERVER STATE` (or `VIEW DATABASE STATE` on Azure SQL Database) and `VIEW DEFINITION`; a check it cannot read is listed with the reason. Index use and the optimizer's missing-index requests are counted since the server started, so unused indexes wait for a week of uptime.
+For a SQL Server connection, **Databases → Overview → Advisor** reads the catalogs and dynamic management views of the database. The read user needs `VIEW SERVER STATE` (or `VIEW DATABASE STATE` on Azure SQL Database) and `VIEW DEFINITION`; a check it cannot read is listed with the reason. Index use and the optimizer's missing-index requests are counted since the server started, so unused indexes wait for a week of uptime.
 
 | Category | Checks |
 | --- | --- |

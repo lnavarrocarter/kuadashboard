@@ -99,9 +99,9 @@
               :schemas="editorSchemas(tab.profileId)" :tables="editorTables(tab.profileId)"
               :initial-schema="tab.schema || ''" :initial-text="tab.text || ''" />
             <!-- Redis, MongoDB, DynamoDB and Firestore (#547, #548, #550) open their own view: keys, collections or tables. -->
-            <component :is="ENGINE_VIEWS[engineOf(tab.profileId)]" v-else-if="tab.kind === 'engine' || (tab.kind === 'health' && notSql(tab.profileId))"
-              :profile-id="tab.profileId" :active-service="tab.kind === 'health' ? 'health' : tab.service" :focus="focusOf(tab)" @navigate="service => openEngine(tab.profileId, service)" />
-            <MysqlView v-else-if="tab.kind === 'health'" :profile-id="tab.profileId" active-service="health" />
+            <component :is="ENGINE_VIEWS[engineOf(tab.profileId)]" v-else-if="(tab.kind === 'engine' || tab.kind === 'overview') && notSql(tab.profileId)"
+              :profile-id="tab.profileId" :active-service="tab.service || 'overview'" :focus="focusOf(tab)" @navigate="service => openSection(tab.profileId, service)" />
+            <MysqlView v-else-if="tab.kind === 'overview'" :profile-id="tab.profileId" :active-service="tab.service || 'overview'" @navigate="service => openSection(tab.profileId, service)" />
             <template v-else>
               <p v-if="detailOf(tab).status === 'error'" class="alert-error" role="alert">{{ detailOf(tab).error }}</p>
               <p v-else-if="detailOf(tab).status !== 'ready'" class="text-dim">{{ t('common.loading') }}</p>
@@ -166,6 +166,7 @@ import { collectionQuery } from '../../utils/firestoreText'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { createIcons, icons } from 'lucide'
 import { useApi } from '../../composables/useApi'
+import { inOverview } from '../../utils/databaseSections'
 import { useI18n } from '../../composables/useI18n'
 import { useEnvStore } from '../../stores/useEnvStore'
 import DocumentViewer from './DocumentViewer.vue'
@@ -198,7 +199,7 @@ const STORAGE_KEY = 'kua.dbWorkspace'
 const SYSTEM = new Set(['information_schema', 'performance_schema', 'mysql', 'sys', 'pg_catalog'])
 const ENGINE_SHORT = { mssql: 'MS', mysql: 'MY', mariadb: 'MA', postgres: 'PG', redis: 'RD', valkey: 'VK', mongo: 'MG', sqlite: 'SL', dynamodb: 'DY', firestore: 'FS' }
 const ENGINE_LABELS = { mssql: 'SQL Server', mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', redis: 'Redis', valkey: 'Valkey', mongo: 'MongoDB', sqlite: 'SQLite', dynamodb: 'DynamoDB', firestore: 'Firestore' }
-const KIND_ICONS = { data: 'table', structure: 'columns-3', sql: 'file-code', diagram: 'network', health: 'activity', engine: 'layout-list' }
+const KIND_ICONS = { data: 'table', structure: 'columns-3', sql: 'file-code', diagram: 'network', overview: 'layout-dashboard', engine: 'layout-list' }
 // Engines without SQL show their own view in a tab, on the item picked in the tree.
 const ENGINE_VIEWS = { redis: RedisView, valkey: RedisView, mongo: MongoView, dynamodb: DynamoView, firestore: FirestoreView }
 const ENGINE_SERVICE = { redis: 'keys', valkey: 'keys', mongo: 'collections', dynamodb: 'tables', firestore: 'collections' }
@@ -376,8 +377,13 @@ function openStructure(id, schema, table) {
   if (notSql(id)) openTab({ kind: 'engine', profileId: id, service: ENGINE_SERVICE[engineOf(id)], schema, table })
   else openTab({ kind: 'structure', profileId: id, schema, table })
 }
-function openEngine(id, service) {
-  openTab({ kind: 'engine', profileId: id, service })
+/** A section of a connection. Its overview is one tab: the summary, health and advisor switch inside it. */
+function openSection(id, service) {
+  if (!inOverview(service)) return openTab({ kind: 'engine', profileId: id, service })
+  const open = tabs.value.find(tab => tab.kind === 'overview' && tab.profileId === id)
+  if (!open) return openTab({ kind: 'overview', profileId: id, service })
+  open.service = service
+  activate(open.id)
 }
 function focusOf(tab) {
   if (tab.kind !== 'engine' || !tab.table) return null
@@ -476,11 +482,11 @@ function setPending(id, count) {
 }
 function tabLabel(tab) {
   if (tab.kind === 'sql') return t('databases.workspace.queryTab', { n: tab.number || 1 })
-  if (tab.kind === 'health') return t('databases.workspace.healthTab', { name: profileOf(tab.profileId)?.name || '' })
+  if (tab.kind === 'overview') return t('databases.workspace.sectionTab', { section: t('sidebar.overview'), name: profileOf(tab.profileId)?.name || '' })
   if (tab.kind === 'diagram') return t('databases.workspace.diagramTab', { schema: tab.schema })
   if (tab.kind === 'structure') return t('databases.workspace.structureTab', { table: tab.table })
   if (tab.kind === 'engine') {
-    if (!tab.table) return t('databases.workspace.sectionTab', { section: t(SECTION_LABELS[tab.service] || 'sidebar.overview'), name: profileOf(tab.profileId)?.name || '' })
+    if (!tab.table) return t('databases.workspace.sectionTab', { section: t(SECTION_LABELS[tab.service] || 'databases.workspace.section'), name: profileOf(tab.profileId)?.name || '' })
     return engineOf(tab.profileId) === 'mongo' ? `${tab.schema}.${tab.table}` : tab.table
   }
   return tab.table
@@ -496,7 +502,7 @@ function openMenu(event, items) {
 }
 const copy = text => navigator.clipboard?.writeText(text).catch(() => {})
 const quote = (id, name) => (engineOf(id) === 'mssql' ? `[${name.replace(/]/g, ']]')}]` : ['postgres', 'sqlite'].includes(engineOf(id)) ? `"${name.replace(/"/g, '""')}"` : `\`${name.replace(/`/g, '``')}\``)
-const SECTION_LABELS = { overview: 'sidebar.overview', health: 'mysql.section.health', advisor: 'mysql.section.advisor', keys: 'databases.redis.keysSection', collections: 'databases.mongo.collectionsSection', tables: 'databases.dynamo.tablesSection', changes: 'mysql.section.changes' }
+const SECTION_LABELS = { keys: 'databases.redis.keysSection', collections: 'databases.mongo.collectionsSection', tables: 'databases.dynamo.tablesSection', changes: 'mysql.section.changes' }
 function tableMenu(event, id, schema, table) {
   if (notSql(id)) {
     return openMenu(event, [
@@ -538,16 +544,14 @@ function connectionMenu(event, id) {
   if (notSql(id)) {
     return openMenu(event, [
       ...(hasEditor(id) ? [{ id: 'query', icon: 'file-code', label: t('databases.workspace.newQuery'), run: () => newQuery(id) }] : []),
-      { id: 'overview', icon: 'layout-dashboard', label: t('databases.workspace.openOverview'), run: () => openEngine(id, 'overview') },
-      { id: 'health', icon: 'activity', label: t('databases.workspace.openHealth'), run: () => openTab({ kind: 'health', profileId: id }) },
-      { id: 'advisor', icon: 'lightbulb', label: t('databases.workspace.openAdvisor'), run: () => openEngine(id, 'advisor') },
+      { id: 'overview', icon: 'layout-dashboard', label: t('databases.workspace.openOverview'), run: () => openSection(id, 'overview') },
       { id: 'refresh', icon: 'refresh-cw', label: t('mysql.refresh'), run: () => refreshConnection(id) },
       { id: 'edit', icon: 'pencil', label: t('databases.editConnection'), run: () => emit('edit-connection', id) },
     ])
   }
   openMenu(event, [
     { id: 'query', icon: 'file-code', label: t('databases.workspace.newQuery'), run: () => newQuery(id) },
-    { id: 'health', icon: 'activity', label: t('databases.workspace.openHealth'), run: () => openTab({ kind: 'health', profileId: id }) },
+    { id: 'overview', icon: 'layout-dashboard', label: t('databases.workspace.openOverview'), run: () => openSection(id, 'overview') },
     { id: 'refresh', icon: 'refresh-cw', label: t('mysql.refresh'), run: () => refreshConnection(id) },
     { id: 'edit', icon: 'pencil', label: t('databases.editConnection'), run: () => emit('edit-connection', id) },
   ])
@@ -616,11 +620,22 @@ function restore() {
   let saved = null
   try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null') } catch { saved = null }
   if (!saved || !Array.isArray(saved.tabs)) return
-  tabs.value = saved.tabs.filter(tab => tab && KINDS.has(tab.kind) && typeof tab.id === 'string' && typeof tab.profileId === 'string')
+  let active = saved.active
+  const overviews = new Set()
+  // Health and the advisor were tabs of their own: they come back as the overview, on that section.
+  const known = saved.tabs.flatMap(tab => {
+    if (!tab || !(tab.kind === 'health' || tab.kind === 'overview' || (tab.kind === 'engine' && !tab.table && inOverview(tab.service)))) return [tab]
+    const id = tabKey({ kind: 'overview', profileId: tab.profileId })
+    if (active === tab.id) active = id
+    if (overviews.has(id)) return []
+    overviews.add(id)
+    return [{ ...tab, id, kind: 'overview', service: tab.kind === 'health' ? 'health' : inOverview(tab.service) ? tab.service : 'overview' }]
+  })
+  tabs.value = known.filter(tab => tab && KINDS.has(tab.kind) && typeof tab.id === 'string' && typeof tab.profileId === 'string')
     .map(({ id, kind, profileId, service, schema, table, number }) => ({ id, kind, profileId, ...(typeof service === 'string' ? { service } : {}), schema: schema || '', table: table || '', number }))
   for (const key of Array.isArray(saved.expanded) ? saved.expanded : []) if (typeof key === 'string') expanded.add(key)
-  const active = tabs.value.find(tab => tab.id === saved.active) || tabs.value[0]
-  if (active) activate(active.id)
+  const current = tabs.value.find(tab => tab.id === active) || tabs.value[0]
+  if (current) activate(current.id)
   for (const key of expanded) if (!key.includes('/')) loadConnection(key)
 }
 function persist() {
@@ -642,7 +657,7 @@ watch([tree, tabs, activeId, menu, () => finder.open, finderItems, closing, () =
 </script>
 
 <style scoped>
-.dbw { display: grid; grid-template-columns: auto 1fr; gap: 0; min-height: calc(100vh - 150px); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; font-variant-ligatures: none; }
+.dbw { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 0; flex: 1; min-height: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; font-variant-ligatures: none; }
 .dbw-tree { width: 280px; min-width: 200px; max-width: 520px; resize: horizontal; overflow: hidden; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--bg-panel); }
 .dbw-tree-head { display: flex; gap: 6px; padding: 8px; border-bottom: 1px solid var(--border); }
 .dbw-search { flex: 1; min-width: 0; font-size: 12px; }
@@ -683,7 +698,7 @@ watch([tree, tabs, activeId, menu, () => finder.open, finderItems, closing, () =
 .dbw-error { color: #e5484d; white-space: normal; }
 .dbw-none { padding: 8px 10px; font-size: 12px; }
 .dbw-keys { margin: 0; padding: 6px 10px; border-top: 1px solid var(--border); font-size: 10.5px; }
-.dbw-main { display: flex; flex-direction: column; min-width: 0; }
+.dbw-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .dbw-tabs { display: flex; align-items: stretch; overflow-x: auto; overflow-y: hidden; border-bottom: 1px solid var(--border); background: var(--bg-panel); scrollbar-width: thin; }
 .dbw-tab { display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 10px; border-right: 1px solid var(--border); cursor: pointer; font-size: 12px; white-space: nowrap; color: var(--text-dim); max-width: 220px; border-top: 2px solid transparent; }
 .dbw-tab:hover { color: var(--text); }

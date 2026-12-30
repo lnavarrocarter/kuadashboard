@@ -17,6 +17,8 @@
       <span>{{ error }}</span>
     </div>
 
+    <DatabaseOverviewTabs :active="activeService" @select="emit('navigate', $event)" />
+
     <!-- Overview -->
     <div v-show="activeService === 'overview'" class="tab-panel" data-test="dynamo-overview">
       <template v-if="overview">
@@ -144,6 +146,7 @@ import { useI18n } from '../../composables/useI18n'
 import { useEnvStore } from '../../stores/useEnvStore'
 import DocumentViewer from './DocumentViewer.vue'
 import MysqlAdvisor from './MysqlAdvisor.vue'
+import DatabaseOverviewTabs from './DatabaseOverviewTabs.vue'
 import MysqlChanges from './MysqlChanges.vue'
 
 const props = defineProps({
