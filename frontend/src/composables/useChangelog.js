@@ -11,9 +11,17 @@ export function localized(value, lang = 'en') {
   return value[lang] || value.en || ''
 }
 
-export const CHANGELOG_VERSION = '2.2.2'
+export const CHANGELOG_VERSION = '2.2.3'
 
 export const CHANGELOG = [
+  {
+    version: '2.2.3',
+    date: { en: 'December 2026', es: 'Diciembre 2026' },
+    items: [
+      { type: 'new', text: { en: 'MySQL advisor trends — statements slower than usual or reading far more rows, hours with unusual load, table growth at 30 and 90 days, and the quietest hour for maintenance', es: 'Tendencias en el advisor MySQL: sentencias más lentas de lo habitual o que leen muchas más filas, horas con carga inusual, crecimiento de las tablas a 30 y 90 días y la hora más tranquila para mantenimiento' } },
+      { type: 'new', text: { en: 'From a suggestion to a change — in the desktop app, request an index, ANALYZE, OPTIMIZE or a server setting from the MySQL advisor and approve the exact statement; settings can be undone', es: 'De la sugerencia al cambio: en la app de escritorio, solicita un índice, ANALYZE, OPTIMIZE o un ajuste del servidor desde el advisor MySQL y aprueba la sentencia exacta; los ajustes se pueden deshacer' } },
+    ],
+  },
   {
     version: '2.2.2',
     date: { en: 'December 2026', es: 'Diciembre 2026' },
