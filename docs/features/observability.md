@@ -28,6 +28,7 @@ Enable **Show sanitized request/response** to inspect execution-level and per-st
 - **GCP topology**: Cloud Run services and Cloud Functions can be associated with GCP applications. For Cloud Run, KUA also collects requests, 5xx errors and p95 latency from Cloud Monitoring. GKE contexts are detected from kubeconfig and their workloads use the Kubernetes collector.
 - **Vercel topology**: Vercel Projects can be associated with Vercel applications. Because Vercel does not provide a managed Kubernetes service, linking a Kubernetes context is always explicit.
 - **Platform metrics**: GCP and Vercel platform resources are topology-only until a provider-specific metric collector is enabled. KUA does not present inventory state as an APM metric.
+- **SageMaker AI endpoints**: for each production variant, KUA reads from [CloudWatch](https://docs.aws.amazon.com/sagemaker/latest/dg/monitoring-cloudwatch.html) its invocations, 4xx and 5xx errors, model and overhead latency, and CPU, memory and GPU utilization. See [SageMaker endpoints](#sagemaker-endpoints).
 - **Buckets**: measurements are reduced to 30-minute UTC buckets containing only `count`, `sum`, `min`, `max`, and `last` values.
 - **Historical log rates**: explicitly cached log groups that map to application resources contribute 30-minute error and warning rates from sanitized local aggregates, retained for up to 30 days. The charts show the last sync and identify uncached or unavailable scopes; raw log lines are never included.
 
@@ -50,6 +51,19 @@ Candidate analysis is manual and is never run by the 30-minute scheduler.
 Polling is disabled by default. When enabled, it runs every 30 minutes without overlapping runs or catch-up requests. Manual collection shows a confirmation before reading cloud data.
 
 KUA reserves APM-initiated AWS requests against a local limit of **100,000 requests per profile per UTC month** before making them. The limit is a guardrail, not a billing guarantee: CloudWatch Logs reads can still be billable under the AWS account's pricing and free-tier status. GCP/Vercel topology reads, Kubernetes reads, and opportunistic capture do not consume the AWS ledger.
+
+### SageMaker endpoints
+
+Open AWS from an application, go to **SageMaker AI**, open **Details** on an endpoint, accept the cost and choose **Add to the application**. Adding it does not read CloudWatch: metrics are read with **Collect now**, or on schedule if you turned scheduled collection on.
+
+- **Cost**: each collection asks for 11 metrics per variant in one `GetMetricData` call: 9 metrics, plus the number of samples of the two latencies. At USD 0.01 per 1,000 metrics and one collection every 30 minutes, a variant costs about USD 0.16 per month. CloudWatch also charges for metrics that come back without data. The call counts against the local request limit and needs the `cloudwatch:GetMetricData` permission.
+- **Variants**: KUA supports up to 10 production variants per endpoint. When it does not know the variants, it asks for no metrics. When they change, add the endpoint again to refresh them. Shadow variants are not included.
+- **Health**: each variant is compared on its own with the error rate (5xx only) and average duration (model latency) thresholds. KUA shows the worst one. If a variant has no traffic or is missing one of these metrics, the endpoint's health is unknown, unless another variant exceeds a threshold.
+- **Region**: an application with its own profile only reads its own region. KUA does not add the metrics of an endpoint from another region.
+- **Consent**: the KUA server also requires the accepted cost, so the local API cannot add metrics without it. A request that adds an endpoint with variants needs `collectionCostConsent` with `applicationId`, `arn`, `region`, `variants` and `metricsPerCollection`; if it is missing or does not match, the answer is a 400 with the code `COLLECTION_COST_CONSENT_REQUIRED`. New or changed variants need a new consent; the same ones do not. An endpoint added without variants, for example by an agent through MCP, joins the application without metrics.
+- **CPU and GPU**: AWS adds up the utilization of every core or GPU, so the value can pass 100%. KUA shows it as published.
+- **Missing data**: a metric without data is left out and never shown as zero. When CloudWatch answers incompletely, KUA does not store that read and repeats it in the next collection.
+- **Logs**: the logs of endpoints and training jobs are not read from the application yet.
 
 KUA never invokes a Lambda, modifies a workload, creates a metric, or provisions an AWS resource as part of APM collection.
 

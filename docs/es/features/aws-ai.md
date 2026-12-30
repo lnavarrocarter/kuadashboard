@@ -8,7 +8,7 @@ description: "Usa KUA para ver los endpoints, notebooks, apps de Studio, trabajo
 La pestaña **SageMaker AI**, en el grupo de IA de AWS, muestra lo que tiene una región y lo que está en servicio ahora. Es de solo lectura.
 
 ::: warning Versión de desarrollo
-La pestaña y la consulta de precios no son parte de KUA 2.2.3. Estarán disponibles cuando sus cambios se integren y se publiquen; el [changelog](/es/changelog) dice en qué versión. Hasta entonces, esta página describe la versión de desarrollo.
+La pestaña, la consulta de precios, los chequeos del Advisor y las métricas de los endpoints no son parte de KUA 2.2.3. Estarán disponibles cuando sus cambios se integren y se publiquen; el [changelog](/es/changelog) dice en qué versión. Hasta entonces, esta página describe la versión de desarrollo.
 :::
 
 ## Antes de empezar
@@ -153,6 +153,22 @@ Son señales para investigar, no una prueba de que algo esté sin uso:
 
 Para lo que AWS cobró realmente, usa los costos del [Resumen de AWS](./aws.md).
 
+## Chequeos del Advisor
+
+El Advisor de AWS revisa los recursos de SageMaker de la región: seguridad de notebooks y dominios, apps de Studio sin actividad reciente, endpoints con una sola instancia y sin escalado automático, y fallos repetidos de entrenamiento. Solo lee, con llamadas que no tienen costo, y no cambia nada. Los agentes de IA reciben los mismos hallazgos con la herramienta MCP `aws_advisor`.
+
+El Advisor no revisa si un endpoint recibe invocaciones: para eso hacen falta métricas de CloudWatch, que se cobran, y KUA no las lee ahí sin un presupuesto que aceptes. Mira [Chequeos de SageMaker AI](./advisor.md#chequeos-de-sagemaker-ai).
+
+## Métricas de endpoints en una aplicación
+
+Puedes agregar un endpoint a una aplicación en KUApps y recolectar las invocaciones, los errores, la latencia y el uso de CPU, memoria y GPU de cada variante de producción.
+
+- **Primero aceptas el costo.** CloudWatch cobra por cada métrica que se pide. **Detalles** muestra la estimación, y KUA agrega las métricas solo cuando la aceptas para esa aplicación, ese endpoint y esas variantes. Agregar el endpoint no lee métricas.
+- **Desconocido no es sano.** Si KUA no conoce las variantes, no pide métricas. Si una variante no tiene tráfico o falta una métrica, la salud del endpoint es desconocida, salvo que otra variante supere un umbral.
+- **Necesita un permiso más:** `cloudwatch:GetMetricData`, que no está en la política de arriba.
+
+Mira [Endpoints de SageMaker](./observability.md#endpoints-de-sagemaker) para los pasos, el costo y los límites.
+
 ## Solución de problemas
 
 | Problema | Qué hacer |
@@ -179,8 +195,10 @@ aws sagemaker list-endpoints --max-results 1 --region us-east-1 --profile PERFIL
 
 - **Iniciar, detener o eliminar** recursos de SageMaker desde KUA (#655, #656 y #657). La pestaña no tiene botones para eso; usa la consola o el CLI de AWS.
 - **Los aceleradores en una sola vista** para EC2, Kubernetes y SageMaker (#658), y sus **métricas de uso** (#219). Mira [cómo se detectan los aceleradores](/es/architecture/accelerators).
-- **SageMaker en el Advisor y en las herramientas MCP** (#216). Un agente de IA conectado a KUA no lee este inventario.
-- **Los endpoints de SageMaker en APM y en log intelligence** (#217). KUA todavía no muestra métricas ni logs de los endpoints.
+- **Los endpoints sin invocaciones en el Advisor** (#216) y el **inventario completo en las herramientas MCP**: un agente de IA lee los hallazgos del Advisor, no esta lista de recursos.
+- **Los logs** de endpoints y trabajos de entrenamiento en las aplicaciones y en log intelligence (#217).
+- **Los endpoints en el selector de recursos de KUApps** (#217). Por ahora, agrégalos desde esta pestaña.
+- **Las métricas de variantes shadow** (#217). Solo se recolectan las variantes de producción.
 
 ## Agentes de IA y Kiro
 

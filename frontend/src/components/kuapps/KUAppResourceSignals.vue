@@ -64,7 +64,7 @@ import { useI18n } from '../../composables/useI18n'
 import CloudMetricChart from '../cloud/CloudMetricChart.vue'
 import ApmApplicationLogs from '../cloud/apm/ApmApplicationLogs.vue'
 import { apmResourceLabel, apmResourceLocation } from '../cloud/apm/resourcePresentation'
-import { catalogFor, formatMetricValue } from '../cloud/apm/metricCatalog'
+import { catalogFor, formatMetricValue, variantCharts } from '../cloud/apm/metricCatalog'
 import { ago } from '../../lib/kuappIssues'
 
 // The signals of one resource, the same in Signals, Resources and the Map (#239): metrics and logs
@@ -107,9 +107,11 @@ async function lookUp() {
 // data in the range are folded instead of drawn empty.
 const metricsByName = computed(() => new Map((metrics.value?.metrics || []).map(metric => [metric.name, metric])))
 const catalog = computed(() => (current.value ? catalogFor(current.value.type, current.value.kind || '') : null))
-const isAverage = name => /(_ms|_mb|_bytes|_cores|percent|utilization|latency|duration)/.test(name)
+// What follows ":" is the name of an endpoint and its variant, not of the metric.
+const isAverage = name => /(_ms|_mb|_bytes|_cores|percent|utilization|latency|duration)/.test(name.split(':')[0])
 const charts = computed(() => {
-  const listed = (catalog.value?.charts || []).filter(chart => metricsByName.value.has(chart.metric))
+  const catalogCharts = catalog.value?.perVariant ? variantCharts([...metricsByName.value.keys()]) : catalog.value?.charts || []
+  const listed = catalogCharts.filter(chart => metricsByName.value.has(chart.metric))
   const known = new Set(listed.map(chart => chart.metric))
   const others = [...metricsByName.value.keys()].filter(name => !known.has(name)).map(name => ({ metric: name, label: name, unit: '', color: '#8b949e' }))
   return [...listed.map(chart => ({ ...chart, label: t(chart.labelKey, chart.params) })), ...others].map(chart => ({

@@ -221,6 +221,24 @@ test('API scopes applications, resources, topology and collection by profile', a
   }
 });
 
+test('API adds the variants of a SageMaker endpoint only with the consent to their cost (#217)', async () => {
+  const subject = await fixture();
+  try {
+    const { body: application } = await subject.request('/applications', { method: 'POST', body: { name: 'assistant', region: 'us-east-1' } });
+    const arn = 'arn:aws:sagemaker:us-east-1:123456789012:endpoint/chat';
+    const body = { type: 'sagemaker-endpoint', provider: 'aws', key: arn, arn, name: 'chat', metadata: { endpointName: 'chat', variants: ['main'] } };
+    const attach = extra => subject.request(`/applications/${application.id}/resources`, { method: 'POST', body: { ...body, ...extra } });
+    const rejected = await attach({});
+    assert.equal(rejected.status, 400);
+    assert.equal(rejected.body.code, 'COLLECTION_COST_CONSENT_REQUIRED');
+    assert.equal(subject.database.listResources(application.id).length, 0);
+    const accepted = await attach({ collectionCostConsent: { applicationId: application.id, arn, region: 'us-east-1', variants: ['main'], metricsPerCollection: 11 } });
+    assert.equal(accepted.status, 201);
+    assert.deepEqual(accepted.body.metadata, { endpointName: 'chat', variants: ['main'] });
+    assert.equal((await attach({})).status, 200, 'unchanged variants need no new consent');
+  } finally { await subject.close(); }
+});
+
 test('API requires X-Profile-Id and derives profile ownership from the header', async () => {
   const subject = await fixture();
   try {

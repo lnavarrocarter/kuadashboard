@@ -44,7 +44,13 @@
           :rows="sectionRows(data, source, search)" :total="total(source)" :columns="columnsOf(source)"
           :issues="issuesOf(data, source)" :truncated="isTruncated(source)" @request-access="openAccess"
         >
-          <template #detail="{ row }"><SagemakerEndpointDetail :endpoint="row" :data="data" /></template>
+          <template #detail="{ row }">
+            <SagemakerEndpointDetail
+              :endpoint="row" :data="data" :adding="!!addingResourceId"
+              :application-id="applicationId" :profile-id="profileId" :region="data.region || ''"
+              @add-to-application="emit('add-to-application', $event)"
+            />
+          </template>
         </SagemakerSection>
         <SagemakerSection
           v-else :source="source" :title="t(`sagemaker.source.${source}`)"
@@ -75,7 +81,14 @@ import { useSagemakerText } from './useSagemakerText'
 import { GROUPS, inServiceCount, issuesOf, scalingOf, sectionRows, statusClass } from './inventory'
 import { PRICED_SOURCES, estimateCost } from './pricing'
 
-const props = defineProps({ search: { type: String, default: '' } })
+const props = defineProps({
+  search: { type: String, default: '' },
+  // The KUA Application this view was opened from, if any, and the profile that reads it.
+  applicationId: { type: String, default: '' },
+  profileId: { type: String, default: '' },
+  addingResourceId: { type: String, default: '' },
+})
+const emit = defineEmits(['add-to-application'])
 const awsStore = useAwsStore()
 const { t } = useI18n()
 const { costText, dateText, flagText, instancesText, orUnknown, scalingText, usdText } = useSagemakerText()

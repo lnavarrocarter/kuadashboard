@@ -8,7 +8,7 @@ description: "Use KUA to see the SageMaker AI endpoints, notebooks, Studio apps,
 The **SageMaker AI** tab, in the **AI** group of AWS, shows what a region has and what is in service now. It is read only.
 
 ::: warning Development version
-The tab and the price lookup are not part of KUA 2.2.3. They are available once their changes are merged and released; the [changelog](/changelog) says in which version. Until then, this page describes the development version.
+The tab, the price lookup, the Advisor checks and the endpoint metrics are not part of KUA 2.2.3. They are available once their changes are merged and released; the [changelog](/changelog) says in which version. Until then, this page describes the development version.
 :::
 
 ## Before you start
@@ -153,6 +153,22 @@ These are signs to look into, not proof that something is idle:
 
 For what AWS actually billed, use the costs of the [AWS Overview](./aws.md).
 
+## Advisor checks
+
+The AWS Advisor reviews the SageMaker resources of the region: notebook and domain security, Studio apps without recent activity, endpoints with one instance and no auto scaling, and repeated training failures. It only reads, with calls that have no charge, and changes nothing. AI agents get the same findings from the `aws_advisor` MCP tool.
+
+The Advisor does not check whether an endpoint receives invocations: that needs CloudWatch metrics, which are billed, and KUA does not read them there without a budget you accept. See [SageMaker AI checks](./advisor.md#sagemaker-ai-checks).
+
+## Endpoint metrics in an application
+
+You can add an endpoint to an application in KUApps and collect the invocations, errors, latency and CPU, memory and GPU utilization of each production variant.
+
+- **You accept the cost first.** CloudWatch charges for each metric requested. **Details** shows the estimate, and KUA adds the metrics only after you accept it for that application, endpoint and variants. Adding the endpoint reads no metrics.
+- **Unknown is not healthy.** If KUA does not know the variants, it requests no metrics. If a variant has no traffic or a metric is missing, the endpoint's health is unknown, unless another variant exceeds a threshold.
+- **It needs one more permission:** `cloudwatch:GetMetricData`, which is not in the policy above.
+
+See [SageMaker endpoints](./observability.md#sagemaker-endpoints) for the steps, the cost and the limits.
+
 ## Troubleshooting
 
 | Problem | What to do |
@@ -177,8 +193,10 @@ aws sagemaker list-endpoints --max-results 1 --region us-east-1 --profile PROFIL
 
 - **Starting, stopping or deleting** SageMaker resources from KUA (#655, #656 and #657). The tab has no buttons for it; use the AWS console or CLI.
 - **Accelerators in one view** for EC2, Kubernetes and SageMaker (#658), and their **usage metrics** (#219). See [how accelerators are detected](/architecture/accelerators).
-- **SageMaker in the Advisor and in the MCP tools** (#216). An AI agent connected to KUA does not read this inventory.
-- **SageMaker endpoints in APM and log intelligence** (#217). KUA does not show metrics or logs of the endpoints yet.
+- **Endpoints without invocations in the Advisor** (#216), and the **full inventory in the MCP tools**: an AI agent reads the Advisor findings, not this list of resources.
+- **Logs** of endpoints and training jobs in applications and log intelligence (#217).
+- **Endpoints in the resource picker of KUApps** (#217). For now, add them from this tab.
+- **Metrics of shadow variants** (#217). Only production variants are collected.
 
 ## AI agents and Kiro
 

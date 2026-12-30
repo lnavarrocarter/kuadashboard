@@ -356,6 +356,7 @@ Inventario de solo lectura de la región, en cuatro grupos:
 - **Modelos** — modelos y paquetes de modelos, con su versión y aprobación
 - **Límites** — KUA lee los detalles de los primeros 50 de cada lista; el resto dice **No leído**. La actualización automática lee esta pestaña como máximo cada 5 minutos
 - **Costo** — las llamadas `List*` y `Describe*` no tienen costo. **Consultar precios públicos** estima el costo de cómputo por hora de los endpoints, notebooks y apps de Studio en servicio. Solo se ejecuta al hacer clic, y descarga la [lista pública de precios de AWS](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/using-the-aws-price-list-bulk-api-fetching-price-list-files-manually.html) de la región: no usa credenciales, solo envía la región y no tiene costo. KUA guarda los precios 24 horas y muestra la fecha en que AWS los publicó
+- **Métricas** — cuando abres AWS desde una aplicación, **Detalles** permite agregarle el endpoint y muestra antes el costo de sus métricas. Consulta [Endpoints de SageMaker](./observability.md#endpoints-de-sagemaker)
 - Requiere los permisos de lectura `sagemaker:List*` y `sagemaker:Describe*`, y `application-autoscaling:Describe*` para el escalado automático; un permiso que falta oculta solo su sección y ofrece una solicitud de acceso. Nunca se muestran variables de entorno, hiperparámetros ni el texto de los motivos de fallo
 
 ---
