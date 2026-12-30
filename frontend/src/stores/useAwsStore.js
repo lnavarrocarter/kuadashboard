@@ -85,6 +85,8 @@ export const useAwsStore = defineStore('aws', () => {
   }
   const dataPipelines    = ref([])
   const bedrockModels    = ref([])
+  // SageMaker AI inventory (GET /sagemaker): { resources: { source: rows | null }, truncated, unavailable }
+  const sagemaker        = ref(null)
   const lexBots          = ref([])
   const cfnStacks        = ref([])
   const loading          = ref(false)
@@ -172,6 +174,7 @@ export const useAwsStore = defineStore('aws', () => {
     Object.keys(fetchedAt).forEach(kind => { fetchedAt[kind] = null })
     dataPipelines.value    = []
     bedrockModels.value    = []
+    sagemaker.value        = null
     lexBots.value          = []
     cfnStacks.value        = []
   }
@@ -1320,6 +1323,19 @@ export const useAwsStore = defineStore('aws', () => {
     catch (e) { setError(e) } finally { loading.value = false }
   }
 
+  // ─── SageMaker AI ───────────────────────────────────────────────────────────
+
+  // Reading it takes many calls: an answer for a profile no longer selected is dropped.
+  async function fetchSagemaker() {
+    const key = activeProfileId.value
+    const current = () => key === activeProfileId.value
+    loading.value = true; error.value = null
+    try {
+      const data = await apiFetch('/api/cloud/aws/sagemaker', { headers: headers() })
+      if (current()) sagemaker.value = data
+    } catch (e) { if (current()) setError(e) } finally { if (current()) loading.value = false }
+  }
+
   // ─── Amazon Lex ─────────────────────────────────────────────────────────────
 
   async function fetchLexBots() {
@@ -1420,7 +1436,7 @@ export const useAwsStore = defineStore('aws', () => {
     sqsQueues, sqsTruncated, sqsActivity, snsTopics, snsTruncated, snsActivity, sesData, sesMetrics,
     fetchSqsQueues, fetchSnsTopics, fetchSes, fetchSqsActivity, fetchSnsActivity, fetchSesMetrics, fetchSesSeries, fetchSqsQueueMetrics, fetchSnsTopicMetrics,
     fetchSqsQueueDetails, fetchSnsTopicDetails, fetchSnsDeliveryLogs, fetchSesSuppression, fetchSesSetMetrics,
-    bedrockModels, lexBots, cfnStacks,
+    bedrockModels, sagemaker, fetchSagemaker, lexBots, cfnStacks,
     loading, error, accessRequest,
     setActiveProfile, runInBackground,
     fetchOverview, fetchOverviewInsights, fetchOverviewAdvisor, fetchS3AdvisorCache, scanS3Advisor, fetchCwDashboards, fetchCwDashboard, fetchRegions, fetchLambdaActivity, fetchStepFnActivity,

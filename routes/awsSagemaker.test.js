@@ -80,11 +80,11 @@ test('an empty region answers empty lists for every source', async () => {
   assert.equal(status, 200);
   assert.equal(body.region, 'us-east-1');
   assert.deepEqual(Object.keys(body.resources).sort(), [
-    'apps', 'autoscaling', 'domains', 'endpoints', 'modelPackages', 'models',
+    'apps', 'autoscaling', 'domains', 'endpoints', 'inferenceComponents', 'modelPackages', 'models',
     'notebooks', 'processingJobs', 'spaces', 'trainingJobs', 'transformJobs',
   ]);
   assert.ok(Object.values(body.resources).every(items => Array.isArray(items) && !items.length));
-  assert.deepEqual([body.unavailable, body.truncated, body.requests], [[], [], 11]);
+  assert.deepEqual([body.unavailable, body.truncated, body.requests], [[], [], 12]);
   assert.ok(calls.every(call => call.region === 'us-east-1' && /^(List|Describe)/.test(call.name)));
 });
 

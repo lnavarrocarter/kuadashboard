@@ -342,6 +342,22 @@ Gestiona pipelines de datos programados:
 
 ---
 
+## IA
+
+### SageMaker AI
+
+Inventario de solo lectura de la región, en cuatro grupos:
+
+- **Inferencia** — endpoints con sus instancias, límites de escalado automático y captura de datos; **Detalles** muestra la configuración, cada variante (modelo, instancias o capacidad serverless, políticas de escalado) y la inferencia asíncrona. Componentes de inferencia, con sus copias y los aceleradores que reserva cada una
+- **Notebooks y Studio** — instancias de notebook, apps, espacios y dominios de Studio; lo que está en servicio va primero. Las fechas son la creación, el último cambio y la última actividad del usuario que informa AWS: AWS no dice desde cuándo algo está encendido
+- **Trabajos** — los 100 más recientes de entrenamiento, procesamiento y transformación por lotes, de cada tipo
+- **Modelos** — modelos y paquetes de modelos, con su versión y aprobación
+- **Límites** — KUA lee los detalles de los primeros 50 de cada lista; el resto dice **No leído**. La actualización automática lee esta pestaña como máximo cada 5 minutos
+- **Costo** — las llamadas `List*` y `Describe*` no tienen costo. El costo por hora de lo encendido todavía no se muestra: KUA no tiene precios verificados de SageMaker
+- Requiere los permisos de lectura `sagemaker:List*` y `sagemaker:Describe*`, y `application-autoscaling:Describe*` para el escalado automático; un permiso que falta oculta solo su sección y ofrece una solicitud de acceso. Nunca se muestran variables de entorno, hiperparámetros ni el texto de los motivos de fallo
+
+---
+
 ## Seguridad & Identidad
 
 ### Cognito
