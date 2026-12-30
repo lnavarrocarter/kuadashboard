@@ -360,6 +360,31 @@ Inventario de solo lectura de la región, en cuatro grupos:
 
 ---
 
+## Aceleradores
+
+**AWS → Cómputo → Aceleradores** muestra lo que tiene la región del perfil con GPU, Trainium o Inferentia, en solo lectura. Esta pestaña está en la versión de desarrollo, no en KUA 2.2.3.
+
+1. Elige las fuentes: instancias EC2, reservas de capacidad, node groups de EKS y SageMaker AI.
+2. Haz clic en **Leer inventario**. KUA no lo lee al abrir la pestaña ni con la actualización automática. Las llamadas a AWS no tienen costo.
+3. Filtra por texto, acelerador o estado. **Abrir en…** te lleva al recurso en la pestaña de EC2, EKS o SageMaker AI.
+
+Cada fuente tiene su propio conteo y no hay un total general: un nodo de un node group también es una instancia EC2, y puede usar una reserva.
+
+- **Instancias EC2** — el resumen cuenta solo las que están en ejecución. Una instancia con una fracción de GPU la muestra así, por ejemplo **1 × 1/8 de NVIDIA L4**, y no se suma a las GPU completas
+- **Reservas de capacidad** — [On-Demand Capacity Reservations](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-capacity-reservations.html) y [Capacity Blocks](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-capacity-blocks.html). **Instancias reservadas** es el tamaño de la reserva y **Usadas** es la parte que ocupan instancias, solo mientras está activa. Un aviso marca las que terminan en menos de 7 días
+- **Node groups de EKS** — los tipos de instancia declarados y el tamaño en **Deseadas**, que es una configuración. **Posible** significa que solo algunos de los tipos tienen acelerador. Los nodos de Karpenter y los autogestionados aparecen solo en EC2
+- **SageMaker AI** — endpoints, notebooks, apps de Studio y trabajos de entrenamiento sin terminar. **Retiene instancias** sale del estado
+
+**Instancias EC2 reales**, en reservas y node groups, necesita que la fuente EC2 se lea completa al mismo tiempo. Si no, dice **Sin comprobar**.
+
+**Datos incompletos.** Cada fuente dice **Lectura completa**, **Parcial** o **No disponible**. Lo que no se pudo leer dice **Desconocido** o **No leído**, nunca cero. Un permiso que falta afecta solo a su fuente y ofrece una solicitud de acceso.
+
+**Cambio de perfil o región.** KUA descarta la lectura cuando cambias o editas el perfil, o cuando cambia su cuenta o región. Si cambias la región de un perfil local de AWS CLI fuera de KUA, lee de nuevo: **Región leída** siempre dice de dónde vienen los datos.
+
+No muestra utilización, precios ni si un acelerador está inactivo. Mira los [permisos, límites y reglas del inventario](/es/architecture/accelerators#inventario-de-aceleradores).
+
+---
+
 ## Seguridad & Identidad
 
 ### Cognito

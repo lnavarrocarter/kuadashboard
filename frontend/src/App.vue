@@ -774,7 +774,7 @@ const LABELS = {
 }
 
 const AWS_SIDEBAR = {
-  compute:     [{ id: 'ec2', label: 'EC2' }, { id: 'lambda', label: 'Lambda' }],
+  compute:     [{ id: 'ec2', label: 'EC2' }, { id: 'lambda', label: 'Lambda' }, { id: 'accelerators', label: 'Accelerators', labelKey: 'accel.title' }],
   containers:  [{ id: 'ecs', label: 'ECS' }, { id: 'eks', label: 'EKS' }, { id: 'ecr', label: 'ECR' }],
   networking:  [{ id: 'vpc', label: 'VPC' }, { id: 'elb', label: 'Load Balancers' }, { id: 'public-endpoints', label: 'Public Endpoints', labelKey: 'publicEndpoints.title' }, { id: 'apigw', label: 'API Gateway' }, { id: 'cloudfront', label: 'CloudFront' }, { id: 'route53', label: 'Route 53' }],
   storage:     [{ id: 's3', label: 'S3' }, { id: 'ebs', label: 'EBS' }],

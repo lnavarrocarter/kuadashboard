@@ -954,6 +954,18 @@
         <AwsSagemakerTab :search="search.sagemaker" />
       </div>
 
+      <!-- ══ Accelerators (EC2, reservations, EKS, SageMaker) ══════════════ -->
+      <div v-show="activeTab === 'accelerators'" class="tab-panel">
+        <AwsAcceleratorsTab
+          :profile-id="selectedProfileId"
+          :profile-version="envStore.findById(selectedProfileId)?.updatedAt || ''"
+          :account-id="awsStore.accountContext?.account || ''"
+          :region="awsStore.accountContext?.region || ''"
+          :identity="awsStore.overview?.identity || null"
+          @open-resource="openResourceFromStack"
+        />
+      </div>
+
       <!-- ══ Bedrock ═══════════════════════════════════════════════════════ -->
       <div v-show="activeTab === 'bedrock'" class="tab-panel">
         <div v-if="awsStore.loading" class="empty-row">{{ t('state.loading') }}</div>
@@ -3886,6 +3898,7 @@ import { settings as appSettings } from '../../composables/useSettings'
 import { createRefreshGate } from '../../composables/refreshGate'
 import AwsSqsTab from './messaging/AwsSqsTab.vue'
 import AwsEbsTab from './AwsEbsTab.vue'
+import AwsAcceleratorsTab from './accelerators/AwsAcceleratorsTab.vue'
 import AwsSagemakerTab from './sagemaker/AwsSagemakerTab.vue'
 import { allRows as sagemakerRows } from './sagemaker/inventory'
 import AwsLoadBalancersTab from './networking/AwsLoadBalancersTab.vue'
@@ -3977,6 +3990,7 @@ const TABS = [
   { id: 'datapipeline', label: 'Data Pipeline'  },
   { id: 'bedrock',      label: 'Bedrock'        },
   { id: 'sagemaker',    label: 'SageMaker AI'   },
+  { id: 'accelerators', label: 'Accelerators'   },
   { id: 'lex',          label: 'Amazon Lex'     },
   { id: 'agentcorecfn', label: 'AgentCore CFN'  },
   { id: 'elb',          label: 'Load Balancers' },
@@ -3997,7 +4011,7 @@ const accessModalOpen = ref(false)
 const addingLoadBalancerId = ref('')
 const { t } = useI18n()
 // Tabs that render their own header, loading and error states.
-const SELF_LOADING_TABS = new Set(['apm', 'overview', 'cwlogs', 'cloudformation', 'public-endpoints'])
+const SELF_LOADING_TABS = new Set(['apm', 'overview', 'cwlogs', 'cloudformation', 'public-endpoints', 'accelerators'])
 
 const selectedProfileName = computed(() => {
   const id = selectedProfileId.value
@@ -4389,6 +4403,7 @@ const fetchMap = {
   agentcorecfn: () => awsStore.fetchCloudformationStacks(true),
   elb:          () => awsStore.fetchLoadBalancers(),
   'public-endpoints': () => {},
+  accelerators: () => {}, // read only with the button of the tab, never by opening it or by auto-refresh
   cloudfront:   () => awsStore.fetchCloudfrontDists(),
   route53:      () => awsStore.fetchRoute53Zones(),
   cognito:      () => awsStore.fetchCognitoUserPools(),

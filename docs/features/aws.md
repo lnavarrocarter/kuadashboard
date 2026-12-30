@@ -360,6 +360,31 @@ Read-only inventory of the region, in four groups:
 
 ---
 
+## Accelerators
+
+**AWS → Compute → Accelerators** shows what the region of the profile has with GPU, Trainium or Inferentia, read only. This tab is in the development version, not in KUA 2.2.3.
+
+1. Choose the sources: EC2 instances, capacity reservations, EKS node groups and SageMaker AI.
+2. Click **Read inventory**. KUA does not read it when you open the tab, nor with the automatic refresh. The calls to AWS have no charge.
+3. Filter by text, accelerator or state. **Open in…** takes you to the resource in the EC2, EKS or SageMaker AI tab.
+
+Each source has its own count, and there is no grand total: a node of a node group is also an EC2 instance, and it may use a reservation.
+
+- **EC2 instances** — the summary counts only the running ones. An instance with a fraction of a GPU shows it as such, for example **1 × 1/8 of NVIDIA L4**, and it is not added to the whole GPUs
+- **Capacity reservations** — [On-Demand Capacity Reservations](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-capacity-reservations.html) and [Capacity Blocks](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-capacity-blocks.html). **Instances reserved** is the size of the reservation and **Used** is the part that instances take, only while it is active. A warning marks the ones that end in less than 7 days
+- **EKS node groups** — the declared instance types and the **Desired** size, which is a setting. **Possible** means that only some of the types have an accelerator. Karpenter and self-managed nodes appear only in EC2
+- **SageMaker AI** — endpoints, notebooks, Studio apps and unfinished training jobs. **Holds instances** comes from the status
+
+**Real EC2 instances**, in reservations and node groups, needs the EC2 source read in full at the same time. Otherwise it says **Not checked**.
+
+**Incomplete data.** Each source says **Read in full**, **Partial** or **Not available**. What could not be read says **Unknown** or **Not read**, never zero. A missing permission affects only its source and offers an access request.
+
+**Change of profile or region.** KUA drops the reading when you change or edit the profile, or when its account or region changes. If you change the region of a local AWS CLI profile outside KUA, read again: **Region read** always says where the data comes from.
+
+It does not show usage, prices or whether an accelerator is idle. See the [permissions, limits and rules of the inventory](/architecture/accelerators#accelerated-inventory).
+
+---
+
 ## Security & Identity
 
 ### Cognito

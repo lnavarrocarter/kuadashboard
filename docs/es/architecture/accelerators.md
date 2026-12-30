@@ -7,8 +7,8 @@ description: "Cómo trata la base de KUA para detectar GPU y otros aceleradores 
 
 Esta página explica las reglas que usa KUA para decir qué aceleradores tiene un recurso: GPU, y chips de AWS como Trainium e Inferentia.
 
-::: warning Versión de desarrollo, sin pantalla
-Lo que existe es la base que detecta aceleradores (#653) y un [inventario de solo lectura en la API local de KUA](#inventario-de-aceleradores) (#658). Ninguno es parte de KUA 2.2.3, y ninguna pantalla los usa todavía. La vista en la app, los precios de EC2, los chequeos en el Advisor y las métricas de uso (#219) son trabajo próximo.
+::: warning Versión de desarrollo
+Lo que existe es la base que detecta aceleradores (#653) y un [inventario](#inventario-de-aceleradores) de solo lectura (#658), con su [pestaña Aceleradores](/es/features/aws#aceleradores). Ninguno es parte de KUA 2.2.3. Los precios de EC2, los chequeos en el Advisor y las métricas de uso (#219) son trabajo próximo.
 :::
 
 ## De dónde salen los datos
