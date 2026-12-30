@@ -9,6 +9,12 @@ description: "Qué cambió en cada versión de KUA: funcionalidades nuevas, corr
 
 <!-- @unreleased -->
 
+## v2.2.3 (2026-12-30)
+
+### Agregado
+
+- **Advisor MySQL: tendencias y solicitudes (#541):** desde cuatro días de carga registrada, el advisor compara las últimas 24 horas con lo habitual. Muestra sentencias más lentas o que leen muchas más filas que antes, horas con carga inusual, el crecimiento de las tablas proyectado a 30 y 90 días, y la hora más tranquila para mantenimiento. En la app de escritorio, **Solicitar cambio** convierte una sugerencia (`CREATE INDEX`, `DROP INDEX`, `ANALYZE TABLE`, `OPTIMIZE TABLE` o `SET PERSIST`) en una solicitud que tú apruebas, y un ajuste del servidor se puede deshacer. Los agentes en nivel 3 también pueden proponer estas sentencias.
+
 ## v2.2.2 (2026-12-30)
 
 ### Agregado

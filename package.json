@@ -1,6 +1,6 @@
 {
   "name": "kuadashboard",
-  "version": "2.2.2",
+  "version": "2.2.3",
   "description": "Simple Kubernetes Admin Dashboard - Lens-like web UI",
   "license": "MIT",
   "author": {

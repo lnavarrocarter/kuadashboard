@@ -9,6 +9,12 @@ description: "What changed in each KUA release: new features, fixes and upgrade 
 
 <!-- @unreleased -->
 
+## v2.2.3 (2026-12-30)
+
+### Added
+
+- **MySQL advisor: trends and requests (#541):** from four days of recorded workload on, the advisor compares the last 24 hours with the usual load. It shows statements slower than usual or reading far more rows than before, hours with unusual load, table growth projected 30 and 90 days, and the quietest hour for maintenance. In the desktop app, **Request change** turns a suggestion (`CREATE INDEX`, `DROP INDEX`, `ANALYZE TABLE`, `OPTIMIZE TABLE` or `SET PERSIST`) into a request you approve, and a server setting can be undone. Agents at level 3 can propose these statements too.
+
 ## v2.2.2 (2026-12-30)
 
 ### Added
