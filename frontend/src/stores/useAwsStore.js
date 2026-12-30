@@ -87,6 +87,10 @@ export const useAwsStore = defineStore('aws', () => {
   const bedrockModels    = ref([])
   // SageMaker AI inventory (GET /sagemaker): { resources: { source: rows | null }, truncated, unavailable }
   const sagemaker        = ref(null)
+  const sagemakerPrices        = ref(null)
+  const sagemakerPricesLoading = ref(false)
+  const sagemakerPricesError   = ref(null)
+  let sagemakerPricesRequest = 0
   const lexBots          = ref([])
   const cfnStacks        = ref([])
   const loading          = ref(false)
@@ -175,6 +179,10 @@ export const useAwsStore = defineStore('aws', () => {
     dataPipelines.value    = []
     bedrockModels.value    = []
     sagemaker.value        = null
+    sagemakerPrices.value        = null
+    sagemakerPricesLoading.value = false
+    sagemakerPricesError.value   = null
+    sagemakerPricesRequest += 1
     lexBots.value          = []
     cfnStacks.value        = []
   }
@@ -1336,6 +1344,18 @@ export const useAwsStore = defineStore('aws', () => {
     } catch (e) { if (current()) setError(e) } finally { if (current()) loading.value = false }
   }
 
+  // Public price list of a region, only when the user asks for it. It needs no
+  // profile, so none is sent. An answer that arrives after a profile change is dropped.
+  async function fetchSagemakerPrices(region) {
+    const id = ++sagemakerPricesRequest
+    const current = () => id === sagemakerPricesRequest
+    sagemakerPricesLoading.value = true; sagemakerPricesError.value = null
+    try {
+      const data = await apiFetch(`/api/cloud/aws/sagemaker/prices?region=${encodeURIComponent(region)}`)
+      if (current()) sagemakerPrices.value = data
+    } catch (e) { if (current()) sagemakerPricesError.value = e.message } finally { if (current()) sagemakerPricesLoading.value = false }
+  }
+
   // ─── Amazon Lex ─────────────────────────────────────────────────────────────
 
   async function fetchLexBots() {
@@ -1437,6 +1457,7 @@ export const useAwsStore = defineStore('aws', () => {
     fetchSqsQueues, fetchSnsTopics, fetchSes, fetchSqsActivity, fetchSnsActivity, fetchSesMetrics, fetchSesSeries, fetchSqsQueueMetrics, fetchSnsTopicMetrics,
     fetchSqsQueueDetails, fetchSnsTopicDetails, fetchSnsDeliveryLogs, fetchSesSuppression, fetchSesSetMetrics,
     bedrockModels, sagemaker, fetchSagemaker, lexBots, cfnStacks,
+    sagemakerPrices, sagemakerPricesLoading, sagemakerPricesError, fetchSagemakerPrices,
     loading, error, accessRequest,
     setActiveProfile, runInBackground,
     fetchOverview, fetchOverviewInsights, fetchOverviewAdvisor, fetchS3AdvisorCache, scanS3Advisor, fetchCwDashboards, fetchCwDashboard, fetchRegions, fetchLambdaActivity, fetchStepFnActivity,

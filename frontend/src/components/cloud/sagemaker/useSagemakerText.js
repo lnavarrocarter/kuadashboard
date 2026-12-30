@@ -32,5 +32,16 @@ export function useSagemakerText() {
     return targets.map(target => t('sagemaker.scalingRange', { min: orUnknown(target.min), max: orUnknown(target.max) })).join(', ')
   }
 
-  return { dateText, flagText, instancesText, orUnknown, scalingText }
+  const usdText = value => new Intl.NumberFormat(settings.lang === 'es' ? 'es-CL' : 'en-US', {
+    style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 4,
+  }).format(value)
+
+  /** Cost of a row (pricing.js): null when it is off. */
+  function costText(cost) {
+    if (!cost) return '—'
+    if (!cost.known) return t('sagemaker.unknown')
+    return cost.unknown ? t('sagemaker.costPartial', { usd: usdText(cost.usd) }) : usdText(cost.usd)
+  }
+
+  return { costText, dateText, flagText, instancesText, orUnknown, scalingText, usdText }
 }

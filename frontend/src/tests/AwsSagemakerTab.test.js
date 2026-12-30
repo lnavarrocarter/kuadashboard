@@ -8,6 +8,7 @@ vi.mock('lucide', () => ({ createIcons: vi.fn(), icons: {} }))
 
 import AwsSagemakerTab from '../components/cloud/sagemaker/AwsSagemakerTab.vue'
 import { allRows, inServiceCount, scalingOf, sectionRows, statusClass } from '../components/cloud/sagemaker/inventory'
+import { estimateCost } from '../components/cloud/sagemaker/pricing'
 import { useAwsStore } from '../stores/useAwsStore'
 import { settings } from '../composables/useSettings'
 
@@ -36,6 +37,17 @@ const TARGET = {
   resourceId: 'endpoint/chat/variant/main', endpointName: 'chat', variantName: 'main', inferenceComponentName: null, dimension: 'd', min: 0, max: 4, suspended: null,
   policies: [{ name: 'invocations', metric: 'SageMakerVariantInvocationsPerInstance', targetValue: 70 }],
 }
+
+const LAB = { name: 'lab', status: 'InService', detail: 'loaded', instances: [{ group: null, type: 'ml.t3.medium', count: 1 }] }
+// Synthetic prices: uses that cost the same in AWS differ here, to tell them apart.
+const PRICES = {
+  region: 'us-east-1', publishedAt: '2026-12-29T12:00:00.000Z',
+  rates: {
+    host: { 'ml.g5.xlarge': 1.408 }, asyncInference: { 'ml.g5.xlarge': 1.5 }, notebook: { 'ml.t3.medium': 0.05 },
+    jupyterLab: { 'ml.t3.medium': 0.05 }, codeEditor: { 'ml.t3.medium': 0.06 }, kernelGateway: { 'ml.g5.xlarge': 1.41 },
+  },
+}
+const json = (status, body) => ({ ok: status < 400, status, headers: { get: () => 'application/json' }, json: async () => body, text: async () => JSON.stringify(body) })
 
 const ModalStub = { name: 'AwsAccessRequestModal', props: ['show', 'access', 'message', 'identity'], template: '<div v-if="show" data-test="access-modal">{{ access.failedAction }}</div>' }
 let store
@@ -78,6 +90,59 @@ describe('SageMaker inventory helpers', () => {
 
   it('does not colour a status it does not know', () => {
     expect([statusClass('InService'), statusClass('Failed'), statusClass('constructor'), statusClass(null)]).toEqual(['status-ok', 'status-err', 'text-dim', 'text-dim'])
+  })
+})
+
+describe('SageMaker cost estimate', () => {
+  const costOf = (source, row, more = []) => {
+    const data = inventory({ [source]: [row, ...more] })
+    return estimateCost(data, PRICES.rates).rows.get(row)
+  }
+  const endpoint = (extra, variant = {}) => ({ ...CHAT, variants: [{ ...VARIANT, instanceType: 'ml.g5.xlarge', currentCount: 1, ...variant }], ...extra })
+  const UNKNOWN = { usd: 0, known: 0, unknown: 1 }
+
+  it('uses the asynchronous price only for asynchronous endpoints', () => {
+    expect(costOf('endpoints', endpoint()).usd).toBe(1.408)
+    expect(costOf('endpoints', endpoint({ asyncInference: true })).usd).toBe(1.5)
+    expect(costOf('endpoints', endpoint({ asyncInference: null }))).toEqual(UNKNOWN)
+  })
+
+  it('adds shadow variants, and zero instances cost zero', () => {
+    const shadowVariants = [{ ...VARIANT, instanceType: 'ml.g5.xlarge', currentCount: 2 }]
+    expect(costOf('endpoints', endpoint({ shadowVariants })).usd).toBeCloseTo(4.224)
+    expect(costOf('endpoints', endpoint({}, { currentCount: 0 }))).toEqual({ usd: 0, known: 1, unknown: 0 })
+  })
+
+  it('leaves as unknown what has no price, count, variants or clear state', () => {
+    expect(costOf('endpoints', endpoint({}, { currentCount: null, desiredCount: 3 }))).toEqual(UNKNOWN)
+    expect(costOf('endpoints', endpoint({}, { instanceType: 'ml.other.large' }))).toEqual(UNKNOWN)
+    expect(costOf('endpoints', endpoint({}, { instanceType: 'constructor' }))).toEqual(UNKNOWN)
+    expect(costOf('endpoints', endpoint({ status: 'Updating' }))).toEqual(UNKNOWN)
+    expect(costOf('endpoints', { name: 'late', status: 'InService', detail: 'not_read', instances: null })).toEqual(UNKNOWN)
+    expect(costOf('notebooks', { ...LAB, status: 'Pending' })).toEqual(UNKNOWN)
+    expect(costOf('notebooks', { ...LAB, status: 'Stopped' })).toBeNull()
+  })
+
+  it('prices each Studio app with its own use', () => {
+    const app = (type, extra) => ({ name: 'default', type, status: 'InService', domainId: 'd', userProfile: 'u', instances: [{ type: 'ml.t3.medium', count: 1 }], ...extra })
+    expect(costOf('apps', app('JupyterLab')).usd).toBe(0.05)
+    expect(costOf('apps', app('CodeEditor')).usd).toBe(0.06)
+    expect(costOf('apps', app('JupyterServer'))).toEqual(UNKNOWN)
+    expect(costOf('apps', app('JupyterLab', { instances: null }))).toEqual(UNKNOWN)
+    expect(costOf('apps', app('JupyterLab', { status: 'Deleted' }))).toBeNull()
+
+    // Two kernels that may share an instance are not added twice.
+    const kernel = name => app('KernelGateway', { name, instances: [{ type: 'ml.g5.xlarge', count: 1 }] })
+    const shared = estimateCost(inventory({ apps: [kernel('a'), kernel('b')] }), PRICES.rates)
+    expect([shared.usd, shared.known, shared.unknown, shared.incomplete]).toEqual([1.41, 1, 1, true])
+    const apart = estimateCost(inventory({ apps: [kernel('a'), { ...kernel('b'), userProfile: 'other' }] }), PRICES.rates)
+    expect([apart.usd, apart.incomplete]).toEqual([2.82, false])
+  })
+
+  it('is incomplete when a list is cut or could not be read', () => {
+    expect(estimateCost(inventory(), PRICES.rates).incomplete).toBe(false)
+    expect(estimateCost(inventory({}, { truncated: ['apps'] }), PRICES.rates).incomplete).toBe(true)
+    expect(estimateCost(inventory({ notebooks: null }), PRICES.rates).incomplete).toBe(true)
   })
 })
 
@@ -171,11 +236,78 @@ describe('AwsSagemakerTab', () => {
     expect(headers.find(th => th.text().includes('Created')).attributes('title')).toContain('does not report since when it has been on')
   })
 
-  it('says that the cost is not available instead of estimating it', () => {
+  it('says that the cost is not available, and asks for no price by itself', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
     store.sagemaker = inventory({ endpoints: [CHAT] })
     const wrapper = render()
+    await flushPromises()
     expect(wrapper.find('[data-test="sagemaker-cost"]').text()).toContain('Cost per hour: not available')
     expect(wrapper.text()).not.toMatch(/\$\s?\d/)
+    expect(section(wrapper, 'endpoints').text()).not.toContain('Cost per hour')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('estimates the cost when asked, with its source and what is unknown', async () => {
+    let answer
+    const fetchMock = vi.fn(() => new Promise(done => { answer = done }))
+    vi.stubGlobal('fetch', fetchMock)
+    store.sagemaker = inventory({
+      endpoints: [CHAT],
+      notebooks: [LAB, { ...LAB, name: 'off', status: 'Stopped' }, { ...LAB, name: 'rare', instances: [{ type: 'ml.rare.large', count: 1 }] }],
+    })
+    const wrapper = render()
+    const button = wrapper.find('[data-test="sagemaker-prices"]')
+    await button.trigger('click')
+    expect(button.attributes('disabled')).toBeDefined()
+    expect(button.text()).toBe('Looking up prices…')
+    const [path, options] = fetchMock.mock.calls[0]
+    expect(path).toBe('/api/cloud/aws/sagemaker/prices?region=us-east-1')
+    expect(options.headers).not.toHaveProperty('X-Profile-Id')
+
+    answer(json(200, PRICES))
+    await flushPromises()
+    expect(wrapper.find('[data-test="sagemaker-cost-total"]').text()).toContain('Known part of the compute cost: $2.866 per hour')
+    expect(wrapper.find('[data-test="sagemaker-cost"]').text()).toContain('public AWS price list for us-east-1, published Dec 29, 2026')
+    expect(wrapper.find('[data-test="sagemaker-prices"]').exists()).toBe(false)
+    expect(section(wrapper, 'endpoints').text()).toContain('$2.816 plus an unknown part')
+    expect(section(wrapper, 'inferenceComponents').text()).not.toContain('Cost per hour')
+
+    await openGroup(wrapper, 'studio')
+    const rows = section(wrapper, 'notebooks').findAll('tbody tr')
+    const cost = name => rows.find(row => row.find('td').text() === name).findAll('td')[3].text()
+    expect([cost('lab'), cost('off'), cost('rare')]).toEqual(['$0.05', '—', 'Unknown'])
+  })
+
+  it('shows a complete total only when everything is known', () => {
+    store.sagemaker = inventory({ notebooks: [LAB] })
+    store.sagemakerPrices = PRICES
+    expect(render().find('[data-test="sagemaker-cost-total"]').text()).toBe('Estimated compute cost: $0.05 per hour.')
+  })
+
+  it('does not show a zero when nothing is known', () => {
+    store.sagemaker = inventory({ endpoints: null })
+    store.sagemakerPrices = PRICES
+    const text = render().find('[data-test="sagemaker-cost-total"]').text()
+    expect(text).toContain('unknown')
+    expect(text).not.toContain('$')
+  })
+
+  it('tells a failure to read the prices and lets the user try again', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(504, { error: 'took too long' })))
+    store.sagemaker = inventory({ endpoints: [CHAT] })
+    const wrapper = render()
+    await wrapper.find('[data-test="sagemaker-prices"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="sagemaker-prices-error"]').text()).toContain('took too long')
+    expect(wrapper.find('[data-test="sagemaker-prices"]').attributes('disabled')).toBeUndefined()
+    expect(store.error).toBeNull()
+  })
+
+  it('does not use the prices of another region', () => {
+    store.sagemaker = inventory({ endpoints: [CHAT] }, { region: 'eu-west-1' })
+    store.sagemakerPrices = PRICES
+    expect(render().find('[data-test="sagemaker-cost"]').text()).toContain('Cost per hour: not available')
   })
 
   it('shows the cut lists, jobs, inference components and model packages', async () => {
@@ -215,7 +347,18 @@ describe('AwsSagemakerTab', () => {
 })
 
 describe('SageMaker in the AWS store and navigation', () => {
-  const json = (status, body) => ({ ok: status < 400, status, headers: { get: () => 'application/json' }, json: async () => body, text: async () => JSON.stringify(body) })
+  it('clears the prices with the profile and drops the ones that arrive late', async () => {
+    let answer
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(done => { answer = done })))
+    store.sagemakerPrices = PRICES
+    const pending = store.fetchSagemakerPrices('us-east-1')
+    await flushPromises()
+    store.setActiveProfile('p2')
+    expect([store.sagemakerPrices, store.sagemakerPricesLoading]).toEqual([null, false])
+    answer(json(200, PRICES))
+    await pending
+    expect([store.sagemakerPrices, store.sagemakerPricesLoading]).toEqual([null, false])
+  })
 
   it('loads the inventory of the profile and clears it when the profile changes', async () => {
     const fetchMock = vi.fn(async () => json(200, inventory({ endpoints: [CHAT] })))

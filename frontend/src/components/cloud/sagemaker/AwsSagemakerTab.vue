@@ -7,10 +7,27 @@
       <p class="sm-now" data-test="sagemaker-in-service">
         {{ t('sagemaker.inService', { endpoints: countText('endpoints'), notebooks: countText('notebooks'), apps: countText('apps') }) }}
       </p>
-      <p class="sm-hint" data-test="sagemaker-cost">
-        {{ t('sagemaker.cost') }}
-        <a href="https://aws.amazon.com/sagemaker/ai/pricing/" target="_blank" rel="noopener noreferrer">{{ t('sagemaker.priceList') }}</a>
-      </p>
+      <div data-test="sagemaker-cost" role="status">
+        <template v-if="estimate">
+          <p class="sm-now" data-test="sagemaker-cost-total">{{ totalText }}</p>
+          <p class="sm-hint">
+            {{ t('sagemaker.costScope') }}
+            {{ t('sagemaker.costSource', { region: prices.region, date: prices.publishedAt ? dateText(prices.publishedAt) : t('sagemaker.unknown') }) }}
+            <a href="https://aws.amazon.com/sagemaker/ai/pricing/" target="_blank" rel="noopener noreferrer">{{ t('sagemaker.priceList') }}</a>
+          </p>
+        </template>
+        <p v-else class="sm-hint">
+          {{ t('sagemaker.cost') }}
+          <a href="https://aws.amazon.com/sagemaker/ai/pricing/" target="_blank" rel="noopener noreferrer">{{ t('sagemaker.priceList') }}</a>
+        </p>
+        <p v-if="!estimate && awsStore.sagemakerPricesError" class="sm-hint status-err" data-test="sagemaker-prices-error">
+          {{ t('sagemaker.pricesFailed', { message: awsStore.sagemakerPricesError }) }}
+        </p>
+      </div>
+      <button
+        v-if="!estimate" type="button" class="btn sm" data-test="sagemaker-prices" :disabled="awsStore.sagemakerPricesLoading || !data.region"
+        @click="awsStore.fetchSagemakerPrices(data.region)"
+      >{{ t(awsStore.sagemakerPricesLoading ? 'sagemaker.pricesLoading' : 'sagemaker.pricesGet') }}</button>
 
       <div class="sm-groups" role="group" :aria-label="t('sagemaker.groups')">
         <button
@@ -24,14 +41,14 @@
       <template v-for="source in activeSources" :key="source">
         <SagemakerSection
           v-if="source === 'endpoints'" :source="source" :title="t(`sagemaker.source.${source}`)"
-          :rows="sectionRows(data, source, search)" :total="total(source)" :columns="COLUMNS[source]"
+          :rows="sectionRows(data, source, search)" :total="total(source)" :columns="columnsOf(source)"
           :issues="issuesOf(data, source)" :truncated="isTruncated(source)" @request-access="openAccess"
         >
           <template #detail="{ row }"><SagemakerEndpointDetail :endpoint="row" :data="data" /></template>
         </SagemakerSection>
         <SagemakerSection
           v-else :source="source" :title="t(`sagemaker.source.${source}`)"
-          :rows="sectionRows(data, source, search)" :total="total(source)" :columns="COLUMNS[source]"
+          :rows="sectionRows(data, source, search)" :total="total(source)" :columns="columnsOf(source)"
           :issues="issuesOf(data, source)" :truncated="isTruncated(source)" @request-access="openAccess"
         />
       </template>
@@ -56,11 +73,12 @@ import SagemakerSection from './SagemakerSection.vue'
 import SagemakerEndpointDetail from './SagemakerEndpointDetail.vue'
 import { useSagemakerText } from './useSagemakerText'
 import { GROUPS, inServiceCount, issuesOf, scalingOf, sectionRows, statusClass } from './inventory'
+import { PRICED_SOURCES, estimateCost } from './pricing'
 
 const props = defineProps({ search: { type: String, default: '' } })
 const awsStore = useAwsStore()
 const { t } = useI18n()
-const { dateText, flagText, instancesText, orUnknown, scalingText } = useSagemakerText()
+const { costText, dateText, flagText, instancesText, orUnknown, scalingText, usdText } = useSagemakerText()
 
 const data = computed(() => awsStore.sagemaker)
 const activeGroup = ref('inference')
@@ -78,6 +96,20 @@ const total = source => data.value?.resources?.[source]?.length || 0
 const isTruncated = source => !!data.value?.truncated?.includes(source)
 const countText = source => inServiceCount(data.value, source) ?? '?'
 function openAccess(issue) { accessIssue.value = issue }
+
+// ─── Cost ────────────────────────────────────────────────────────────────────
+
+// Prices are read only when asked for, and count only for the region they are from.
+const prices = computed(() => {
+  const read = awsStore.sagemakerPrices
+  return read && read.region === data.value?.region ? read : null
+})
+const estimate = computed(() => (prices.value ? estimateCost(data.value, prices.value.rates) : null))
+const totalText = computed(() => {
+  const { usd, known, incomplete } = estimate.value
+  if (!incomplete) return t('sagemaker.costTotal', { usd: usdText(usd) })
+  return known ? t('sagemaker.costIncomplete', { usd: usdText(usd) }) : t('sagemaker.costUnknown')
+})
 
 // ─── Columns ─────────────────────────────────────────────────────────────────
 
@@ -133,6 +165,18 @@ const COLUMNS = {
     { key: 'name', label: 'th.name', text: row => row.name || row.group || '—' }, plain('version', 'th.version'), STATUS,
     { key: 'approval', label: 'sagemaker.approval', cls: row => statusClass(row.approval), text: row => row.approval || '—' }, CREATED,
   ],
+}
+
+const costOf = row => estimate.value?.rows.get(row)
+const COST = {
+  key: 'costPerHour', label: 'sagemaker.costPerHour', hint: 'sagemaker.costHint', cls: dim,
+  text: row => costText(costOf(row)), sort: row => (costOf(row)?.known ? costOf(row).usd : -1),
+}
+
+/** The cost goes after the instances, once there are prices. */
+function columnsOf(source) {
+  if (!estimate.value || !PRICED_SOURCES.includes(source)) return COLUMNS[source]
+  return COLUMNS[source].flatMap(column => (column === INSTANCES ? [column, COST] : [column]))
 }
 </script>
 
