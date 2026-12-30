@@ -37,6 +37,7 @@
       </svg>
     </section>
 
+    <p v-if="outcome" ref="outcomeLine" :class="outcome.failed ? 'alert-error' : 'my-outcome'" role="status" data-test="mysql-advisor-outcome">{{ outcome.text }}</p>
     <section v-if="report" class="my-findings">
       <h4>{{ t('mysql.advisor.findings', { count: report.findings.length }) }}</h4>
       <p v-if="!report.findings.length" class="text-dim" data-test="mysql-advisor-clean">{{ t('mysql.advisor.clean') }}</p>
@@ -58,13 +59,42 @@
         <p v-if="item.truncated" class="text-dim my-hint">{{ t('mysql.advisor.more', { count: item.count - item.items.length }) }}</p>
         <details v-if="item.suggestions.length" class="my-suggest">
           <summary>{{ t('mysql.advisor.suggestions', { count: item.suggestions.length }) }}</summary>
-          <pre class="mono-xs my-sql" data-test="mysql-advisor-suggestions">{{ item.suggestions.join(';\n') }};</pre>
-          <p class="text-dim my-hint">{{ t('mysql.advisor.suggestionsHint') }}</p>
+          <template v-if="item.requestable">
+            <div v-for="sql in item.suggestions" :key="sql" class="my-suggestion">
+              <pre class="mono-xs my-sql" data-test="mysql-advisor-suggestions">{{ sql }};</pre>
+              <button v-if="canRequest && item.requestable.includes(sql)" type="button" class="btn sm" :disabled="Boolean(requesting) || !report.hasWriter" data-test="mysql-advisor-request" @click="requestChange(item, sql)">{{ t('mysql.advisor.request') }}</button>
+            </div>
+            <p class="text-dim my-hint">{{ t(requestHint(item)) }}</p>
+          </template>
+          <template v-else>
+            <pre class="mono-xs my-sql" data-test="mysql-advisor-suggestions">{{ item.suggestions.join(';\n') }};</pre>
+            <p class="text-dim my-hint">{{ t('mysql.advisor.suggestionsHint') }}</p>
+          </template>
         </details>
       </article>
       <ul v-if="report.sources.length" class="my-sources text-dim" data-test="mysql-advisor-sources">
-        <li v-for="source in report.sources" :key="source.id">{{ t(`mysql.advisor.source.${source.reason}`, { check: t(`mysql.advisor.sourceName.${source.id}`), days: source.days ?? 0, sampled: source.sampled ?? 0 }) }}</li>
+        <li v-for="source in report.sources" :key="source.id">{{ t(`mysql.advisor.source.${source.reason}`, { check: t(`mysql.advisor.sourceName.${source.id}`), days: source.days ?? 0, need: source.needDays ?? 0, sampled: source.sampled ?? 0 }) }}</li>
       </ul>
+    </section>
+
+    <!-- Trends (#541): the regressions and spikes are findings above; here, where it is heading. -->
+    <section v-if="trends" class="my-digests" data-test="mysql-advisor-trends">
+      <h4>{{ t('mysql.advisor.trends') }}</h4>
+      <p v-if="!trends.enough" class="text-dim my-hint">{{ t('mysql.advisor.trendsWait', { days: trends.days, need: trends.needDays }) }}</p>
+      <template v-else>
+        <p class="my-body">{{ trends.quietHour ? t('mysql.advisor.quietHour', { hour: hourRange(trends.quietHour.hour), qps: trends.quietHour.qps, seen: trends.quietHour.hoursObserved }) : t('mysql.advisor.quietHourUnknown') }}</p>
+        <p v-if="trends.growth.days < trends.growth.needDays" class="text-dim my-hint">{{ t('mysql.advisor.growthWait', { days: trends.growth.days, need: trends.growth.needDays }) }}</p>
+        <p v-else-if="!growthRows.length" class="text-dim my-hint">{{ t('mysql.advisor.growthNone') }}</p>
+        <template v-else>
+          <table class="cloud-table" data-test="mysql-advisor-growth">
+            <thead><tr><th>{{ t('mysql.advisor.field.table') }}</th><th v-for="column in GROWTH" :key="column">{{ t(`mysql.advisor.field.${column}`) }}</th></tr></thead>
+            <tbody>
+              <tr v-for="row in growthRows" :key="row.name"><td class="mono-xs">{{ row.name }}</td><td v-for="column in GROWTH" :key="column">{{ cell(row[column], column) }}</td></tr>
+            </tbody>
+          </table>
+          <p class="text-dim my-hint">{{ t('mysql.advisor.growthHint') }}</p>
+        </template>
+      </template>
     </section>
 
     <!-- Redis and MongoDB (#603): commands or collections, their calls and time; no rows per call. -->
@@ -105,10 +135,11 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
 import { useEnvStore } from '../../stores/useEnvStore'
+import { useMysqlChanges } from '../../composables/useMysqlChanges'
 
 // The MySQL advisor (#541): deterministic findings on the structure and on the workload KUA
 // records while it is open, for this connection only when the person turns recording on.
@@ -117,6 +148,7 @@ const props = defineProps({ profileId: { type: String, default: '' }, engine: { 
 const { t } = useI18n()
 const { apiFetch } = useApi()
 const envStore = useEnvStore()
+const shared = useMysqlChanges()
 
 const WINDOWS = [1, 24, 168, 720]
 const MONO = new Set(['text', 'index', 'coveredBy', 'columns', 'coveredColumns', 'type', 'key', 'command'])
@@ -126,6 +158,9 @@ const hours = ref(24)
 const loading = ref(false)
 const busy = ref(false)
 const saving = ref(false)
+const requesting = ref('')
+const outcome = ref(null)
+const outcomeLine = ref(null)
 const error = ref('')
 
 const recording = computed(() => Boolean(report.value?.recording))
@@ -148,6 +183,19 @@ const examinedPerReturned = computed(() => {
   const counters = workload.value?.counters || {}
   return counters.returned_documents ? Math.round((counters.scanned_objects || 0) / counters.returned_documents) : null
 })
+// Only the desktop app turns a suggestion into a request and approves it (#541).
+const canRequest = computed(() => typeof window !== 'undefined' && typeof window.kuaElectron?.approveMysqlChange === 'function')
+const GROWTH = ['bytes', 'perDayBytes', 'in30DaysBytes', 'in90DaysBytes']
+const trends = computed(() => report.value?.trends || null)
+const growthRows = computed(() => {
+  const growth = trends.value?.growth
+  if (!growth) return []
+  return [
+    ...(growth.total ? [{ name: t('mysql.advisor.growthTotal'), ...growth.total }] : []),
+    ...growth.tables.slice(0, 10).map(row => ({ name: `${row.schema}.${row.table}`, ...row })),
+  ]
+})
+const hourRange = hour => `${String(hour).padStart(2, '0')}:00–${String((hour + 1) % 24).padStart(2, '0')}:00`
 const coverage = computed(() => report.value?.coverage || { samples: 0, since: null })
 const lastError = computed(() => report.value?.lastError || null)
 const headers = () => ({ headers: { 'X-Profile-Id': props.profileId } })
@@ -162,7 +210,7 @@ const sparkline = computed(() => {
 })
 
 function sizeOf(value) {
-  const units = ['B', 'KiB', 'MiB', 'GiB']
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
   let size = Number(value)
   let unit = 0
   while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit += 1 }
@@ -184,7 +232,9 @@ function cell(value, column) {
   if (Array.isArray(value)) return value.join(', ')
   if (/^(share|used|deadShare)$/.test(column)) return percent(value)
   // Redis (#547): sizes, TTLs and slow-log durations.
-  if (column === 'bytes') return sizeOf(value)
+  if (column === 'bytes' || /Bytes$/.test(column)) return sizeOf(value)
+  if (column === 'at') return when(value)
+  if (column === 'factor') return `×${value}`
   if (column === 'ttlMs') return value === -1 ? t('databases.redis.noTtl') : `${Math.round(value / 1000)} s`
   if (column === 'maxUs') return `${(value / 1000).toFixed(1)} ms`
   return value
@@ -225,6 +275,41 @@ async function setRecording(on) {
   }
 }
 
+function requestHint(item) {
+  if (!item.requestable.length) return 'mysql.advisor.requestManual'
+  if (!canRequest.value) return 'mysql.advisor.requestDesktop'
+  return report.value.hasWriter ? 'mysql.advisor.requestHint' : 'mysql.advisor.requestNoWriter'
+}
+
+// The suggestion becomes a request, and its native confirmation opens at once. Cancelled, it stays
+// in Requests.
+async function requestChange(item, sql) {
+  requesting.value = sql
+  outcome.value = null
+  try {
+    const plan = await apiFetch('/api/cloud/mysql/advisor/requests', {
+      method: 'POST', headers: { ...headers().headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ finding: item.id, sql, hours: hours.value, reason: t(`mysql.advisor.rule.${item.id}.title`, params(item)) }),
+    })
+    shared.refresh()
+    const result = await window.kuaElectron.approveMysqlChange(plan.id)
+    if (result?.error) throw new Error(result.error)
+    if (result?.cancelled || result?.plan?.status === 'pending') outcome.value = { text: t('mysql.advisor.requestWaiting') }
+    else if (result?.plan?.status === 'applied') {
+      outcome.value = { text: t('mysql.advisor.requestApplied', { sql }) }
+      await load(true)
+    } else throw new Error(result?.plan?.error || t(`mysql.changes.status.${result?.plan?.status || 'failed'}`))
+  } catch (e) {
+    outcome.value = { failed: true, text: e.message }
+  } finally {
+    requesting.value = ''
+    shared.refresh()
+    // The button may be far below, and its finding may be gone.
+    await nextTick()
+    outcomeLine.value?.scrollIntoView?.({ block: 'center' })
+  }
+}
+
 async function sampleNow() {
   busy.value = true
   error.value = ''
@@ -252,7 +337,7 @@ async function forget() {
 }
 
 watch(hours, () => load())
-watch(() => props.profileId, () => { report.value = null; workload.value = null; load() })
+watch(() => props.profileId, () => { report.value = null; workload.value = null; outcome.value = null; load() })
 onMounted(() => load())
 defineExpose({ load })
 </script>
@@ -279,6 +364,10 @@ defineExpose({ load })
 .my-items { font-size: 12px; }
 .my-warn { color: var(--warning, #d29922); }
 .my-sql { font-variant-ligatures: none; margin: 4px 0; padding: 8px; border-radius: 6px; background: var(--bg-base, #111); white-space: pre-wrap; word-break: break-word; }
+.my-suggestion { display: flex; gap: 8px; align-items: center; }
+.my-suggestion .my-sql { flex: 1; min-width: 0; }
+.my-suggestion .btn { flex: none; }
+.my-outcome { margin: 0; color: var(--success, #3fb950); }
 .my-sources { margin: 0; padding-left: 18px; font-size: 12px; }
 .my-text { max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

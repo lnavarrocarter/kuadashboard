@@ -184,3 +184,13 @@ test('approve all: the dialog carries each plan\'s warnings', () => {
   assert.match(detail, /2\. SET on 0\.k — PRODUCTION · risk high · 1 key, unchanged since the request · SET without EX removes the TTL/);
   assert.match(detail, /Requested by an AI agent \(MCP\) and a program using the KUA API\.$/);
 });
+
+test('a server setting (#541) shows the value it replaces and who asked', () => {
+  const plan = { ...PLAN, kind: 'ddl', ddl: 'set persist', table: { schema: 'server', name: 'max_connections' }, setting: { variable: 'max_connections', before: '151', value: '300' }, sql: 'SET PERSIST max_connections = 300', requestedBy: 'ui' };
+  const { detail, message } = approvalDialog(plan);
+  assert.match(message, /SET PERSIST to server\.max_connections/);
+  assert.match(detail, /whole server, now and after a restart\. It is 151 now/);
+  assert.match(detail, /Requested by you, from the advisor/);
+  assert.doesNotMatch(detail, /Back up the table/);
+  assert.match(approvalDialog({ ...plan, revertOf: 'x', warnings: ['changed_since_unknown'] }).detail, /puts back the value[\s\S]*whether the setting changed/);
+});

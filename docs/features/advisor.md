@@ -78,7 +78,22 @@ The checks on load need **Record workload**, off for each connection until you t
 
 The read user needs the grants of level 1 (`PROCESS`, `SELECT` on `performance_schema`, `REFERENCES` on the schemas). Without `performance_schema` (off by default on MariaDB), the checks on statements and index use are skipped, and the advisor tells you why.
 
-Each finding can carry the statements that would fix it, such as `ALTER TABLE … DROP INDEX`, `OPTIMIZE TABLE` or `SET PERSIST`. KUA does not run them. Review them first: an index can serve a query the advisor has not seen, and a server setting affects every database on that server. AI agents read the same findings with `database_advisor` and the load with `database_workload` (level 1), only for the schemas the connection lets them use.
+**Trends.** From four days of samples on, KUA compares the last 24 hours with what is usual, using plain statistics on this computer:
+
+- **Statements slower than usual**: at least twice their usual time at the same hour, and slower than in 95% of their history. A job that is slow every night is not one.
+- **Statements that read far more rows than before**: they stopped using an index, or read ten times the rows per call. KUA keeps no values, so it cannot `EXPLAIN` them; it sees the effect of a plan that changed.
+- **Hours with unusual load**: at least three times the usual queries of that hour of the week (of the day, until there are three weeks).
+- **Growth**: from seven days of sizes on, each table projected 30 and 90 days ahead. MySQL does not report the free space of its disk, so compare with it yourself.
+- **Quietest hour**: the hour of the day with the least load among those KUA has seen, for maintenance.
+
+**From a suggestion to a change.** Findings can carry the statements that would fix them: `CREATE INDEX` for a scan on one table with simple conditions, `DROP INDEX`, `ANALYZE TABLE`, `OPTIMIZE TABLE` or `SET PERSIST`. In the desktop app, **Request change** makes a request of one and opens its confirmation with the exact statement. If you cancel, it waits in **Requests**. Nothing runs without your approval.
+
+- The connection needs a write user, and a production one must allow DDL. `ANALYZE` needs `SELECT` and `INSERT` on the table; `SET PERSIST` needs `SYSTEM_VARIABLES_ADMIN`.
+- Indexes are created and dropped with `ALGORITHM=INPLACE` and `LOCK=NONE`: MySQL refuses them rather than block writes.
+- `SET PERSIST` covers `max_connections`, `innodb_buffer_pool_size` (at most double each time), `slow_query_log`, `long_query_time`, `tmp_table_size`, `max_heap_table_size`, `innodb_flush_log_at_trx_commit` and `sync_binlog`. KUA keeps the value it had, for **Undo**.
+- MariaDB and MySQL 5.7 have no `SET PERSIST`: KUA shows the setting and you change it.
+
+Review them first: an index can serve a query the advisor has not seen, and a server setting affects every database on that server. AI agents read the same findings with `database_advisor` and the load with `database_workload` (level 1), only for the schemas the connection lets them use.
 
 ## PostgreSQL advisor
 

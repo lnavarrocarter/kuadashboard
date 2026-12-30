@@ -26,8 +26,9 @@ const sha256 = text => crypto.createHash('sha256').update(text).digest('hex');
 const oneLine = text => String(text || '').replace(UNSAFE_TEXT_ALL, '').replace(/\s+/g, ' ').trim();
 
 function approvalDialog(plan) {
-  const rows = plan.kind === 'ddl' ? 'not counted (DDL)' : String(plan.expectedRows ?? 'unknown');
-  const requester = plan.revertOf ? 'you, in KUA' : plan.requestedBy === 'mcp' ? 'an AI agent (MCP)' : 'a program using the KUA API';
+  const setting = plan.ddl === 'set persist';
+  const rows = setting ? 'none (a server setting)' : plan.kind === 'ddl' ? 'not counted (DDL)' : String(plan.expectedRows ?? 'unknown');
+  const requester = plan.revertOf ? 'you, in KUA' : plan.requestedBy === 'ui' ? 'you, from the advisor' : plan.requestedBy === 'mcp' ? 'an AI agent (MCP)' : 'a program using the KUA API';
   const undo = Boolean(plan.revertOf);
   const shownSql = undo && plan.sql.length > MAX_SHOWN_UNDO
     ? `${plan.sql.slice(0, MAX_SHOWN_UNDO).replace(UNSAFE_TEXT_ALL, '?')}
@@ -39,13 +40,15 @@ function approvalDialog(plan) {
   const extra = [
     ...(plan.cascades?.length ? [`Foreign keys also change: ${plan.cascades.map(cascade => cascade.table).join(', ')} (not counted).`] : []),
     ...(plan.triggers?.length ? [`Triggers run: ${plan.triggers.map(trigger => trigger.name).join(', ')} (not rehearsed).`] : []),
-    ...(plan.kind === 'ddl' ? ['DDL commits at once and cannot be rolled back. Back up the table first.'] : []),
+    ...(setting ? [`Changes the whole server, now and after a restart. It is ${oneLine(plan.setting?.before)} now.`] : []),
+    ...(plan.kind === 'ddl' && !setting && plan.ddl !== 'analyze table' ? ['DDL commits at once and cannot be rolled back. Back up the table first.'] : []),
     ...(plan.ddlImpact ? [`Online DDL (estimate): ${String(plan.ddlImpact.algorithm).toUpperCase()}, lock ${plan.ddlImpact.lock}${plan.ddlImpact.rebuild ? ', rebuilds the table' : ''}.`] : []),
-    ...(undo && !redis ? [`This undoes change ${plan.revertOf}: KUA wrote it from the rows as they were before that change. It writes those values back over anything written to the rows since.`] : []),
+    ...(undo && setting ? [`This undoes change ${plan.revertOf}: it puts back the value the setting had.`] : []),
+    ...(undo && !redis && !setting ? [`This undoes change ${plan.revertOf}: KUA wrote it from the rows as they were before that change. It writes those values back over anything written to the rows since.`] : []),
     ...(undo && redis ? [`This undoes change ${plan.revertOf}: KUA puts the key back as it was before that change, and aborts if the key was written since.`] : []),
     ...(redis && plan.notes?.includes('redis_set_drops_ttl') ? ['SET without EX removes the TTL the key has now.'] : []),
-    ...(undo && plan.warnings?.includes('changed_since') ? ['WARNING: these rows changed after that change. Undoing it overwrites those later edits.'] : []),
-    ...(undo && plan.warnings?.includes('changed_since_unknown') ? ['KUA could not check whether these rows changed after that change.'] : []),
+    ...(undo && plan.warnings?.includes('changed_since') ? [setting ? 'WARNING: the setting changed after that change. Undoing it overwrites that later value.' : 'WARNING: these rows changed after that change. Undoing it overwrites those later edits.'] : []),
+    ...(undo && plan.warnings?.includes('changed_since_unknown') ? [`KUA could not check whether ${setting ? 'the setting' : 'these rows'} changed after that change.`] : []),
   ];
   const detail = [
     `Environment: ${plan.environment === 'production' ? 'PRODUCTION' : 'not production'}`,
@@ -78,8 +81,8 @@ function batchFacts(plan) {
   return [
     plan.environment === 'production' ? 'PRODUCTION' : 'not production',
     `risk ${plan.risk?.level || 'unknown'}`,
-    redis ? '1 key, unchanged since the request' : plan.kind === 'ddl' ? 'rows not counted (DDL)' : `rows ${plan.expectedRows ?? 'unknown'}`,
-    ...(plan.kind === 'ddl' ? ['DDL commits at once and cannot be rolled back'] : []),
+    redis ? '1 key, unchanged since the request' : plan.ddl === 'set persist' ? `whole server, ${oneLine(plan.setting?.before)} now` : plan.kind === 'ddl' ? 'rows not counted (DDL)' : `rows ${plan.expectedRows ?? 'unknown'}`,
+    ...(plan.kind === 'ddl' && !['set persist', 'analyze table'].includes(plan.ddl) ? ['DDL commits at once and cannot be rolled back'] : []),
     ...(plan.cascades?.length ? [`foreign keys also change: ${plan.cascades.map(cascade => cascade.table).join(', ')}`] : []),
     ...(plan.triggers?.length ? [`triggers run: ${plan.triggers.map(trigger => trigger.name).join(', ')}`] : []),
     ...(redis && plan.notes?.includes('redis_set_drops_ttl') ? ['SET without EX removes the TTL'] : []),
@@ -87,7 +90,7 @@ function batchFacts(plan) {
 }
 
 function batchDialog(plans) {
-  const requesters = new Set(plans.map(plan => (plan.requestedBy === 'mcp' ? 'an AI agent (MCP)' : 'a program using the KUA API')));
+  const requesters = new Set(plans.map(plan => (plan.requestedBy === 'ui' ? 'you, from the advisor' : plan.requestedBy === 'mcp' ? 'an AI agent (MCP)' : 'a program using the KUA API')));
   const detail = [
     `KUA applies them one at a time, in this order, each only if it is unchanged since the request. It stops at the first one that fails: the ones after it stay pending.`,
     '',
