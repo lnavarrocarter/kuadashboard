@@ -81,7 +81,7 @@ describe('DatabaseWorkspace with MongoDB, DynamoDB and Redis', () => {
     expect(wrapper.find('[data-test="dbw-table-rd-keyspace-db3"]').exists()).toBe(true)
   })
 
-  it('opens each item in the engine\'s own view, offers no SQL, and Health shows the engine\'s health', async () => {
+  it('opens each item in the engine\'s own view, offers no SQL, and the overview holds health and the advisor', async () => {
     respond()
     const wrapper = mountWorkspace()
     await flushPromises()
@@ -106,11 +106,27 @@ describe('DatabaseWorkspace with MongoDB, DynamoDB and Redis', () => {
     await wrapper.get('[data-test="dbw-conn-mg"]').trigger('contextmenu')
     const items = wrapper.findAll('[data-test^="dbw-menu-"]').map(item => item.attributes('data-test'))
     // MongoDB (#623), Redis (#624) and DynamoDB (#625) have a query editor.
-    expect(items).toEqual(['dbw-menu-query', 'dbw-menu-overview', 'dbw-menu-health', 'dbw-menu-advisor', 'dbw-menu-refresh', 'dbw-menu-edit'])
-    await wrapper.get('[data-test="dbw-menu-health"]').trigger('click')
+    expect(items).toEqual(['dbw-menu-query', 'dbw-menu-overview', 'dbw-menu-refresh', 'dbw-menu-edit'])
+    await wrapper.get('[data-test="dbw-menu-overview"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findComponent({ name: 'MongoView' }).props()).toMatchObject({ profileId: 'mg', activeService: 'overview' })
+    // Health opens inside the same tab, not in another one.
+    wrapper.findComponent({ name: 'MongoView' }).vm.$emit('navigate', 'health')
     await flushPromises()
     expect(wrapper.findComponent({ name: 'MongoView' }).props()).toMatchObject({ profileId: 'mg', activeService: 'health' })
-    expect(wrapper.findAll('.dbw-tab-label').map(tab => tab.text())).toEqual(['orders', 'orders', 'db3', 'Health · Shop Mongo'])
+    expect(wrapper.findAll('.dbw-tab-label').map(tab => tab.text())).toEqual(['orders', 'orders', 'db3', 'Overview · Shop Mongo'])
+  })
+
+  it('brings back Health and Advisor tabs saved by earlier versions as one overview', async () => {
+    respond()
+    localStorage.setItem('kua.dbWorkspace', JSON.stringify({ tabs: [
+      { id: 'health:mg:::', kind: 'health', profileId: 'mg' },
+      { id: 'engine:mg:advisor::', kind: 'engine', profileId: 'mg', service: 'advisor' },
+    ], active: 'engine:mg:advisor::', expanded: [] }))
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    expect(wrapper.findAll('.dbw-tab-label').map(tab => tab.text())).toEqual(['Overview · Shop Mongo'])
+    expect(wrapper.findComponent({ name: 'MongoView' }).props()).toMatchObject({ profileId: 'mg', activeService: 'health' })
   })
 
   it('MongoDB: "New query on this collection" opens a mongosh editor on its database (#623)', async () => {

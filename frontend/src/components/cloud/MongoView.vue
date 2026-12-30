@@ -17,6 +17,8 @@
       <span>{{ error }}</span>
     </div>
 
+    <DatabaseOverviewTabs :active="activeService" @select="emit('navigate', $event)" />
+
     <!-- Overview -->
     <div v-show="activeService === 'overview'" class="tab-panel" data-test="mongo-overview">
       <template v-if="overview">
@@ -206,6 +208,7 @@
           <p v-else class="empty-row">{{ t('databases.mongo.profilerEmpty') }}</p>
         </template>
         <p class="text-dim mg-hint">{{ t('databases.mongo.profilerHint') }}</p>
+        <pre class="mono-xs">{{ PROFILER }}</pre>
       </template>
     </div>
 
@@ -231,6 +234,7 @@ import { useApi } from '../../composables/useApi'
 import { useI18n } from '../../composables/useI18n'
 import { useEnvStore } from '../../stores/useEnvStore'
 import MysqlAdvisor from './MysqlAdvisor.vue'
+import DatabaseOverviewTabs from './DatabaseOverviewTabs.vue'
 import MysqlChanges from './MysqlChanges.vue'
 
 const props = defineProps({

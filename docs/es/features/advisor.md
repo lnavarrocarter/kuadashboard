@@ -65,7 +65,7 @@ Los hallazgos altos nuevos y las aceptaciones vencidas también generan una **no
 
 ## Advisor MySQL
 
-**Databases → Advisor** revisa una conexión MySQL o MariaDB con revisiones deterministas, cada una con su evidencia:
+**Databases → Resumen → Advisor** revisa una conexión MySQL o MariaDB con revisiones deterministas, cada una con su evidencia:
 
 | Categoría | Revisiones |
 | --- | --- |
@@ -82,7 +82,7 @@ Cada hallazgo puede traer las sentencias que lo corregirían, como `ALTER TABLE 
 
 ## Advisor PostgreSQL
 
-Para una conexión PostgreSQL, **Databases → Advisor** corre sus propias revisiones sobre los catálogos y las estadísticas de la base. El usuario de lectura solo necesita `pg_monitor`. Para ver cuánto avanzó una secuencia, también necesita `USAGE` o `SELECT` sobre esa secuencia.
+Para una conexión PostgreSQL, **Databases → Resumen → Advisor** corre sus propias revisiones sobre los catálogos y las estadísticas de la base. El usuario de lectura solo necesita `pg_monitor`. Para ver cuánto avanzó una secuencia, también necesita `USAGE` o `SELECT` sobre esa secuencia.
 
 | Categoría | Revisiones |
 | --- | --- |
@@ -96,7 +96,7 @@ Para una conexión PostgreSQL, **Databases → Advisor** corre sus propias revis
 
 ## Advisor SQL Server
 
-En una conexión SQL Server, **Databases → Advisor** lee los catálogos y las vistas de administración dinámica de la base. El usuario de lectura necesita `VIEW SERVER STATE` (o `VIEW DATABASE STATE` en Azure SQL Database) y `VIEW DEFINITION`; una revisión que no puede leer aparece con el motivo. El uso de índices y los índices faltantes que pide el optimizador se cuentan desde que arrancó el servidor, así que los índices sin uso esperan una semana encendido.
+En una conexión SQL Server, **Databases → Resumen → Advisor** lee los catálogos y las vistas de administración dinámica de la base. El usuario de lectura necesita `VIEW SERVER STATE` (o `VIEW DATABASE STATE` en Azure SQL Database) y `VIEW DEFINITION`; una revisión que no puede leer aparece con el motivo. El uso de índices y los índices faltantes que pide el optimizador se cuentan desde que arrancó el servidor, así que los índices sin uso esperan una semana encendido.
 
 | Categoría | Revisiones |
 | --- | --- |

@@ -23,6 +23,8 @@
         <span>{{ error }}</span>
       </div>
 
+      <DatabaseOverviewTabs :active="activeService" @select="emit('navigate', $event)" />
+
       <!-- Overview -->
       <div v-show="activeService === 'overview'" class="tab-panel" data-test="mysql-overview">
         <template v-if="overview">
@@ -214,6 +216,7 @@ import { useEnvStore } from '../../stores/useEnvStore'
 import { databaseEngineOf } from '../../composables/useDatabaseEngines'
 import MysqlErDiagram from './MysqlErDiagram.vue'
 import MysqlAdvisor from './MysqlAdvisor.vue'
+import DatabaseOverviewTabs from './DatabaseOverviewTabs.vue'
 import MysqlDataViewer from './MysqlDataViewer.vue'
 import MysqlSqlEditor from './MysqlSqlEditor.vue'
 import MysqlChanges from './MysqlChanges.vue'
@@ -227,7 +230,7 @@ const props = defineProps({
   profileId: { type: String, default: '' },
   activeService: { type: String, default: 'overview' },
 })
-const emit = defineEmits(['add-connection'])
+const emit = defineEmits(['add-connection', 'navigate'])
 
 const { t } = useI18n()
 const { apiFetch } = useApi()
@@ -444,7 +447,7 @@ defineExpose({ load: loadOverview })
 
 <style scoped>
 .mysql-view { padding: 16px; display: grid; gap: 12px; align-content: start; overflow: auto; }
-.mysql-view .tab-panel { display: grid; gap: 12px; align-content: start; }
+.mysql-view .tab-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; overflow: visible; }
 .mysql-view .tab-panel > h4 { margin: 8px 0 0; font-size: 13px; }
 .my-toolbar { display: flex; align-items: center; gap: 12px; }
 .my-toolbar h2 { margin: 0; font-size: 16px; display: inline-flex; align-items: center; gap: 8px; margin-right: auto; }
@@ -479,7 +482,7 @@ defineExpose({ load: loadOverview })
 .my-detail h4 { margin: 8px 0 0; font-size: 13px; }
 .my-detail-title { margin: 0; font-size: 15px; }
 .my-detail-title small { color: var(--text-dim); font-weight: 400; font-size: 12px; }
-.my-inline { display: inline-flex; align-items: center; gap: 8px; justify-self: start; }
-.my-digest { max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mysql-view .my-inline { display: inline-flex; align-items: flex-start; gap: 4px; justify-self: start; }
+.my-digest { width: 45%; max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .alert-error { display: grid; gap: 4px; }
 </style>

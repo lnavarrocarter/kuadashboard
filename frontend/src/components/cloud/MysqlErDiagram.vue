@@ -77,5 +77,9 @@ const flowEdges = computed(() => diagram.value.edges.map(edge => ({
 .mysql-er-key { color: var(--accent); font-size: 10px; }
 .mysql-er-type { color: var(--text-dim); font-family: var(--font-mono, monospace); max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mysql-er-more { color: var(--text-dim); }
+.mysql-er :deep(.vue-flow__controls) { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; box-shadow: none; }
+.mysql-er :deep(.vue-flow__controls-button) { background: var(--bg-panel); border-bottom-color: var(--border); }
+.mysql-er :deep(.vue-flow__controls-button:hover) { background: var(--bg-hover); }
+.mysql-er :deep(.vue-flow__controls-button svg) { fill: var(--text); }
 .mysql-er-legend { font-size: 12px; margin: 0; }
 </style>

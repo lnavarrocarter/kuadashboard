@@ -49,7 +49,7 @@
                 :class="{ active: index === suggest.active }" @mousedown.prevent="accept(item)">
                 <span :class="['sq-kind', item.kind]">{{ t(`databases.sql.kind.${item.kind}`) }}</span>
                 <span class="sq-label">{{ item.label }}</span>
-                <span v-if="item.detail" class="sq-detail">{{ item.detail }}</span>
+                <span v-if="item.detail" class="sq-hint">{{ item.detail }}</span>
               </li>
             </ul>
           </div>
@@ -130,26 +130,29 @@
               <p v-if="result.write.undoError" class="alert-error" role="alert">{{ result.write.undoError }}</p>
             </div>
             <pre v-else-if="result.answer && result.answer.documents && (view === 'json' || result.answer.plan)" class="sq-json" data-test="sql-json">{{ jsonOf(result.answer) }}</pre>
-            <div v-else-if="result.answer && !switches(result.answer)" class="sq-grid-wrap">
-              <table class="cloud-table sq-grid" data-test="sql-grid">
-                <thead><tr><th class="sq-num">#</th><th v-for="(column, index) in result.answer.columns" :key="index" :title="column.table ? `${column.table}.${column.name}` : column.name">{{ column.name }}</th></tr></thead>
-                <tbody>
-                  <tr v-for="(row, rowIndex) in result.answer.rows" :key="rowIndex">
-                    <td class="sq-num">{{ rowIndex + 1 }}</td>
-                    <td v-for="(value, columnIndex) in row" :key="columnIndex" :class="['sq-cell', { 'sq-null': value === null, selected: cell && cell.row === rowIndex && cell.column === columnIndex }]" @click="cell = { row: rowIndex, column: columnIndex }">{{ value === null ? 'NULL' : value }}</td>
-                  </tr>
-                </tbody>
-              </table>
-              <div v-if="!result.answer.rows.length" class="empty-row">{{ t('databases.sql.noRows') }}</div>
-            </div>
-            <div v-if="cellValue !== undefined" class="sq-detail" data-test="sql-cell">
-              <div class="sq-detail-head">
-                <strong>{{ result.answer.columns[cell.column]?.name }}</strong>
-                <span class="sq-spacer"></span>
-                <button class="btn sm" type="button" @click="copy(cellValue)"><i data-lucide="copy"></i> {{ t('databases.sql.copy') }}</button>
-                <button class="btn btn-icon" type="button" :aria-label="t('databases.data.closeCell')" @click="cell = null"><i data-lucide="x"></i></button>
+            <!-- The value of a cell opens beside the rows, as a document does in its viewer -->
+            <div v-else-if="result.answer && !switches(result.answer)" :class="['sq-out', { 'with-cell': cellValue !== undefined }]">
+              <div class="sq-grid-wrap">
+                <table class="cloud-table sq-grid" data-test="sql-grid">
+                  <thead><tr><th class="sq-num">#</th><th v-for="(column, index) in result.answer.columns" :key="index" :title="column.table ? `${column.table}.${column.name}` : column.name">{{ column.name }}</th></tr></thead>
+                  <tbody>
+                    <tr v-for="(row, rowIndex) in result.answer.rows" :key="rowIndex">
+                      <td class="sq-num">{{ rowIndex + 1 }}</td>
+                      <td v-for="(value, columnIndex) in row" :key="columnIndex" :class="['sq-cell', { 'sq-null': value === null, selected: cell && cell.row === rowIndex && cell.column === columnIndex }]" @click="pickCell(rowIndex, columnIndex, $event.currentTarget)">{{ value === null ? 'NULL' : value }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <div v-if="!result.answer.rows.length" class="empty-row">{{ t('databases.sql.noRows') }}</div>
               </div>
-              <pre class="sq-value">{{ cellValue === null ? 'NULL' : prettyValue(cellValue) }}</pre>
+              <aside v-if="cellValue !== undefined" ref="cellPanel" class="sq-detail" data-test="sql-cell">
+                <div class="sq-detail-head">
+                  <strong>{{ result.answer.columns[cell.column]?.name }}</strong>
+                  <span class="sq-spacer"></span>
+                  <button class="btn sm" type="button" @click="copy(cellValue)"><i data-lucide="copy"></i> {{ t('databases.sql.copy') }}</button>
+                  <button class="btn btn-icon" type="button" :aria-label="t('databases.data.closeCell')" @click="cell = null"><i data-lucide="x"></i></button>
+                </div>
+                <pre class="sq-value">{{ cellValue === null ? 'NULL' : prettyValue(cellValue) }}</pre>
+              </aside>
             </div>
           </template>
         </div>
@@ -262,6 +265,7 @@ const results = ref([])
 const view = ref('table')
 const activeResult = ref(0)
 const cell = ref(null)
+const cellPanel = ref(null)
 const history = ref([])
 const historyOpen = ref(false)
 const historyFilter = ref('')
@@ -361,6 +365,13 @@ const currentIndex = computed(() => {
 })
 const result = computed(() => results.value[activeResult.value] || null)
 const cellValue = computed(() => (cell.value && result.value?.answer ? result.value.answer.rows[cell.value.row]?.[cell.value.column] : undefined))
+// The panel takes room from the rows: the cell picked, and the panel where it stacks below, stay in sight.
+async function pickCell(row, column, el) {
+  cell.value = { row, column }
+  await nextTick()
+  cellPanel.value?.scrollIntoView?.({ block: 'nearest' })
+  el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+}
 const shownHistory = computed(() => {
   const filter = historyFilter.value.trim().toLowerCase()
   return filter ? history.value.filter(item => item.sql.toLowerCase().includes(filter)) : history.value
@@ -851,7 +862,7 @@ onBeforeUnmount(() => { stopResize(); clearTimeout(draftTimer); write(draftKey()
 watch(() => props.profileId, () => { for (const kept of [columnsBySchema, collectionsBySchema]) Object.keys(kept).forEach(key => delete kept[key]); extraSchemas.value = []; loadDraft() })
 watch(schemaNames, names => { if (!names.includes(schema.value)) schema.value = defaultSchema() })
 watch(schema, name => loadColumns(name), { immediate: true })
-watch([results, activeResult, historyOpen, () => history.value.length, needsDesktop, review], () => nextTick(() => createIcons({ icons })), { deep: true })
+watch([results, activeResult, cell, view, historyOpen, () => history.value.length, needsDesktop, review], () => nextTick(() => createIcons({ icons })), { deep: true })
 
 defineExpose({ text, run, runCurrent, runAll })
 </script>
@@ -905,12 +916,15 @@ defineExpose({ text, run, runCurrent, runAll })
 .sq-kind.column { color: var(--green); }
 .sq-kind.snippet { color: var(--yellow); }
 .sq-label { font-family: var(--font-mono, monospace); }
-.sq-detail { margin-left: auto; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sq-hint { margin-left: auto; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sq-resize { height: 6px; margin-top: -4px; cursor: row-resize; border-radius: 3px; }
 .sq-resize:hover { background: var(--border); }
 .sq-status { display: flex; flex-wrap: wrap; gap: 2px 6px; font-size: 11px; color: var(--text-dim); }
 .sq-status > span { white-space: nowrap; }
-.sq-results { display: grid; gap: 6px; }
+.sq-results { display: grid; gap: 6px; container-type: inline-size; }
+.sq-out { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-items: start; }
+.sq-out.with-cell { grid-template-columns: minmax(0, 1fr) minmax(260px, 32%); }
+@container (max-width: 760px) { .sq-out.with-cell { grid-template-columns: minmax(0, 1fr); } }
 .sq-tabs { display: flex; gap: 4px; }
 .sq-tab { display: inline-flex; gap: 4px; align-items: center; padding: 3px 10px; border: 1px solid var(--border); border-radius: 6px 6px 0 0; background: var(--bg-panel); color: var(--text-dim); cursor: pointer; font-size: 12px; }
 .sq-tab.active { color: var(--text); border-color: var(--accent); }
@@ -925,14 +939,15 @@ defineExpose({ text, run, runCurrent, runAll })
 .sq-error { white-space: pre-wrap; font-family: var(--font-mono, monospace); font-size: 12px; }
 .sq-grid-wrap { overflow: auto; max-height: 50vh; border: 1px solid var(--border); border-radius: 6px; }
 .sq-grid { margin: 0; font-size: 12px; }
-.sq-grid thead th { position: sticky; top: 0; background: var(--bg-panel); z-index: 1; white-space: nowrap; }
+.sq-grid thead th { text-transform: none; letter-spacing: normal; position: sticky; top: 0; background: var(--bg-panel); z-index: 1; white-space: nowrap; }
 .sq-num { color: var(--text-dim); text-align: right; width: 1%; }
 .sq-cell { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono, monospace); cursor: pointer; }
 .sq-cell.selected { outline: 1px solid var(--accent); outline-offset: -1px; }
 .sq-null { color: var(--text-dim); font-style: italic; }
-.sq-detail { border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel); }
+.sq-detail { min-width: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel); }
+.sq-detail-head strong { min-width: 0; overflow-wrap: anywhere; }
 .sq-detail-head { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--border); font-size: 12px; }
-.sq-value { margin: 0; padding: 10px; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-size: 12px; }
+.sq-value { margin: 0; padding: 10px; max-height: calc(50vh - 42px); overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
 .sq-history { border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel); padding: 8px; display: grid; gap: 6px; align-content: start; max-height: 75vh; overflow: auto; }
 .sq-history-head { display: flex; align-items: center; gap: 6px; }
 .sq-history-note { font-size: 11px; margin: 0; }

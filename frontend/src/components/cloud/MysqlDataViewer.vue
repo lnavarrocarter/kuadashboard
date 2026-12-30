@@ -737,10 +737,11 @@ defineExpose({ state, save, buildEdits: () => buildEdits(page.value, state) })
 .dv-readonly i { width: 13px; height: 13px; }
 .dv-main { display: grid; grid-template-columns: 1fr; gap: 10px; }
 .dv-main.with-form { grid-template-columns: minmax(0, 1fr) 340px; }
-.dv-grid-wrap { overflow: auto; max-height: 60vh; border: 1px solid var(--border); border-radius: 6px; outline: none; }
+/* The rows leave room below for the value of the cell picked, so nothing moves under a double click */
+.dv-grid-wrap { overflow: auto; max-height: max(220px, calc(100vh - 500px)); border: 1px solid var(--border); border-radius: 6px; outline: none; }
 .dv-grid-wrap:focus-visible { border-color: var(--accent); }
 .dv-grid { margin: 0; font-size: 12px; }
-.dv-grid thead th { position: sticky; top: 0; background: var(--bg-panel); z-index: 1; vertical-align: top; white-space: nowrap; }
+.dv-grid thead th { text-transform: none; letter-spacing: normal; position: sticky; top: 0; background: var(--bg-panel); z-index: 1; vertical-align: top; white-space: nowrap; }
 .dv-grid th.sorted { color: var(--accent); }
 .dv-sort { background: none; border: 0; color: inherit; font: inherit; font-weight: 600; cursor: pointer; padding: 0; display: inline-flex; gap: 4px; align-items: center; }
 .dv-sort:disabled { cursor: default; }
@@ -759,7 +760,7 @@ defineExpose({ state, save, buildEdits: () => buildEdits(page.value, state) })
 .dv-null, .dv-default { color: var(--text-dim); font-style: italic; }
 .dv-cut { color: var(--yellow); }
 .dv-inline { width: 100%; min-width: 120px; box-sizing: border-box; font: inherit; padding: 4px 6px; border: 1px solid var(--accent); background: var(--bg); color: var(--text); outline: none; }
-.dv-form { border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel); padding: 8px; display: grid; gap: 8px; align-content: start; max-height: 60vh; overflow: auto; }
+.dv-form { border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel); padding: 8px; display: grid; gap: 8px; align-content: start; max-height: max(220px, calc(100vh - 500px)); overflow: auto; }
 .dv-form-head { display: flex; gap: 6px; align-items: center; }
 .dv-form-field { display: grid; gap: 4px; font-size: 12px; }
 .dv-form-field textarea { min-height: 30px; resize: vertical; font-size: 12px; }
@@ -767,7 +768,7 @@ defineExpose({ state, save, buildEdits: () => buildEdits(page.value, state) })
 .dv-pager { display: flex; gap: 10px; align-items: center; }
 .dv-detail { border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel); }
 .dv-detail-head { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--border); font-size: 12px; }
-.dv-value { margin: 0; padding: 10px; max-height: 240px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-size: 12px; }
+.dv-value { margin: 0; padding: 10px; max-height: 130px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-size: 12px; }
 .dv-long { width: 100%; box-sizing: border-box; min-height: 180px; border: 0; padding: 10px; background: var(--bg); color: var(--text); font-family: var(--font-mono, monospace); font-size: 12px; resize: vertical; outline: none; }
 .dv-invalid { color: var(--red); }
 .dv-pending, .dv-applied { position: sticky; bottom: 0; display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-radius: 6px; font-size: 13px; z-index: 2; }
