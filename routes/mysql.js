@@ -12,6 +12,7 @@
  *   POST /explain {sql}       the plan of a SELECT (EXPLAIN)
  *   POST /query {sql, limit}  one read statement with a row and byte limit and masked columns
  *   POST /changes {sql, reason}   preview a write an agent proposes (level 3) and store it as a plan
+ *   POST /advisor/requests {finding, sql, hours}  the person turns a suggestion of the advisor into a request (desktop app only, #541)
  *   GET /changes, /changes/:id    the plans, newest first (?status=pending)
  *   POST /changes/:id/reject      close a pending plan without running it
  *   POST /changes/:id/revert      propose the undo of an applied UPDATE/DELETE (desktop app only, #539)
@@ -40,7 +41,9 @@ const { LEVELS, connectionPolicy, requireLevel } = require('../lib/mysql/policy'
 const { agentSchemas, lexerSafeSqlMode, maskFragments, parseReadStatement, shapeResult } = require('../lib/mysql/readQuery');
 const { readHealth, readOverview, readSchema } = require('../lib/mysql/structure');
 const { safeError } = require('../lib/mysql/safeError');
-const { evaluateAdvisor, readAdvisorFacts } = require('../lib/mysql/advisor');
+const { evaluateAdvisor, indexTables, readAdvisorFacts } = require('../lib/mysql/advisor');
+const { buildTrends, scopeTrends } = require('../lib/mysql/trends');
+const { parseWriteStatement: parseChange } = require('../lib/mysql/writeStatement');
 const { summarizeWorkload } = require('../lib/mysql/workload');
 const { transportFromKeys } = require('../lib/databases/transport');
 const { createPostgresClient } = require('../lib/postgres/client');
@@ -720,7 +723,7 @@ function createMysqlRouter({
     // An agent reads only the plans of connections that still allow it level 3.
     // An undo (revertOf) holds the table's real values and is the person's own: agents never see it.
     const agentMayRead = async plan => {
-      if (plan.revertOf) return false;
+      if (plan.revertOf || plan.requestedBy === 'ui') return false;
       try { return (await resolveProfile(plan.profileId)).policy.level >= 3; } catch { return false; }
     };
     // Its statement is shown only to the desktop app (the browser build sees that it exists).
@@ -751,7 +754,7 @@ function createMysqlRouter({
       try {
         const plan = changes.get(req.params.id);
         if (isAgent(req) && !(await agentMayRead(plan))) {
-          if (plan.revertOf) throw Object.assign(new Error(`No MySQL change "${req.params.id}"`), { kind: 'not_found' });
+          if (plan.revertOf || plan.requestedBy === 'ui') throw Object.assign(new Error(`No MySQL change "${req.params.id}"`), { kind: 'not_found' });
           throw Object.assign(new Error(`This connection no longer lets agents request changes. ${POLICY_HINT}`), { kind: 'policy' });
         }
         res.json(shown(req, plan));
@@ -1163,26 +1166,66 @@ function createMysqlRouter({
       const window = windowOf(req);
       const summary = summaryFor(profileId, window, scopeFor(req, profile), profile.engine);
       const { latest, ...rest } = summary || {};
-      res.json({ ...recordingOf(profileId, profile), window: { hours: window.hours }, ...(summary ? { workload: { ...rest, latestAt: latest?.takenAt ?? null, digestsReason: latest?.digestsReason ?? null } } : {}), policy: profile.policy });
+      const trends = trendsFor(profileId, profile, scopeFor(req, profile));
+      res.json({ ...recordingOf(profileId, profile), window: { hours: window.hours }, ...(summary ? { workload: { ...rest, latestAt: latest?.takenAt ?? null, digestsReason: latest?.digestsReason ?? null } } : {}), ...(trends ? { trends } : {}), policy: profile.policy });
     } catch (error) { fail(res, readError(error)); }
   });
+
+  // Baselines, regressions and growth over the whole history (#541), whatever the window: MySQL and
+  // MariaDB only. Computed again when there is a new sample.
+  const trendsCache = new Map();
+  function trendsFor(profileId, profile, schemas) {
+    if (!workload?.store?.trendRows || (profile.engine || 'mysql') !== 'mysql') return null;
+    const last = workload.store.lastSampleAt(profileId);
+    if (last == null) return null;
+    let hit = trendsCache.get(profileId);
+    if (hit?.last !== last) {
+      const rows = workload.store.trendRows(profileId, { from: now() - MAX_WINDOW_HOURS * 3600 * 1000, to: now() });
+      hit = { last, trends: buildTrends(rows, { textOf: (schema, digest) => workload.store.digestText(profileId, schema, digest) }) };
+      trendsCache.set(profileId, hit);
+    }
+    return scopeTrends(hit.trends, schemas);
+  }
+
+  /** The MySQL advisor's report. `hours` and `refresh` come from the request. */
+  async function mysqlReport({ profileId, profile, window, schemas, refresh }) {
+    const summary = summaryFor(profileId, window, schemas);
+    const tables = indexTables(summary);
+    const hit = factsCache.get(profileId);
+    const covered = tables.every(item => hit?.tables?.some(known => known.schema === item.schema && known.table === item.table));
+    let facts = hit && hit.engine === profile.engine && !refresh && covered && now() - hit.at < ADVISOR_CACHE_MS ? hit.facts : null;
+    if (!facts) {
+      facts = await advisorFacts(createClient(profile).session, { tables });
+      factsCache.set(profileId, { at: now(), engine: profile.engine, facts, tables });
+    }
+    const trends = trendsFor(profileId, profile, schemas);
+    const report = evaluateAdvisor({ facts, workload: summary, trends, production: profile.policy.production, schemas });
+    // Which suggestions KUA can run after an approval: not SET GLOBAL, for example.
+    const requestable = sql => { try { return Boolean(parseChange(sql)); } catch { return false; } };
+    return { ...report, findings: report.findings.map(item => ({ ...item, requestable: item.suggestions.filter(requestable) })), ...(trends ? { trends } : {}) };
+  }
 
   const factsCache = new Map();
   router.get('/advisor', async (req, res) => {
     try {
       const profileId = req.get('X-Profile-Id') || '';
       const profile = await profileFor(req, 1);
+      if ((profile.engine || 'mysql') === 'mysql') {
+        const window = windowOf(req);
+        const report = await mysqlReport({ profileId, profile, window, schemas: scopeFor(req, profile), refresh: req.query.refresh === '1' });
+        if (isAgent(req)) record(req, 'MySQL advisor read', { findings: report.findings.length, hours: window.hours });
+        return res.json({ ...report, ...recordingOf(profileId, profile), hasWriter: Boolean(profile.writer?.user), window: { hours: window.hours }, readAt: new Date(now()).toISOString(), policy: profile.policy });
+      }
       const isPostgres = profile.engine === 'postgres';
       const isRedis = profile.engine === 'redis';
       const isMongo = profile.engine === 'mongo';
       const isSqlite = profile.engine === 'sqlite';
       const isDynamo = profile.engine === 'dynamodb';
       const isFirestore = profile.engine === 'firestore';
-      const isMssql = profile.engine === 'mssql';
       const hit = factsCache.get(profileId);
       let facts = hit && hit.engine === profile.engine && req.query.refresh !== '1' && now() - hit.at < ADVISOR_CACHE_MS ? hit.facts : null;
       if (!facts) {
-        facts = await (isFirestore ? firestoreAdvisor.facts : isDynamo ? dynamoAdvisor.facts : isSqlite ? sqliteAdvisor.facts : isMongo ? mongoAdvisor.facts : isRedis ? redisAdvisor.facts : isPostgres ? postgresAdvisor.facts : isMssql ? mssqlAdvisor.facts : advisorFacts)(createClient(profile).session);
+        facts = await (isFirestore ? firestoreAdvisor.facts : isDynamo ? dynamoAdvisor.facts : isSqlite ? sqliteAdvisor.facts : isMongo ? mongoAdvisor.facts : isRedis ? redisAdvisor.facts : isPostgres ? postgresAdvisor.facts : mssqlAdvisor.facts)(createClient(profile).session);
         factsCache.set(profileId, { at: now(), engine: profile.engine, facts });
       }
       const window = windowOf(req);
@@ -1197,11 +1240,31 @@ function createMysqlRouter({
       // SQL Server (#627): its catalogs and DMVs (lib/mssql/advisor.js), and its recorded workload.
       const report = isFirestore ? firestoreAdvisor.evaluate({ facts, production: profile.policy.production }) : isDynamo ? dynamoAdvisor.evaluate({ facts, production: profile.policy.production }) : isSqlite ? sqliteAdvisor.evaluate({ facts }) : isMongo ? mongoAdvisor.evaluate({ facts, production: profile.policy.production, workload: summaryFor(profileId, window, schemas, profile.engine) }) : isRedis
         ? redisAdvisor.evaluate({ facts, production: profile.policy.production, workload: summaryFor(profileId, window, schemas, profile.engine) })
-        : (isPostgres ? postgresAdvisor.evaluate : isMssql ? mssqlAdvisor.evaluate : evaluateAdvisor)({ facts, workload: summaryFor(profileId, window, schemas, profile.engine), production: profile.policy.production, schemas });
+        : (isPostgres ? postgresAdvisor.evaluate : mssqlAdvisor.evaluate)({ facts, workload: summaryFor(profileId, window, schemas, profile.engine), production: profile.policy.production, schemas });
       if (isAgent(req)) record(req, 'MySQL advisor read', { findings: report.findings.length, hours: window.hours });
       res.json({ ...report, ...recordingOf(profileId, profile), window: { hours: window.hours }, readAt: new Date(now()).toISOString(), policy: profile.policy });
     } catch (error) { fail(res, readError(error)); }
   });
+
+  // The person turns a suggestion into a request (#541, stage 3), approved like any other in the
+  // native dialog. Only a statement the advisor suggests now is taken: this is not a way to run SQL.
+  if (changes) {
+    router.post('/advisor/requests', async (req, res) => {
+      try {
+        if (isAgent(req)) throw Object.assign(new Error('Agents request a change with preview_database_change'), { kind: 'policy' });
+        if (!desktopGate.require(req, res, 'turn an advisor suggestion into a request')) return;
+        const profileId = req.get('X-Profile-Id') || '';
+        const profile = await resolveProfile(profileId);
+        if ((profile.engine || 'mysql') !== 'mysql') throw Object.assign(new Error('Suggestions become requests on MySQL and MariaDB connections only'), { kind: 'unsupported_engine' });
+        const report = await mysqlReport({ profileId, profile, window: windowOf({ query: { hours: req.body?.hours } }), schemas: null, refresh: false });
+        const suggested = report.findings.find(item => item.id === req.body?.finding)?.requestable.includes(req.body?.sql);
+        if (!suggested) throw Object.assign(new Error('The advisor no longer suggests this statement: read its findings again'), { kind: 'invalid_request' });
+        const plan = await changes.requestSuggestion({ profileId, sql: req.body.sql, reason: String(req.body.reason || req.body.finding).slice(0, 200) });
+        factsCache.delete(profileId);
+        res.json(plan);
+      } catch (error) { fail(res, readError(error)); }
+    });
+  }
 
   // The person takes a sample now or forgets the history, from the MySQL view; agents only read.
   router.post('/workload/sample', async (req, res) => {
@@ -1218,6 +1281,7 @@ function createMysqlRouter({
       if (!workload) throw Object.assign(new Error('Workload recording is not available'), { kind: 'not_found' });
       await resolveProfile(req.get('X-Profile-Id') || '');
       workload.store.forget(req.get('X-Profile-Id'));
+      trendsCache.delete(req.get('X-Profile-Id'));
       res.json({ forgotten: true });
     } catch (error) { fail(res, readError(error)); }
   });
@@ -1235,6 +1299,7 @@ function createMysqlRouter({
     try { workload?.store?.forget(id); } catch { /* best effort */ }
     for (const key of cache.keys()) if (key.startsWith(`${id}\u0000`)) cache.delete(key);
     factsCache.delete(id);
+    trendsCache.delete(id);
     return result;
   };
 

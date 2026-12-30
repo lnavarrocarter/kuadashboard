@@ -107,4 +107,34 @@ describe('MysqlAdvisor (#541)', () => {
       expect(wrapper.find('[data-test="mysql-advisor-recording"]').exists()).toBe(false)
     }
   })
+
+  it('shows trends, and the desktop app turns a suggestion into a request and confirms it (#541)', async () => {
+    const sql = 'OPTIMIZE TABLE `shop`.`logs`'
+    const report = {
+      ...REPORT, hasWriter: true,
+      findings: [{ id: 'fragmented_table', severity: 'low', category: 'tables', params: {}, count: 1, items: [], truncated: false, suggestions: [sql], requestable: [sql] }],
+      trends: { enough: true, spikes: [], quietHour: { hour: 4, qps: 1.5, hoursObserved: 20 }, growth: { days: 9, needDays: 7, total: null, tables: [{ schema: 'shop', table: 'logs', bytes: 1048576, perDayBytes: 1048576, in30DaysBytes: 31457280, in90DaysBytes: 94371840 }] } },
+    }
+    const calls = respond(url => [200, url.includes('/advisor/requests') ? { id: 'c1', status: 'pending' } : url.includes('/advisor') ? report : { recording: false }])
+    const browser = mount(MysqlAdvisor, { props: { profileId: 'm1' } })
+    await flushPromises()
+    expect(browser.get('[data-test="mysql-advisor-trends"]').text()).toContain('04:00–05:00')
+    expect(browser.get('[data-test="mysql-advisor-growth"]').text()).toContain('30.0 MiB')
+    expect(browser.find('[data-test="mysql-advisor-request"]').exists()).toBe(false)
+
+    window.kuaElectron = { approveMysqlChange: vi.fn(async () => ({ cancelled: true })) }
+    try {
+      const wrapper = mount(MysqlAdvisor, { props: { profileId: 'm1' } })
+      await flushPromises()
+      await wrapper.get('[data-test="mysql-advisor-request"]').trigger('click')
+      await flushPromises()
+      expect(calls.some(call => call.method === 'POST' && call.url.endsWith('/advisor/requests'))).toBe(true)
+      expect(window.kuaElectron.approveMysqlChange).toHaveBeenCalledWith('c1')
+      expect(wrapper.get('[data-test="mysql-advisor-outcome"]').text()).toContain('waiting in Requests')
+      window.kuaElectron.approveMysqlChange.mockResolvedValue({ plan: { id: 'c1', status: 'failed', error: 'refused' } })
+      await wrapper.get('[data-test="mysql-advisor-request"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('[data-test="mysql-advisor-outcome"]').text()).toBe('refused')
+    } finally { delete window.kuaElectron }
+  })
 })

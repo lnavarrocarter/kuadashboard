@@ -372,6 +372,34 @@ test('workload and advisor: level 1, an agent sees only its schemas, only the us
   } finally { await subject.close(); }
 });
 
+test('advisor suggestions become requests only from the desktop app, and only as suggested (#541)', async () => {
+  const TOKEN = 'route-test-desktop-token-0123456789abcdef';
+  require('../lib/desktopGate').desktopGate.setToken(TOKEN);
+  const desktop = { 'X-Profile-Id': 'p1', 'X-KUA-Desktop-Token': TOKEN };
+  const none = { available: true, value: [] };
+  const facts = { server: { engine: 'mysql', version: '8.4.3' }, status: { uptime: '100' }, variables: { slow_query_log: 'OFF', performance_schema: 'ON' }, indexes: none, tables: none, autoColumns: none, indexUsage: none };
+  const asked = [];
+  const own = { id: 'own', profileId: 'p1', requestedBy: 'ui', status: 'pending' };
+  const subject = await serve({
+    resolveProfile: async () => profileOf({ policy: policyOf(3) }), advisorFacts: async () => facts,
+    changes: { requestSuggestion: async body => { asked.push(body); return own; }, get: () => own, list: () => [own], cancelOrphans: () => 0 },
+  });
+  try {
+    const sql = 'SET PERSIST slow_query_log = ON';
+    const body = { finding: 'slow_log_off', sql, reason: 'Slow query log is off' };
+    assert.deepEqual((await subject.request('/advisor', desktop)).body.findings[0].requestable, [sql]);
+    assert.equal((await subject.request('/advisor/requests', { 'X-Profile-Id': 'p1' }, body)).body.code, 'DESKTOP_REQUIRED');
+    assert.equal((await subject.request('/advisor/requests', { ...AGENT, 'X-KUA-Desktop-Token': TOKEN }, body)).status, 403);
+    assert.equal((await subject.request('/advisor/requests', desktop, { ...body, sql: 'SET PERSIST slow_query_log = OFF' })).status, 400);
+    assert.equal((await subject.request('/advisor/requests', desktop, { ...body, finding: 'heavy_query' })).status, 400);
+    assert.deepEqual(asked, []);
+    assert.equal((await subject.request('/advisor/requests', desktop, body)).status, 200);
+    assert.deepEqual(asked, [{ profileId: 'p1', sql, reason: 'Slow query log is off' }]);
+    assert.equal((await subject.request('/changes/own', AGENT)).status, 404, "agents do not see the person's own requests");
+    assert.deepEqual((await subject.request('/changes', AGENT)).body.changes, []);
+  } finally { await subject.close(); }
+});
+
 test('connect dialog (#544): tests typed keys without saving, keeps stored passwords, shows settings without them', async () => {
   const stored = { MYSQL_HOST: 'db', MYSQL_USER: 'kua_ro', MYSQL_PASSWORD: 'stored-pw', MYSQL_WRITE_USER: 'kua_rw', MYSQL_WRITE_PASSWORD: 'stored-wp', MYSQL_AI_LEVEL: '2', DB_ENGINE: 'mariadb', OTHER: 'x' };
   const opened = [];

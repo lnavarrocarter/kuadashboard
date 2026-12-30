@@ -19,13 +19,13 @@
     <article v-for="plan in visible" :key="plan.id" class="my-change" :class="[`risk-${plan.risk?.level}`, `status-${plan.status}`]" :data-test="`mysql-change-${plan.id}`">
       <header>
         <span class="badge my-kind">{{ (plan.ddl || plan.kind).toUpperCase() }}</span>
-        <strong class="mono-xs">{{ plan.table.schema }}.{{ plan.table.name }}</strong>
+        <strong class="mono-xs">{{ plan.setting ? plan.setting.variable : `${plan.table.schema}.${plan.table.name}` }}</strong>
         <span class="badge" :class="`my-risk-${plan.risk?.level}`">{{ t(`mysql.changes.risk.${plan.risk?.level || 'medium'}`) }}</span>
         <span v-if="plan.environment === 'production'" class="badge my-prod">{{ t('mysql.policy.production') }}</span>
         <span class="badge">{{ t(`mysql.changes.status.${plan.status}`) }}</span>
-        <span class="text-dim my-meta">{{ connectionName(plan.profileId) }} · {{ t(plan.revertOf ? 'mysql.changes.byYou' : plan.requestedBy === 'mcp' ? 'mysql.changes.byAgent' : 'mysql.changes.byApi') }} · {{ when(plan.createdAt) }}</span>
+        <span class="text-dim my-meta">{{ connectionName(plan.profileId) }} · {{ t(plan.revertOf ? 'mysql.changes.byYou' : plan.requestedBy === 'ui' ? 'mysql.changes.byAdvisor' : plan.requestedBy === 'mcp' ? 'mysql.changes.byAgent' : 'mysql.changes.byApi') }} · {{ when(plan.createdAt) }}</span>
       </header>
-      <p v-if="plan.reason" class="my-reason"><span class="text-dim">{{ t('mysql.changes.reasonLabel') }}</span> {{ plan.reason }}</p>
+      <p v-if="plan.reason" class="my-reason"><span class="text-dim">{{ t(plan.requestedBy === 'ui' && !plan.revertOf ? 'mysql.changes.advisorLabel' : 'mysql.changes.reasonLabel') }}</span> {{ plan.reason }}</p>
       <p v-if="plan.revertOf" class="my-reason" data-test="mysql-change-revert-of">{{ t('mysql.changes.revertOf', { id: plan.revertOf }) }}</p>
       <pre v-if="typeof plan.sql === 'string'" class="mono-xs my-sql" data-test="mysql-change-sql">{{ plan.sql }}</pre>
       <p v-else class="text-dim my-hint" data-test="mysql-change-sealed">{{ t('mysql.changes.sealed') }}</p>
@@ -39,6 +39,7 @@
         <li v-else-if="plan.kind !== 'ddl'">{{ t('mysql.changes.expectedRows', { count: plan.expectedRows ?? '—' }) }}</li>
         <li v-if="plan.dynamo?.cost" data-test="mysql-change-dynamo-cost">{{ plan.dynamo.cost.billing === 'on-demand' ? t('mysql.changes.dynamoCost', { usd: plan.dynamo.cost.usd, write: plan.dynamo.cost.writeUnits, read: plan.dynamo.cost.readUnits }) : plan.dynamo.cost.billing === 'local' ? t('mysql.changes.dynamoCostLocal') : t('mysql.changes.dynamoCostProvisioned', { write: plan.dynamo.cost.writeUnits, read: plan.dynamo.cost.readUnits }) }}</li>
         <li v-if="plan.firestore?.cost" data-test="mysql-change-firestore-cost">{{ plan.firestore.cost.billing === 'local' ? t('mysql.changes.firestoreCostLocal') : t('mysql.changes.firestoreCost', { usd: plan.firestore.cost.usd }) }}</li>
+        <li v-if="plan.setting" data-test="mysql-change-setting">{{ t('mysql.changes.setting', { before: plan.setting.before, value: plan.setting.value }) }}</li>
         <li v-if="plan.ddlImpact" :class="{ 'my-warn': plan.ddlImpact.algorithm === 'copy' || plan.ddlImpact.lock !== 'none' }" data-test="mysql-change-online">{{ online(plan.ddlImpact) }}</li>
         <li v-if="plan.tableInfo">{{ t('mysql.changes.tableSize', { rows: plan.tableInfo.rowsEstimate ?? '—', size: bytes((plan.tableInfo.dataBytes || 0) + (plan.tableInfo.indexBytes || 0)) }) }}</li>
         <li v-for="reason in plan.risk?.reasons || []" :key="reason" class="my-warn">{{ t(`mysql.changes.reason.${reason}`) }}</li>
@@ -67,14 +68,14 @@
       </details>
 
       <p v-if="plan.status === 'applied'" class="my-outcome" data-test="mysql-change-outcome">
-        {{ t('mysql.changes.applied', { count: plan.affectedRows ?? 0 }) }}<span v-if="plan.binlog"> · binlog {{ plan.binlog.file }}:{{ plan.binlog.position }}</span>
+        {{ plan.setting ? t('mysql.changes.appliedSetting', { variable: plan.setting.variable, value: plan.setting.value }) : ['analyze table', 'optimize table'].includes(plan.ddl) ? t('mysql.changes.appliedMaintenance') : t('mysql.changes.applied', { count: plan.affectedRows ?? 0 }) }}<span v-if="plan.binlog"> · binlog {{ plan.binlog.file }}:{{ plan.binlog.position }}</span>
       </p>
       <p v-else-if="plan.error" class="alert-error" data-test="mysql-change-outcome">{{ plan.error }}</p>
 
       <footer v-if="plan.status === 'applied' && plan.undo" class="my-actions" data-test="mysql-change-undo">
         <template v-if="plan.undo.available">
           <button v-if="canApprove" type="button" class="btn" :disabled="busy === plan.id" :data-test="`mysql-change-revert-${plan.id}`" @click="revert(plan)">{{ t('mysql.changes.undo') }}</button>
-          <span class="text-dim my-hint">{{ t('mysql.changes.undoHint', { count: plan.undo.rows }) }}<template v-if="!canApprove"> {{ t('mysql.changes.desktopOnly') }}</template></span>
+          <span class="text-dim my-hint">{{ plan.setting ? t('mysql.changes.undoSettingHint', { before: plan.setting.before }) : t('mysql.changes.undoHint', { count: plan.undo.rows }) }}<template v-if="!canApprove"> {{ t('mysql.changes.desktopOnly') }}</template></span>
         </template>
         <span v-else class="text-dim my-hint">{{ t(`mysql.changes.undoUnavailable.${plan.undo.reason}`) }}</span>
         <span v-if="plan.revertedBy" class="text-dim my-hint">{{ t('mysql.changes.undoneBy', { id: plan.revertedBy }) }}</span>

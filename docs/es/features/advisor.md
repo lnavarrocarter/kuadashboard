@@ -78,7 +78,22 @@ Las revisiones de carga necesitan **Registrar la carga**, apagado en cada conexi
 
 El usuario de lectura necesita los permisos del nivel 1 (`PROCESS`, `SELECT` sobre `performance_schema`, `REFERENCES` sobre los esquemas). Sin `performance_schema` (apagado por defecto en MariaDB), se omiten las revisiones de sentencias y de uso de índices, y el advisor te dice por qué.
 
-Cada hallazgo puede traer las sentencias que lo corregirían, como `ALTER TABLE … DROP INDEX`, `OPTIMIZE TABLE` o `SET PERSIST`. KUA no las ejecuta. Revísalas antes: un índice puede servir a una consulta que el advisor no vio, y un ajuste del servidor afecta a todas las bases de datos de ese servidor. Los agentes de IA leen los mismos hallazgos con `database_advisor` y la carga con `database_workload` (nivel 1), solo de los esquemas que la conexión les permite usar.
+**Tendencias.** Desde cuatro días de muestras, KUA compara las últimas 24 horas con lo habitual, con estadística simple en este equipo:
+
+- **Sentencias más lentas de lo habitual**: al menos el doble de su tiempo habitual a la misma hora, y más lentas que en el 95 % de su historia. Un proceso que es lento todas las noches no cuenta.
+- **Sentencias que leen muchas más filas que antes**: dejaron de usar un índice o leen diez veces las filas por llamada. KUA no guarda valores, así que no puede hacerles `EXPLAIN`; ve el efecto de un plan que cambió.
+- **Horas con carga inusual**: al menos tres veces las consultas habituales de esa hora de la semana (del día, hasta tener tres semanas).
+- **Crecimiento**: desde siete días de tamaños, cada tabla proyectada a 30 y 90 días. MySQL no informa el espacio libre de su disco, así que compáralo tú.
+- **Hora más tranquila**: la hora del día con menos carga entre las que KUA ha visto, para mantenimiento.
+
+**De la sugerencia al cambio.** Los hallazgos pueden traer las sentencias que los corregirían: `CREATE INDEX` para un recorrido sobre una tabla con condiciones simples, `DROP INDEX`, `ANALYZE TABLE`, `OPTIMIZE TABLE` o `SET PERSIST`. En la app de escritorio, **Solicitar cambio** convierte una en solicitud y abre su confirmación con la sentencia exacta. Si cancelas, queda esperando en **Solicitudes**. Nada se ejecuta sin tu aprobación.
+
+- La conexión necesita un usuario de escritura, y una de producción debe permitir DDL. `ANALYZE` necesita `SELECT` e `INSERT` sobre la tabla; `SET PERSIST` necesita `SYSTEM_VARIABLES_ADMIN`.
+- Los índices se crean y se borran con `ALGORITHM=INPLACE` y `LOCK=NONE`: MySQL los rechaza antes que bloquear escrituras.
+- `SET PERSIST` cubre `max_connections`, `innodb_buffer_pool_size` (como máximo el doble cada vez), `slow_query_log`, `long_query_time`, `tmp_table_size`, `max_heap_table_size`, `innodb_flush_log_at_trx_commit` y `sync_binlog`. KUA guarda el valor que tenía, para **Deshacer**.
+- MariaDB y MySQL 5.7 no tienen `SET PERSIST`: KUA muestra el ajuste y lo cambias tú.
+
+Revísalas antes: un índice puede servir a una consulta que el advisor no vio, y un ajuste del servidor afecta a todas las bases de datos de ese servidor. Los agentes de IA leen los mismos hallazgos con `database_advisor` y la carga con `database_workload` (nivel 1), solo de los esquemas que la conexión les permite usar.
 
 ## Advisor PostgreSQL
 
