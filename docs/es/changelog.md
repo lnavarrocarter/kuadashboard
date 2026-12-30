@@ -9,6 +9,21 @@ description: "Qué cambió en cada versión de KUA: funcionalidades nuevas, corr
 
 <!-- @unreleased -->
 
+## v2.2.2 (2026-12-30)
+
+### Agregado
+
+- **Visor de datos para DynamoDB y Firestore (#608):** al hacer clic en una tabla o una colección en el espacio de trabajo de Databases ahora se ven sus datos, en grilla o como JSON, con filtros, orden, páginas, índices, subcolecciones y exportación a CSV o JSON. Cada página muestra cuánto costó. Es de solo lectura.
+
+### Cambiado
+
+- **Databases: Salud y Advisor dentro del resumen:** cada conexión tiene un solo resumen con tres pestañas (Resumen, Salud, Advisor), en sus secciones y en el espacio de trabajo. Los enlaces a las secciones anteriores siguen abriendo la pestaña correcta.
+- **Databases: el valor de una celda:** en el editor SQL se abre al lado de las filas y no en la esquina inferior derecha, y en el visor de tablas ya no queda debajo de la ventana. Los nombres de columna conservan sus mayúsculas y minúsculas, el espacio de trabajo llena la ventana y las tablas anchas de salud caben. En el tema claro las tablas ya no tienen cabeceras y líneas negras.
+
+### Corregido
+
+- **Firestore en modo Datastore (#608):** estas bases fallaban con "This database is in Datastore mode". KUA ahora se conecta, lista sus kinds por espacio de nombres y muestra sus entidades en el visor de datos. El editor de consultas y los agentes de IA siguen leyendo solo bases Firestore nativas.
+
 ## v2.2.1 (2026-12-30)
 
 ### Agregado

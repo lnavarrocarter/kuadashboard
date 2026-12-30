@@ -11,9 +11,19 @@ export function localized(value, lang = 'en') {
   return value[lang] || value.en || ''
 }
 
-export const CHANGELOG_VERSION = '2.2.1'
+export const CHANGELOG_VERSION = '2.2.2'
 
 export const CHANGELOG = [
+  {
+    version: '2.2.2',
+    date: { en: 'December 2026', es: 'Diciembre 2026' },
+    items: [
+      { type: 'new', text: { en: 'Data viewer for DynamoDB and Firestore — click a table or a collection to see its data as a grid or JSON, with filters, order, pages and export; each page shows what it cost', es: 'Visor de datos para DynamoDB y Firestore — haz clic en una tabla o una colección para ver sus datos en grilla o JSON, con filtros, orden, páginas y exportación; cada página muestra lo que costó' } },
+      { type: 'better', text: { en: 'Health and Advisor inside the overview — each database connection has one overview with three tabs, also in the workspace', es: 'Salud y Advisor dentro del resumen — cada conexión de base de datos tiene un solo resumen con tres pestañas, también en el espacio de trabajo' } },
+      { type: 'better', text: { en: 'Clearer database views — the value of a cell opens beside the rows in the SQL editor, column names keep their case, and tables read well in the light theme', es: 'Vistas de bases de datos más claras — el valor de una celda se abre al lado de las filas en el editor SQL, los nombres de columna conservan sus mayúsculas y minúsculas, y las tablas se leen bien en el tema claro' } },
+      { type: 'fix', text: { en: 'Firestore databases in Datastore mode connect, list their kinds and show their entities', es: 'Las bases de Firestore en modo Datastore conectan, listan sus tipos de entidad y muestran sus datos' } },
+    ],
+  },
   {
     version: '2.2.1',
     date: { en: 'December 2026', es: 'Diciembre 2026' },
