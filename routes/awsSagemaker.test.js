@@ -37,6 +37,10 @@ stubModule('../lib/awsProfileResolver', {
 stubModule('@aws-sdk/client-sagemaker', fakePackage('SageMakerClient'));
 stubModule('@aws-sdk/client-application-auto-scaling', fakePackage('ApplicationAutoScalingClient'));
 
+const pricedRegions = [];
+let prices = async region => ({ region, rates: {} });
+stubModule('../lib/awsSagemakerPricing', { sagemakerPrices: region => { pricedRegions.push(region); return prices(region); } });
+
 const router = require('./aws');
 
 async function request(path, headers = { 'X-Profile-Id': 'stored-profile' }) {
@@ -114,6 +118,21 @@ test('a source without permission is null with its access request; the others an
   const [{ source, access }] = body.unavailable;
   assert.deepEqual([source, access.route, access.failedAction], ['endpoints', 'GET /sagemaker', 'sagemaker:ListEndpoints']);
   assert.deepEqual(access.policy.Statement[0].Action, ['sagemaker:ListEndpoints', 'sagemaker:DescribeEndpoint', 'sagemaker:DescribeEndpointConfig']);
+});
+
+test('prices take only a region: no profile, no AWS call, and never read by the inventory', async t => {
+  t.mock.method(console, 'error', () => {});
+  handlers = {};
+  await request('/sagemaker');
+  assert.deepEqual(pricedRegions, []);
+
+  const { status, body } = await request('/sagemaker/prices?region=us-east-1', {});
+  assert.deepEqual([status, body.region, calls.length], [200, 'us-east-1', 0]);
+  assert.deepEqual(pricedRegions, ['us-east-1']);
+
+  prices = async () => { throw Object.assign(new Error('Invalid AWS region'), { status: 400 }); };
+  const refused = await request('/sagemaker/prices', {});
+  assert.deepEqual([refused.status, refused.body, calls.length], [400, { error: 'Invalid AWS region' }, 0]);
 });
 
 test('when nothing can be read it answers 403 with read-only actions to request', async t => {

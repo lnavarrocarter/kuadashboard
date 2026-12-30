@@ -42,6 +42,7 @@
  *   GET  /apigateway                        → list REST + HTTP API Gateway APIs
  *   GET  /bedrock                           → list Bedrock foundation models
  *   GET  /sagemaker?sources=a,b             → SageMaker AI inventory: endpoints, auto scaling, models, jobs, notebooks, Studio
+ *   GET  /sagemaker/prices?region=          → public SageMaker on-demand prices of the region (no credentials)
  *   GET  /lex                               → list Amazon Lex V2 bots
  *   GET  /cloudformation/stacks             → list CloudFormation stacks
  *   GET  /rds                               → list RDS instances
@@ -4412,6 +4413,17 @@ router.get('/sagemaker', async (req, res) => {
     const cfg = await resolveAwsConfig(profileId);
     res.json({ region: cfg.region || null, ...(await require('../lib/awsSagemaker').listSagemaker(cfg, { sources })) });
   } catch (err) { handleErr(res, err); }
+});
+
+// GET /sagemaker/prices?region=us-east-1 → public on-demand prices (lib/awsSagemakerPricing.js).
+// Downloads a public file: it takes no profile, uses no credentials and has no charge.
+router.get('/sagemaker/prices', async (req, res) => {
+  try {
+    res.json(await require('../lib/awsSagemakerPricing').sagemakerPrices(req.query.region));
+  } catch (err) {
+    console.error('[aws]', err.message);
+    res.status(err.status || 500).json({ error: err.message });
+  }
 });
 
 // GET /elb/detail?arn=<ELBv2 ARN> | ?name=<Classic name>  → rules, attributes and tags
